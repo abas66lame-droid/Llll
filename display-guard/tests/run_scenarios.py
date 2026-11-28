@@ -125,6 +125,9 @@ SCENARIOS = {
     'personbase': ('personbase.y4m', [ZALL], 50, lambda ev: any(k == 'tamper' for _, k, _ in ev) and not [1 for _, k, _ in ev if k in ('removal', 'night')], MOCK_PERSON),
     'swallow': ('swallow.y4m', [ZALL], 50, lambda ev: len([1 for _, k, s in ev if k == 'removal' and s == 'incident']) >= 2, MOCK_HAND),
     # الجلسة الميدانية 8: المقطع يجب أن يحتوي لحظة الأخذ (يبدأ قبل أول ظهور لليد) حتى لو بقيت اليد عند العارضة طويلاً
+    # الجلسة الميدانية 9: يد أخذت القطعة (دليل اليد «أخذ») لكن النموذج الخاص القديم (HARIS_MODEL، مدرَّب على أمثلة الجلسة الأولى) خفّضه «غير مؤكد».
+    # النموذج الوهمي هنا يعطي دائماً احتمالاً منخفضاً — يُفترض: دليل اليد يغلب ويبقى إنذاراً
+    'handtake_model': ('carrytake.y4m', [ZALL], 32, lambda ev: [s for _, k, s in ev if k == 'removal'] == ['incident'] and not [1 for _, k, _ in ev if k == 'weak'], MOCK_HAND + "window.HARIS_MODEL={th:0.5,b:-6,w:[0,0,0,0,0,0,0,0,0],mu:[0,0,0,0,0,0,0,0,0],sd:[1,1,1,1,1,1,1,1,1]};"),
     'lingerclip': ('lingerclip.y4m', [ZALL], 75, lambda ev: ev and ev[0] == 'CLIPOK', MOCK_HAND),
 }
 
@@ -144,6 +147,7 @@ async def run_one(p, name):
     await pg.click('text=تشغيل الكاميرا')
     await pg.wait_for_timeout(secs * 1000)
     ev = await pg.evaluate("S.events.map(e => [zoneOf(e.zone).name, e.kind, e.status])")
+    if os.environ.get('DBGEV'): print('  dbg', await pg.evaluate("JSON.stringify(S.events.map(e => [e.kind, e.dbg, e.note]))"))
     if name == 'lingerclip':  # أول ظهور لليد مقابل بداية مقطع الشيل
         ck = await pg.evaluate("(() => { const h = (S.handLog || [])[0], e = S.events.filter(e => e.kind === 'removal').pop(); return { h: h && h.t, c: e && e.clip }; })()")
         print('  clip', ck)
