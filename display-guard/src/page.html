@@ -1586,9 +1586,26 @@ function standDetect(){
   else toast('لم أتعرف على هذه العارضة. ارسم مناطقها واضغط 📸 حفظ بصمة.');
 }
 
+// (طلب المستخدم: «حالات الإضافة والتبديل ليش ما تتحول مقاطع») المقاطع كانت تُصنع وتُرفع لكل الأنواع، لكن الصفحة تعرضها من ذاكرة
+// الجلسة فقط: تختفي بعد إعادة التحميل، ولا يظهر شيء أثناء تجهيزها (20–40 ث بعد الحدث). الآن: من الذاكرة، أو من الخادم، أو «يتجهّز»
+const VSTY = 'width:100%;border-radius:8px;margin-bottom:6px;background:#000';
+function clipHtml(e){
+  if(CLIP.urls[e.id]) return `<video src="${CLIP.urls[e.id]}" controls muted playsinline loop autoplay style="${VSTY}"></video>`;
+  if(e.clip && e.clip.path && window.SB_URL) return `<video data-cid="${esc(e.id)}" data-cp="${esc(e.clip.path)}" controls muted playsinline loop style="${VSTY}"></video>`;
+  if(!e.clip && CLIP.want(e) && S.running && now() - e.t_start < 150) return `<div class="xs mut" style="padding:10px;border:1px dashed var(--line,#ccc);border-radius:8px;margin-bottom:6px;text-align:center">⏳ المقطع يتجهّز… يظهر هنا خلال دقيقة</div>`;
+  return '';
+}
+async function loadClips(){
+  const U = window.SB_URL, K = window.SB_KEY; if(!U || !K) return;
+  for(const v of document.querySelectorAll('video[data-cp]:not([data-ld])')){ v.dataset.ld = '1'; const id = v.dataset.cid, p = v.dataset.cp;
+    if(CLIP.urls[id]){ v.src = CLIP.urls[id]; continue; }
+    for(const kind of ['authenticated', 'public']){ try{ const r = await fetch(`${U}/storage/v1/object/${kind}/samples/${p}`, { headers: { apikey: K, Authorization: 'Bearer ' + K } });
+      if(r.ok){ CLIP.urls[id] = URL.createObjectURL(await r.blob()); v.src = CLIP.urls[id]; break; } }catch(err){} } }
+}
+setInterval(loadClips, 2000);
 function evCard(e){
   const z = zoneOf(e.zone), s = ((e.kind === 'tamper' || e.kind === 'conceal') && e.status === 'incident') ? ['يحتاج مراجعة', 't-da'] : STA[e.status] || ['', 't-mut'], left = e.status === 'pending' ? Math.max(0, Math.round(e.deadline - now())) : null;
-  return `<div class="card ev" id="ev_${e.id}"><div>${CLIP.urls[e.id] ? `<video src="${CLIP.urls[e.id]}" controls muted playsinline loop autoplay style="width:100%;border-radius:8px;margin-bottom:6px;background:#000"></video>` : ''}${e.img_c ? `<img src="${e.img_c}" onclick="zoom(this.src)">` : ''}${e.img_p ? `<div style="margin-top:6px"><img src="${e.img_p}" onclick="zoom(this.src)"><div class="xs mut">لحظة التفاعل (${esc(e.who || '')})</div></div>` : ''}<div class="pics">${e.img_b ? `<div><img src="${e.img_b}" onclick="zoom(this.src)"><div class="xs mut">قبل</div></div>` : ''}${e.img_a ? `<div><img src="${e.img_a}" onclick="zoom(this.src)"><div class="xs mut">بعد</div></div>` : ''}${e.img_r ? `<div><img src="${e.img_r}" onclick="zoom(this.src)"><div class="xs mut">عند الرجوع</div></div>` : ''}</div></div>
+  return `<div class="card ev" id="ev_${e.id}"><div>${clipHtml(e)}${e.img_c ? `<img src="${e.img_c}" onclick="zoom(this.src)">` : ''}${e.img_p ? `<div style="margin-top:6px"><img src="${e.img_p}" onclick="zoom(this.src)"><div class="xs mut">لحظة التفاعل (${esc(e.who || '')})</div></div>` : ''}<div class="pics">${e.img_b ? `<div><img src="${e.img_b}" onclick="zoom(this.src)"><div class="xs mut">قبل</div></div>` : ''}${e.img_a ? `<div><img src="${e.img_a}" onclick="zoom(this.src)"><div class="xs mut">بعد</div></div>` : ''}${e.img_r ? `<div><img src="${e.img_r}" onclick="zoom(this.src)"><div class="xs mut">عند الرجوع</div></div>` : ''}</div></div>
     <div><div class="row"><b>${esc(KIND[e.kind] || e.kind)}${e.name ? ': ' + esc(e.name) : ''} — ${esc(z.name)}</b><span class="tag ${s[1]}">${s[0]}${e.resolution ? ': ' + esc(RES[e.resolution] || e.resolution) : ''}</span></div>
     <div class="sm mut">${esc(z.section || '')} · ${tm(e.t_start)} (${ago(e.t_start)})${left !== null ? ' · تنتهي المهلة خلال ' + (left < 120 ? left + ' ث' : Math.round(left / 60) + ' د') : ''}</div>
     ${e.note ? `<div class="sm" style="margin-top:4px">${esc(e.note)}</div>` : ''}${aiLine(e)}<div class="row" style="margin-top:8px;gap:6px">${teachBtns(e, 'btn sm')}</div>${e.resolved_by ? `<div class="xs mut">عالجها: ${esc(e.resolved_by)}</div>` : ''}
