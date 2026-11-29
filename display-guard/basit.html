@@ -1832,14 +1832,14 @@ function flipCam(){ facingNow = facingNow === 'environment' ? 'user' : 'environm
 /* ----- كاميرات هكفيجن عبر «جسر مِرصاد» (bridge/mirsad_bridge.py على كمبيوتر المحل) -----
    المتصفح لا يفتح RTSP؛ الجسر يسحب البث الخفيف من الـ NVR ويقدّمه MJPEG على localhost، ونحن نرسمه على canvas ونحوّله لبث فيديو عادي،
    فيعمل المحرك والمقاطع وكل شيء كما مع كاميرا الموبايل */
-const bridgeUrl = () => (S.cfg.bridgeUrl || 'http://127.0.0.1:8765').replace(/\/+$/, '');
+const bridgeUrl = () => (S.cfg.bridgeUrl || (/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(location.origin) ? location.origin : 'http://127.0.0.1:8765')).replace(/\/+$/, '');
 async function pickBridge(){
   let L = null; try{ L = await (await fetch(bridgeUrl() + '/cameras', { cache: 'no-store' })).json(); }catch(e){}
   if(!L || !L.cameras){ openModal(`<h2>📡 كاميرات هكفيجن</h2><p class="sm">لم أجد «جسر مِرصاد» على <b dir="ltr">${esc(bridgeUrl())}</b>.</p>
     <ol class="sm" style="padding-inline-start:18px"><li>على هذا الكمبيوتر شغّل: <code dir="ltr">python mirsad_bridge.py cameras.json</code></li><li>تأكد أن ffmpeg مثبّت.</li><li>ارجع واضغط الزر مرة ثانية.</li></ol>
     <label class="sm">عنوان الجسر <input id="br_url" dir="ltr" value="${esc(bridgeUrl())}" style="width:100%"></label>
     <div class="row" style="margin-top:8px"><button class="btn pri" onclick="S.cfg.bridgeUrl=$('#br_url').value.trim();saveCfg();closeModal();pickBridge()">حاول مرة ثانية</button></div>`); return; }
-  openModal(`<h2>📡 اختر الكاميرا</h2><p class="xs mut">كل كاميرا تفتح في تبويب خاص بعارضاتها. لمراقبة عدة كاميرات افتح كل واحدة بتبويب.</p>${L.cameras.map(c => `<button class="btn w" style="margin:4px 0;justify-content:space-between" onclick="closeModal();openBridgeCam('${esc(c.id)}')"><span>${esc(c.name)}</span><span class="tag ${c.ok ? 't-ok' : 't-da'}">${c.ok ? 'يعمل' : (c.error ? 'متوقف' : 'يتصل…')}</span></button>`).join('')}`);
+  openModal(`<h2>📡 اختر الكاميرا</h2><p class="xs mut">كل كاميرا تفتح في تبويب خاص بعارضاتها. لمراقبة عدة كاميرات افتح كل واحدة بتبويب.</p>${L.cameras.map(c => `<button class="btn w" style="margin:4px 0;justify-content:space-between" onclick="closeModal();openBridgeCam('${esc(c.id)}')"><span>${esc(c.name)}</span><span class="tag ${c.ok ? 't-ok' : 't-da'}">${c.ok ? 'يعمل' : (c.hint ? esc(c.hint) : c.error ? 'متوقف' : 'يتصل…')}</span></button>`).join('')}`);
 }
 function openBridgeCam(id){ if(id === CAM_ID) return startBridge(id); location.hash = 'cam-' + id; location.reload(); }
 async function startBridge(id){
