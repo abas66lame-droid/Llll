@@ -309,7 +309,7 @@ a{color:var(--cyan)}
 <div class="card"><h2>اختيار الكاميرات</h2><p class="sub">اضغط على صورة الكاميرا حتى تختارها، وغيّر اسمها إذا تحب.</p><div id="cams" class="grid"></div>
 <div class="row" style="align-items:end"><label style="max-width:180px">قناة غير ظاهرة؟<input id="addch" type="number" min="1" placeholder="رقم القناة"></label><button type="button" class="b2" style="max-width:220px" onclick="addCh()">+ أضف القناة</button></div><div id="m3"></div></div>
 <div class="small"><a href="/cameras">جدار الكاميرات</a> · <a href="/app">فتح مِرصاد</a></div></main>
-<div class="bar"><div><span id="cnt" class="small">ما اخترت كاميرا بعد</span><button type="button" onclick="save()">✅ حفظ وبدء المراقبة</button></div></div>
+<div class="bar"><div><span style="display:flex;flex-direction:column;gap:2px"><span id="cnt" class="small">ما اخترت كاميرا بعد</span><label style="flex-direction:row;align-items:center;gap:6px;font-size:13px"><input type="checkbox" id="auto" checked style="width:16px;height:16px;padding:0"> شغّل مِرصاد وحده مع تشغيل الكمبيوتر</label></span><button type="button" onclick="save()">✅ حفظ وبدء المراقبة</button></div></div>
 <script>
 const $=id=>document.getElementById(id), SAVED=__SAVED__;
 function st(n){ [1,2,3].forEach(k=>{ const e=$('s'+k); e.classList.toggle('on',k===n); e.classList.toggle('ok',k<n); }); }
@@ -329,7 +329,7 @@ function camCard(ch,name,on){ return '<label class="cam'+(on?' on':'')+'"><img l
 function addCh(){ const ch=parseInt($('addch').value); if(!ch) return; if(document.querySelector('[data-ch="'+ch+'"]')) return note('m3','القناة '+ch+' موجودة بالقائمة'); $('cams').insertAdjacentHTML('beforeend',camCard(ch,'كاميرا '+ch,true)); $('addch').value=''; note('m3',''); cnt(); }
 async function save(){ const b=new URLSearchParams(); document.querySelectorAll('[data-ch]').forEach(x=>{ if(x.checked){ b.append('ch',x.dataset.ch); b.append('name',document.querySelector('[data-nm="'+x.dataset.ch+'"]').value); } });
   if(!b.getAll('ch').length) return note('m3','أشّر على كاميرا وحدة على الأقل',1);
-  await fetch('/setup',{method:'POST',body:b}); note('m3','✅ تم. ينفتح مِرصاد بعد ثواني…'); setTimeout(()=>location.href='/app',4000); }
+  await fetch('/setup',{method:'POST',body:b}); if($('auto')&&$('auto').checked) fetch('/autostart',{method:'POST',body:'on=1'}); note('m3','✅ تم. تنفتح الكاميرا وتبدي المراقبة بعد ثواني…'); setTimeout(()=>location.href='/app#cam-c'+b.getAll('ch')[0],4000); }
 </script></body></html>"""
     return (html.replace('__MSG__', '<div class="msg">%s</div>' % esc(msg) if msg else '').replace('__HOST__', esc(n.get('host', '')))
             .replace('__USER__', esc(n.get('user', ''))).replace('__PWH__', 'محفوظة (اتركها فارغة إذا لم تتغير)' if n.get('password') else '')
@@ -378,6 +378,17 @@ class H(BaseHTTPRequestHandler):
         if o and not (o.startswith('http://127.0.0.1') or o.startswith('http://localhost')):   # لا تقبل حفظ الإعدادات من مواقع أخرى
             self.head(403, 'text/plain'); return
         route = urllib.parse.urlsplit(self.path).path.strip('/')
+        if route == 'autostart':   # اختصار في مجلد «بدء التشغيل» بويندوز: يفتح مِرصاد وحده كل صباح
+            self.rfile.read(int(self.headers.get('Content-Length', 0) or 0))
+            ok = False
+            if os.name == 'nt':
+                try:
+                    st = os.path.join(os.environ.get('APPDATA', ''), r'Microsoft\Windows\Start Menu\Programs\Startup')
+                    exe = sys.executable if BUNDLE else '"%s" "%s"' % (sys.executable, os.path.abspath(__file__))
+                    open(os.path.join(st, 'Mirsad.cmd'), 'w', encoding='utf-8').write('@echo off\r\ncd /d "%s"\r\nstart "" %s\r\n' % (HERE, ('"%s"' % exe) if BUNDLE else exe))
+                    ok = True
+                except Exception: pass
+            return self.jsend({'ok': ok})
         if route == 'channels':   # حفظ عنوان الجهاز والمستخدم وكلمة السر، ثم جلب قائمة الكاميرات منه
             q = urllib.parse.parse_qs(self.rfile.read(int(self.headers.get('Content-Length', 0) or 0)).decode('utf-8'), keep_blank_values=True)
             old = {}

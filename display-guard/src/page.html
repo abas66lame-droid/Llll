@@ -606,6 +606,7 @@ const ENG = {
   // لكل تغيّر: هل لمسته يد (ومتى)، وما كان فيه قبل وما فيه الآن، ومقارنة كلٍّ منهما بالسطح المحيط
   cand(z, reg, F, sh, since){
     const cd = { z, reg, hT: handTouch(reg, since), before: DET.itemSig(this.base, F, reg, sh), after: DET.itemSig(F, this.base, reg, [-sh[0], -sh[1]]) };
+    cd.F = F; cd.sh = sh; // لمطابقة النقل بمربع بحجم الوجهة (انظر P2)
     cd.pol = (1 - DET.histSim(cd.after, DET.ringHist(F, reg))) - (1 - DET.histSim(cd.before, DET.ringHist(this.base, reg))); // موجب = وُضع شيء، سالب = أُخذ شيء
     // فلتر كاميرات السقف (مدرَّب على RetailAction): احتمال أن التغيّر قطعة أُخذت فعلاً لا جزء شخص أو ظل
     if(RA_MODEL){ const f = DET.regionFeats(this.base, F, null, reg); if(f){ cd.raF = f; cd.ra = +DET.treeProb(RA_MODEL, f).toFixed(3); } }
@@ -652,7 +653,15 @@ const ENG = {
       else if(!night && a.pol > 0 && a.reg.type !== 'rem') this.newInfo(a.z, a.reg, 'added', c, 'وضعت يدٌ قطعة عند هذا المكان.');
       else this.newRemoval(a.z, a.reg, c, night, a.before, 'رُصدت يد عند القطعة لحظة التغيّر' + (a.reg.type === 'add' ? ' (ظهر ما كان خلفها).' : '.') + (a.dbg.carry && a.dbg.carry.hide >= 0.8 ? ' اليد بعد الأخذ تبدو وكأنها تخفي القطعة (' + Math.round(a.dbg.carry.hide * 100) + '%).' : ''));
     }
-    const P2 = []; for(const a of Nd) for(const b of Nd) if(a !== b && src(a) && b.pol > 0){ const v = DET.sigSim(a.before, b.after); if(v > MOVE_SIM) P2.push([v + 0.5 * (b.pol - a.pol), v, a, b]); }
+    // (اختبار nudgeitem_nohand يفشل ~25%) أحياناً يُقرأ مكان القطعة القديم شريطاً أضيق من القطعة (جزء من الخلفية يشبه لونها)،
+    // فلا تطابق بصمته القطعة في مكانها الجديد. نعيد المقارنة بمربع بحجم الوجهة مثبّتاً على أحد أطراف الشريط
+    const beforeAs = (a, b) => { let best = 0; if(!a.F || (b.reg.w <= a.reg.w * 1.15 && b.reg.h <= a.reg.h * 1.15)) return 0;
+      const w = Math.max(a.reg.w, b.reg.w), h = Math.max(a.reg.h, b.reg.h);
+      for(const x of [a.reg.x, a.reg.x + a.reg.w - w]) for(const y of [a.reg.y, a.reg.y + a.reg.h - h]){
+        const bx = { x: Math.max(0, Math.min(1 - w, x)), y: Math.max(0, Math.min(1 - h, y)), w, h }, sg = DET.itemSig(this.base, a.F, bx, a.sh);
+        if(sg && sg.n > 30) best = Math.max(best, DET.sigSim(sg, b.after)); }
+      return best; };
+    const P2 = []; for(const a of Nd) for(const b of Nd) if(a !== b && src(a) && b.pol > 0){ let v = DET.sigSim(a.before, b.after); if(v <= MOVE_SIM) v = Math.max(v, beforeAs(a, b)); if(v > MOVE_SIM) P2.push([v + 0.5 * (b.pol - a.pol), v, a, b]); }
     P2.sort((x, y) => y[0] - x[0]);
     if(!night) for(const [, v, a, b] of P2){ if(used.has(a) || used.has(b)) continue; used.add(a); used.add(b); this.newMoved(a, b, c, v); }
     for(const a of Nd){ if(used.has(a)) continue; DBG_CUR = a.dbg;
