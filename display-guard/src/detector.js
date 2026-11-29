@@ -92,7 +92,16 @@ const DET = (() => {
     T.inliers = In.length; T.total = n; return T;
   }
   // صحة الصورة: متوسط السطوع ومتوسط قوة الحواف (الملمس). العدسة المغطاة أو المظلمة = ملمس شبه معدوم
-  function health(F){ let s = 0, t = 0, n = 0; for(let i = 0; i < F.g.length; i += 7){ s += F.g[i]; t += F.G[i]; n++; } return { mu: s / n, tex: t / n }; }
+  // صحة الصورة: السطوع والملمس الكلي + ملمس 6×6 خانات (لتمييز العدسة المغطاة — ينخفض الملمس في كل الخانات — عن شيل قطعة في خانة أو اثنتين)
+  function health(F){ let s = 0, t = 0, n = 0; for(let i = 0; i < F.g.length; i += 7){ s += F.g[i]; t += F.G[i]; n++; }
+    const N = 6, cs = new Float32Array(N * N), cn = new Float32Array(N * N);
+    for(let y = 0; y < F.h; y += 3) for(let x = 0; x < F.w; x += 3){ const k = Math.min(N - 1, (y * N / F.h) | 0) * N + Math.min(N - 1, (x * N / F.w) | 0); cs[k] += F.G[y * F.w + x]; cn[k]++; }
+    return { mu: s / n, tex: t / n, cells: Array.from(cs, (v, i) => v / Math.max(1, cn[i])) }; }
+  // العدسة المغطاة: الملمس صار متساوياً تقريباً في كل الخانات (ضجيج الحساس فقط) وأقل بوضوح من المرجع.
+  // شيل قطعة يغيّر خانة أو اثنتين فيبقى التفاوت بين الخانات كبيراً
+  function coverLike(base, cur){ if(!base || !base.cells || !cur || !cur.cells) return false;
+    const c = cur.cells, m = c.reduce((a, v) => a + v, 0) / c.length, sd = Math.sqrt(c.reduce((a, v) => a + (v - m) * (v - m), 0) / c.length);
+    return m < 0.6 * base.tex && sd / Math.max(1e-6, m) < 0.15; }
   // بصمة القطعة (لا تعتمد على المكان ولا الزاوية): بكسلات A التي تختلف عن B داخل المربع = القطعة نفسها
   // (عند الشيل: A = المرجع، B = الحالي؛ عند الظهور: العكس). البصمة = توزيع الألوان (4×4×4) + متوسط الملمس + المساحة
   function itemSig(A, B, box, shift){
@@ -393,7 +402,7 @@ const DET = (() => {
     return [...M.cols.map(i => f[i]), d, ...pcaProj(M.pcaA, ea), ...pcaProj(M.pcaB, df)]; }
   function visProb(M, f, eb, ea){ return treeProb(M, visFeats(M, f, eb, ea)); }
   function treeProb(M, x){ let s = M.base; for(const t of M.trees){ let i = 0; while(!t[i][4]){ const v = x[t[i][0]]; i = (v !== v ? t[i][6] : v <= t[i][1]) ? t[i][2] : t[i][3]; } s += t[i][5]; } return 1 / (1 + Math.exp(-s)); }
-  return { poseNorm, poseWindowFeats, treeProb, visFeats, visProb, regionFeats, frameFromCanvas, build, clone, estimateShift, estimateAffine, health, itemSig, sigSim, ringHist, histSim, recess, compareZone, motion, rebase, overlap, coarseSim, resize, alignThumb, mapZone };
+  return { coverLike, poseNorm, poseWindowFeats, treeProb, visFeats, visProb, regionFeats, frameFromCanvas, build, clone, estimateShift, estimateAffine, health, itemSig, sigSim, ringHist, histSim, recess, compareZone, motion, rebase, overlap, coarseSim, resize, alignThumb, mapZone };
 })();
 /* DETECTOR_END */
 if(typeof module !== 'undefined') module.exports = DET;

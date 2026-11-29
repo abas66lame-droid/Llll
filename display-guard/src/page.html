@@ -101,6 +101,8 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const rid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const now = () => Date.now() / 1000;
+// كاميرا هكفيجن عبر الجسر: كل كاميرا في تبويب خاص (#cam-<id>) وبعارضات محفوظة لها وحدها
+const CAM_ID = (location.hash.match(/^#cam-([\w-]{1,40})$/) || [])[1] || '', ZKEY = CAM_ID ? 'haris_zones_' + CAM_ID : 'haris_zones';
 const LS = { get(k, d){ try{ const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); }catch(e){ return d; } }, set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} } };
 function toast(m, ms = 3000){ const t = document.createElement('div'); t.className = 'toast'; t.textContent = m; document.body.appendChild(t); setTimeout(() => t.remove(), ms); }
 const tm = ts => ts ? new Date(ts * 1000).toLocaleString('ar-IQ', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'numeric' }) : '—';
@@ -127,11 +129,11 @@ const SIMPLE = !!window.SIMPLE;
 const MIRSAD_ICON = '<svg width="100%" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 104" role="img" aria-label="MIRSAD"> <defs><filter id="mg" x="-20%" y="-200%" width="140%" height="500%"><feGaussianBlur stdDeviation="2.2"/></filter></defs> <path d="M19 12 L101 8 Q107 8 107.5 14 L112 86 Q112.5 92 106 92 L14 96 Q8 96.3 8.4 90 L13 18 Q13.4 12.3 19 12 Z" fill="#fff" stroke="#0B3D91" stroke-width="9" stroke-linejoin="round"/> <g fill="#4B7BAA">  <rect x="27" y="24" width="18" height="15" rx="3"/><rect x="51" y="23" width="18" height="15" rx="3"/><rect x="75" y="22" width="18" height="15" rx="3"/>  <rect x="25" y="65" width="19" height="16" rx="3"/><rect x="50" y="64" width="19" height="16" rx="3"/><rect x="75" y="63" width="19" height="16" rx="3"/> </g> <rect x="0" y="48" width="120" height="7" rx="3.5" fill="#22D3EE" filter="url(#mg)" opacity=".8"/> <rect x="0" y="49.5" width="120" height="4" rx="2" fill="#22D3EE"/></svg>';
 if(SIMPLE) Object.assign(DEF, { test: true, testSec: 10, fine: true, conceal: true }); // نهج Veesion: كاميرا السقف تراقب حركة الإخفاء
 const S = {
-  cfg: Object.assign({}, DEF, LS.get('haris_cfg', {})), zones: LS.get('haris_zones', []), cleaning: LS.get('haris_cleaning', {}),
+  cfg: Object.assign({}, DEF, LS.get('haris_cfg', {})), zones: LS.get(ZKEY, []), cleaning: LS.get('haris_cleaning', {}),
   events: [], sales: [], tab: 'mon', evf: 'open', src: null, stream: null, running: false, demo: null,
   lastTick: 0, lastMs: 0, frames: 0, moving: {}, diag: {}, camState: 'ok', alertSeq: 0, drawing: null, snap: null, adminOk: false
 };
-const saveCfg = () => LS.set('haris_cfg', S.cfg), saveZones = () => LS.set('haris_zones', S.zones), saveCleaning = () => LS.set('haris_cleaning', S.cleaning);
+const saveCfg = () => LS.set('haris_cfg', S.cfg), saveZones = () => LS.set(ZKEY, S.zones), saveCleaning = () => LS.set('haris_cleaning', S.cleaning);
 const isDemo = () => S.src === 'demo';
 const FAST = /[?&]fast/.test(location.search);
 const isTest = () => !isDemo() && !!S.cfg.test;
@@ -322,6 +324,7 @@ function useStream(st, kind){
 }
 function startDemo(){ stopSource(true); S.snap = null; S.src = 'demo'; S.demo = new DemoSource(); S.demo.ensureZones(); startLoop(); render(); }
 function stopSource(silent){
+  if(S.bridgeStop){ S.bridgeStop(); S.bridgeStop = null; }
   if(S.stream){ S.stream.getTracks().forEach(t => t.stop()); S.stream = null; }
   S.src = null; S.demo = null; S.running = false; ENG.reset();
   if(!silent) render();
@@ -428,7 +431,9 @@ const ENG = {
     // العبث: العدسة مغطاة أو الصورة مظلمة. لا نحكم ولا نعيد ضبط المرجع (حتى لا تُخفى سرقة تحت الغطاء)،
     // وعند رجوع الرؤية نقارن بالمرجع القديم (عبر التثبيت ثم realign). التغطية أطول من المهلة = تنبيه، إلا الظلام ليلاً (إطفاء الأضواء)
     const hl = DET.health(F), hb = this.hb || hl;
-    if(hl.tex < Math.max(1.5, 0.3 * hb.tex) || hl.mu < 12){
+    // (ربط هكفيجن) البث المضغوط (MJPEG/H.264 الخفيف) يمحو تفاصيل الأسطح السادة: مشهد أبيض شيلت منه قطعة نزل ملمسه الكلي إلى 1.43
+    // فاعتُبر «مغطى» بالحد الثابت 1.5. الآن: مغطاة = ملمس متساوٍ في كل الخانات (6×6) وأقل من 60% من المرجع، أو أقل من 30% منه، أو ظلام
+    if(hl.mu < 12 || hl.tex < 0.3 * hb.tex || DET.coverLike(hb, hl)){
       const t = now(); if(!this.blindSince) this.blindSince = t;
       S.camState = 'blind'; S.zones.forEach(z => S.diag[z.id] = { state: 'blind' });
       if(!this.blindEv && !(night && hl.mu < 12) && t - this.blindSince >= blindSec()) this.blindEv = this.newTamper('cover', c);
@@ -739,7 +744,7 @@ const ENG = {
     }
   }
 };
-function addEvent(e){ if(isDemo()) e.demo = true; if(DBG_CUR && !e.dbg) e.dbg = DBG_CUR; S.events.unshift(e); if(S.running && CLIP.want(e)) CLIP.make(e); DB.put('events', e); if(S.events.length > 3000){ const old = S.events.pop(); DB.del('events', old.id); } refreshSoon(); JUDGE.ask(e); GEMINI.ask(e); }
+function addEvent(e){ if(isDemo()) e.demo = true; if(CAM_ID) e.cam = CAM_ID; if(DBG_CUR && !e.dbg) e.dbg = DBG_CUR; S.events.unshift(e); if(S.running && CLIP.want(e)) CLIP.make(e); DB.put('events', e); if(S.events.length > 3000){ const old = S.events.pop(); DB.del('events', old.id); } refreshSoon(); JUDGE.ask(e); GEMINI.ask(e); }
 // مقطع فيديو مع كل حدث (مثل Veesion): آخر 8 ثوانٍ في الذاكرة (4 صور/ث بعرض 320)، وعند الحدث تُضاف 4 ثوانٍ بعده ويُصنع ملف فيديو صغير
 // (طلب المستخدم: «ليش دقة الفيديو مو عالية؟») كان المقطع 320 بكسل و4 صور/ث من آخر صورة حلّلها المحرك (تتجدد كل ثانية فقط، فيبدو متقطعاً).
 // الآن: يلتقط مباشرة من الفيديو بقناته الخاصة (لا يلمس صورة المحرك frameCv) بعرض حتى 960 و8 صور/ث وجودة أعلى
@@ -1210,6 +1215,7 @@ function vMon(){
     ${!window.isSecureContext ? `<div class="note da">الكاميرا لا تعمل من هذا الرابط. على الموبايل افتح الصفحة من رابط يبدأ بـ <b>https://</b>، وعلى الكمبيوتر افتح الملف مباشرة بـ Chrome أو Edge.</div>` : ''}
     <div class="src" style="margin-top:12px">
       <button class="on" onclick="startCamera(null,'environment')"><b>📷 تشغيل الكاميرا</b><span class="sm mut">على الموبايل تُفتح الكاميرا الخلفية، وعلى الكمبيوتر كاميرا الويب. وجّهها نحو العارضة وثبّتها.</span></button>
+      <button onclick="pickBridge()"><b>📡 كاميرا هكفيجن</b><span class="sm mut">عبر «جسر مِرصاد» على كمبيوتر المحل: يسحب البث من جهاز التسجيل (NVR). كل كاميرا بتبويب خاص.</span></button>
       <button onclick="startDemo()"><b>🧪 تجربة بدون كاميرا</b><span class="sm mut">كاميرا افتراضية تُحاكي زبوناً يمر، وعرضاً لزبون، وبيعاً، وتنظيفاً، واختفاءً بدون بيع.</span></button>
     </div>
     <div class="row" style="margin-top:8px"><button class="btn sm" onclick="pickCamera()">اختيار كاميرا أخرى (كاميرا USB موصولة بالكمبيوتر)</button></div>
@@ -1416,6 +1422,33 @@ function fullLive(){ const el = $('#live'); if(!el) return;
   const f = el.requestFullscreen || el.webkitRequestFullscreen; if(f) f.call(el); else toast('ملء الشاشة غير مدعوم في هذا المتصفح'); }
 let facingNow = 'environment';
 function flipCam(){ facingNow = facingNow === 'environment' ? 'user' : 'environment'; startCamera(null, facingNow); }
+/* ----- كاميرات هكفيجن عبر «جسر مِرصاد» (bridge/mirsad_bridge.py على كمبيوتر المحل) -----
+   المتصفح لا يفتح RTSP؛ الجسر يسحب البث الخفيف من الـ NVR ويقدّمه MJPEG على localhost، ونحن نرسمه على canvas ونحوّله لبث فيديو عادي،
+   فيعمل المحرك والمقاطع وكل شيء كما مع كاميرا الموبايل */
+const bridgeUrl = () => (S.cfg.bridgeUrl || 'http://127.0.0.1:8765').replace(/\/+$/, '');
+async function pickBridge(){
+  let L = null; try{ L = await (await fetch(bridgeUrl() + '/cameras', { cache: 'no-store' })).json(); }catch(e){}
+  if(!L || !L.cameras){ openModal(`<h2>📡 كاميرات هكفيجن</h2><p class="sm">لم أجد «جسر مِرصاد» على <b dir="ltr">${esc(bridgeUrl())}</b>.</p>
+    <ol class="sm" style="padding-inline-start:18px"><li>على هذا الكمبيوتر شغّل: <code dir="ltr">python mirsad_bridge.py cameras.json</code></li><li>تأكد أن ffmpeg مثبّت.</li><li>ارجع واضغط الزر مرة ثانية.</li></ol>
+    <label class="sm">عنوان الجسر <input id="br_url" dir="ltr" value="${esc(bridgeUrl())}" style="width:100%"></label>
+    <div class="row" style="margin-top:8px"><button class="btn pri" onclick="S.cfg.bridgeUrl=$('#br_url').value.trim();saveCfg();closeModal();pickBridge()">حاول مرة ثانية</button></div>`); return; }
+  openModal(`<h2>📡 اختر الكاميرا</h2><p class="xs mut">كل كاميرا تفتح في تبويب خاص بعارضاتها. لمراقبة عدة كاميرات افتح كل واحدة بتبويب.</p>${L.cameras.map(c => `<button class="btn w" style="margin:4px 0;justify-content:space-between" onclick="closeModal();openBridgeCam('${esc(c.id)}')"><span>${esc(c.name)}</span><span class="tag ${c.ok ? 't-ok' : 't-da'}">${c.ok ? 'يعمل' : (c.error ? 'متوقف' : 'يتصل…')}</span></button>`).join('')}`);
+}
+function openBridgeCam(id){ if(id === CAM_ID) return startBridge(id); location.hash = 'cam-' + id; location.reload(); }
+async function startBridge(id){
+  const img = new Image(); img.crossOrigin = 'anonymous'; img.src = bridgeUrl() + '/cam/' + encodeURIComponent(id) + '.mjpg';
+  const cv = document.createElement('canvas'), x = cv.getContext('2d');
+  for(let i = 0; i < 150 && !img.naturalWidth; i++) await new Promise(r => setTimeout(r, 100));
+  if(!img.naturalWidth){ img.src = ''; toast('ما وصل بث من الجسر لهذه الكاميرا. تأكد أن الجسر شغّال وأن الكاميرا متصلة.', 7000); return; }
+  cv.width = img.naturalWidth; cv.height = img.naturalHeight;
+  const draw = () => { if(img.naturalWidth){ if(cv.width !== img.naturalWidth){ cv.width = img.naturalWidth; cv.height = img.naturalHeight; } x.drawImage(img, 0, 0); } };
+  draw(); const tm = setInterval(draw, 80);
+  // مراقبة صحة البث: إذا توقف الجسر عن استلام الصور من الـ NVR ننبّه مرة واحدة
+  let warned = false; const hc = setInterval(async () => { try{ const L = await (await fetch(bridgeUrl() + '/cameras', { cache: 'no-store' })).json(), c = (L.cameras || []).find(c => c.id === id);
+    if(c && !c.ok && !warned){ warned = true; toast('انقطع بث الكاميرا «' + c.name + '» من جهاز التسجيل. الجسر يعيد المحاولة تلقائياً.', 8000); } if(c && c.ok) warned = false; }catch(e){} }, 15000);
+  const st = cv.captureStream(12);
+  useStream(st, 'camera'); S.bridgeStop = () => { clearInterval(tm); clearInterval(hc); img.src = ''; }; S.bridgeCam = id;
+}
 async function pickCamera(){
   try{
     const tmp = await navigator.mediaDevices.getUserMedia({ video: true }); tmp.getTracks().forEach(t => t.stop());
@@ -1779,10 +1812,11 @@ setInterval(() => { header(); if(S.tab === 'mon') updMon();
 }, 1000);
 (async () => {
   await DB.open();
-  S.events = (await DB.all('events')).sort((a, b) => b.t_start - a.t_start);
+  S.events = (await DB.all('events')).filter(e => (e.cam || '') === CAM_ID).sort((a, b) => b.t_start - a.t_start);
   S.sales = (await DB.all('sales')).sort((a, b) => b.t - a.t);
   if(!window.isSecureContext) toast('افتح الملف مباشرة من الكمبيوتر بمتصفح Chrome أو Edge', 6000);
   render();
+  if(CAM_ID) startBridge(CAM_ID);
 })();
 </script>
 </body>

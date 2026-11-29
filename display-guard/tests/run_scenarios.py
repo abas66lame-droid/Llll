@@ -145,7 +145,10 @@ async def run_one(p, name):
         await pg.evaluate("window.loadMP = async () => {}; window.loadPose = async () => {};")
         await pg.evaluate(mock)
     await pg.click('text=تشغيل الكاميرا')
-    await pg.wait_for_timeout(secs * 1000)
+    if os.environ.get('DBGTEX'):
+        for k in range(secs // 2):
+            await pg.wait_for_timeout(2000); print(k*2, await pg.evaluate("(() => { const F = DET.frameFromCanvas(frameCv), h = DET.health(F), b = ENG.hb; return [S.camState, b && b.cells.map(v => +v.toFixed(1)).join(' '), h.cells.map(v => +v.toFixed(1)).join(' '), DET.coverFrac(b, h)]; })()"))
+    else: await pg.wait_for_timeout(secs * 1000)
     ev = await pg.evaluate("S.events.map(e => [zoneOf(e.zone).name, e.kind, e.status])")
     if os.environ.get('DBGEV'): print('  dbg', await pg.evaluate("JSON.stringify(S.events.map(e => [e.kind, e.dbg, e.note]))"))
     if name == 'lingerclip':  # أول ظهور لليد مقابل بداية مقطع الشيل

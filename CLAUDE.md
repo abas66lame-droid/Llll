@@ -20,8 +20,10 @@ Read `display-guard/PROJECT_SUMMARY.md` first (history, algorithms, thresholds, 
   - `node tests/unit_detector.js`
   - `python3 tests/make_videos.py` (once; needs numpy, pillow; output in `tests/out/`, git-ignored)
   - `CHROME=/usr/bin/google-chrome python3 tests/run_scenarios.py` (Python playwright; ~20 min, real time)
+  - `CHROME=/usr/bin/google-chrome python3 tests/run_bridge.py` (Hikvision bridge end-to-end; needs ffmpeg)
   - `node tests/judge_server.js` (server judge with a fake Claude client) and `node tests/judge_client.js` (page reaction to verdicts, mocked endpoint) — no API cost
 - Camera needs HTTPS (or file:// / localhost).
+- Hikvision: `bridge/mirsad_bridge.py` (stdlib + ffmpeg) pulls NVR sub-streams and serves MJPEG on 127.0.0.1; the page's «📡 كاميرا هكفيجن» opens one camera per tab (`#cam-<id>`, zones stored per camera). `bridge/cameras.json` holds NVR credentials: git-ignored, never commit or paste it.
 
 ### Hard rules
 - No manual product entry; detection is change-based, the baseline rebases per zone after every decision.
