@@ -1,0 +1,43 @@
+# يبني Mirsad.exe لويندوز: ملف واحد فيه الجسر + Python + ffmpeg + صفحة مِرصاد (haris.html العامة، بلا مفاتيح).
+# المستخدم ينزّله من تبويب Actions (Artifacts) ويشغّله بدبل كلك — لا تثبيت ولا أوامر.
+name: Build Mirsad.exe
+on:
+  push:
+    paths: ['display-guard/bridge/**', 'display-guard/haris.html', '.github/workflows/mirsad-exe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: PyInstaller
+        run: python -m pip install pyinstaller==6.11.1
+      - name: ffmpeg (essentials build, gyan.dev)
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip -OutFile ff.zip
+          Expand-Archive ff.zip -DestinationPath ff
+          Copy-Item (Get-ChildItem ff -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName ffmpeg.exe
+          .\ffmpeg.exe -version | Select-Object -First 1
+      - name: Build
+        run: python -m PyInstaller --onefile --name Mirsad --add-binary "ffmpeg.exe;." --add-data "display-guard/haris.html;." display-guard/bridge/mirsad_bridge.py
+      - name: Smoke test (starts, serves /setup)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\Mirsad.exe -ArgumentList 'smoke.json' -PassThru
+          Start-Sleep -Seconds 8
+          $r = Invoke-WebRequest -Uri http://127.0.0.1:8765/setup -UseBasicParsing
+          if ($r.StatusCode -ne 200) { throw 'setup page not served' }
+          $a = Invoke-WebRequest -Uri http://127.0.0.1:8765/app -UseBasicParsing
+          if ($a.Content.Length -lt 100000) { throw 'app not bundled' }
+          Stop-Process -Id $p.Id
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mirsad-windows
+          path: dist/Mirsad.exe
+          retention-days: 30

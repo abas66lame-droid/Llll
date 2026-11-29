@@ -8,7 +8,78 @@
 # (المتصفحات تسمح لصفحة https بالاتصال بـ localhost). كل كاميرا تُفتح في تبويب خاص بها: #cam-<id>
 #
 # الأمان: الجسر يستمع على 127.0.0.1 فقط افتراضياً، وكلمات السر تبقى في cameras.json على هذا الكمبيوتر — لا تُرسَل ولا تُرفع أبداً.
-import json, os, sys, time, threading, subprocess, shutil, urllib.parse
+import json, os, sys, time, threading, subprocess, shutil, urllib.parse, urllib.request, socket, uuid, re, webbrowser
+import xml.etree.ElementTree as ET
+
+# ملف exe واحد (PyInstaller): ffmpeg وصفحة مِرصاد داخل الحزمة
+BUNDLE = getattr(sys, '_MEIPASS', None)
+FFMPEG = os.path.join(BUNDLE, 'ffmpeg.exe') if BUNDLE and os.path.exists(os.path.join(BUNDLE, 'ffmpeg.exe')) else 'ffmpeg'
+
+
+# ----- اكتشاف أجهزة هكفيجن بالشبكة (بروتوكول SADP الرسمي: بث متعدد على 239.255.255.250:37020) -----
+def discover(timeout=3.0, port=37020, group='239.255.255.250'):
+    probe = ('<?xml version="1.0" encoding="utf-8"?><Probe><Uuid>%s</Uuid><Types>inquiry</Types></Probe>' % str(uuid.uuid4()).upper()).encode()
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
+    try: s.bind(('', 0))
+    except OSError: pass
+    s.settimeout(0.4); found = {}
+    end = time.time() + timeout
+    for _ in range(2):
+        try: s.sendto(probe, (group, port))
+        except OSError: pass
+    while time.time() < end:
+        try: data, addr = s.recvfrom(65535)
+        except socket.timeout: continue
+        except OSError: break
+        try: x = ET.fromstring(data.decode('utf-8', 'replace').strip())
+        except ET.ParseError: continue
+        g = lambda tag: (x.findtext('.//' + tag) or '').strip()
+        ip = g('IPv4Address') or addr[0]
+        if not ip or ip in found: continue
+        found[ip] = {'ip': ip, 'model': g('DeviceType') or g('DeviceDescription'), 'sn': g('DeviceSN'), 'http': int(g('HttpPort') or 80),
+                     'channels': int(g('DigitalChannelNum') or 0) + int(g('AnalogChannelNum') or 0) or None, 'active': g('Activated') != 'false'}
+    s.close(); return list(found.values())
+
+
+# ----- ISAPI (هكفيجن): قائمة القنوات وصورة من كل كاميرا، بمصادقة Digest -----
+def isapi(host, user, pw, path, http=80, timeout=6):
+    url = 'http://%s:%d%s' % (host, http, path)
+    pm = urllib.request.HTTPPasswordMgrWithDefaultRealm(); pm.add_password(None, url, user, pw)
+    op = urllib.request.build_opener(urllib.request.HTTPDigestAuthHandler(pm), urllib.request.HTTPBasicAuthHandler(pm))
+    with op.open(url, timeout=timeout) as r: return r.read()
+
+
+def strip_ns(xml):
+    return re.sub(r'\sxmlns(:\w+)?="[^"]+"', '', xml.decode('utf-8', 'replace'), count=0)
+
+
+def list_channels(host, user, pw, http=80):
+    """قنوات الـ NVR (الكاميرات الرقمية الموصولة به)، أو الكاميرا نفسها إن كان الجهاز كاميرا."""
+    out = []
+    try:
+        x = ET.fromstring(strip_ns(isapi(host, user, pw, '/ISAPI/ContentMgmt/InputProxy/channels', http)))
+        for c in x.findall('.//InputProxyChannel'):
+            cid = c.findtext('id'); nm = (c.findtext('name') or '').strip()
+            if cid and cid.isdigit(): out.append({'channel': int(cid), 'name': nm or 'كاميرا %s' % cid})
+    except urllib.error.HTTPError as e:
+        if e.code == 401: raise
+    except Exception: pass
+    if not out:   # كاميرا مباشرة أو NVR تناظري
+        try:
+            x = ET.fromstring(strip_ns(isapi(host, user, pw, '/ISAPI/System/Video/inputs/channels', http)))
+            for c in x.findall('.//VideoInputChannel'):
+                cid = c.findtext('id')
+                if cid and cid.isdigit(): out.append({'channel': int(cid), 'name': (c.findtext('name') or '').strip() or 'كاميرا %s' % cid})
+        except urllib.error.HTTPError as e:
+            if e.code == 401: raise
+        except Exception: pass
+    return out
+
+
+def snapshot(host, user, pw, ch, http=80):
+    return isapi(host, user, pw, '/ISAPI/Streaming/channels/%d01/picture' % int(ch), http, timeout=8)
+
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 SOI, EOI = b'\xff\xd8', b'\xff\xd9'
@@ -67,7 +138,7 @@ class Cam:
     def cmd(self):
         inp = (['-re', '-stream_loop', '-1', '-i', self.src] if self.is_file
                else ['-rtsp_transport', 'tcp', '-timeout', '10000000', '-i', self.src])
-        return ['ffmpeg', '-nostdin', '-loglevel', 'error', *inp, '-an',
+        return [FFMPEG, '-nostdin', '-loglevel', 'error', *inp, '-an',
                 '-vf', 'fps=%d,scale=%d:-2' % (self.fps, self.width), '-q:v', '3', '-f', 'image2pipe', '-vcodec', 'mjpeg', '-']
 
     def run(self):
@@ -127,24 +198,44 @@ def setup_page(msg=''):
     try: cfg = json.load(open(CFG_PATH, encoding='utf-8-sig'))
     except Exception: pass
     n = cfg.get('nvr') or {}
-    cams = [c for c in cfg.get('cameras', []) if c.get('channel')] or [{'name': 'كاميرا 1', 'channel': 1}]
     esc = lambda v: str(v).replace('&', '&amp;').replace('<', '&lt;').replace('"', '&quot;')
-    rows = ''.join('<div class="r"><input name="name" value="%s" placeholder="اسم الكاميرا"><input name="ch" value="%s" type="number" min="1" style="max-width:90px" placeholder="القناة"></div>' % (esc(c.get('name', '')), esc(c.get('channel', ''))) for c in cams)
-    return ('''<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>إعداد مِرصاد</title>
-<style>body{font:16px/1.7 Tahoma,sans-serif;background:#071631;color:#eaf2ff;margin:0;padding:24px}main{max-width:560px;margin:auto;display:flex;flex-direction:column;gap:14px}
-h1{margin:0;font-size:24px}label{display:flex;flex-direction:column;gap:4px;font-size:14px;color:#9fb6d8}input{font:inherit;padding:10px;border-radius:10px;border:1px solid #23406f;background:#0d2148;color:#fff}
-.r{display:flex;gap:8px}.r input{flex:1}button{font:inherit;padding:12px;border-radius:12px;border:0;background:#35c8ff;color:#06142e;font-weight:bold;cursor:pointer}
-.b2{background:#163061;color:#eaf2ff}.msg{background:#0f3a2a;border-radius:10px;padding:10px}.small{font-size:13px;color:#9fb6d8}</style></head><body><main>
-<h1>📡 ربط كاميرات هكفيجن</h1><p class="small">اكتب بيانات جهاز التسجيل (NVR). تُحفظ على هذا الكمبيوتر فقط.</p>%s
-<form method="post" action="/setup" style="display:flex;flex-direction:column;gap:12px">
-<label>عنوان جهاز التسجيل (IP)<input name="host" value="%s" placeholder="192.168.1.64" dir="ltr" required></label>
-<label>اسم المستخدم (مشاهدة فقط)<input name="user" value="%s" placeholder="mirsad_view" dir="ltr" required></label>
-<label>كلمة السر<input name="password" type="password" placeholder="%s" dir="ltr"></label>
-<div class="small">الكاميرات: الاسم ورقم القناة بجهاز التسجيل (أول كاميرا = 1)</div><div id="cams" style="display:flex;flex-direction:column;gap:8px">%s</div>
-<button type="button" class="b2" onclick="cams.insertAdjacentHTML('beforeend','<div class=r><input name=name placeholder=&quot;اسم الكاميرا&quot;><input name=ch type=number min=1 style=max-width:90px placeholder=القناة></div>')">+ كاميرا</button>
-<button>حفظ وتشغيل</button></form>
-<a href="/app" style="color:#35c8ff">← فتح مِرصاد</a> · <a href="/cameras" style="color:#9fb6d8">حالة الكاميرات</a></main></body></html>''' % (
-        '<div class="msg">%s</div>' % esc(msg) if msg else '', esc(n.get('host', '')), esc(n.get('user', '')), 'محفوظة (اتركها فارغة إذا لم تتغير)' if n.get('password') else '', rows)).encode()
+    saved = json.dumps([{'channel': c.get('channel'), 'name': c.get('name')} for c in cfg.get('cameras', []) if c.get('channel')], ensure_ascii=False)
+    html = """<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>إعداد مِرصاد</title>
+<style>body{font:16px/1.7 Tahoma,sans-serif;background:#071631;color:#eaf2ff;margin:0;padding:24px}main{max-width:760px;margin:auto;display:flex;flex-direction:column;gap:16px}
+h1{margin:0;font-size:24px}h2{margin:0;font-size:18px;color:#35c8ff}.step{background:#0b1f44;border:1px solid #1d3a6a;border-radius:16px;padding:16px;display:flex;flex-direction:column;gap:10px}
+label{display:flex;flex-direction:column;gap:4px;font-size:14px;color:#9fb6d8}input{font:inherit;padding:10px;border-radius:10px;border:1px solid #23406f;background:#0d2148;color:#fff}
+button{font:inherit;padding:12px;border-radius:12px;border:0;background:#35c8ff;color:#06142e;font-weight:bold;cursor:pointer}.b2{background:#163061;color:#eaf2ff;text-align:right}
+.msg{border-radius:10px;padding:10px;background:#0f3a2a}.err{background:#4a1820}.small{font-size:13px;color:#9fb6d8}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}.cam{background:#0d2148;border:2px solid #23406f;border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
+.cam.on{border-color:#35c8ff}.cam img{width:100%;aspect-ratio:16/9;object-fit:cover;background:#000}.cam div{padding:8px;display:flex;flex-direction:column;gap:6px}.cam input[type=text]{padding:6px}</style></head><body><main>
+<h1>📡 ربط كاميرات هكفيجن</h1>__MSG__
+<div class="step"><h2>١. جهاز التسجيل</h2><button type="button" onclick="find()">🔍 ابحث عن جهاز التسجيل بالشبكة</button><div id="devs" style="display:flex;flex-direction:column;gap:6px"></div>
+<label>أو اكتب عنوانه<input id="host" value="__HOST__" placeholder="192.168.1.64" dir="ltr"></label></div>
+<div class="step"><h2>٢. الدخول</h2><label>المستخدم (مشاهدة فقط)<input id="user" value="__USER__" placeholder="mirsad_view" dir="ltr"></label>
+<label>كلمة السر<input id="pw" type="password" placeholder="__PWH__" dir="ltr"></label><button type="button" onclick="load()">اعرض الكاميرات</button><div id="m2"></div></div>
+<div class="step"><h2>٣. اختر الكاميرات</h2><div class="small">أشّر على الكاميرات اللي تريد مِرصاد يراقبها، وغيّر اسمها إذا تحب.</div><div id="cams" class="grid"></div>
+<button type="button" onclick="save()">✅ حفظ وتشغيل</button><div id="m3"></div></div>
+<div class="small"><a href="/app" style="color:#35c8ff">← فتح مِرصاد</a> · <a href="/cameras" style="color:#9fb6d8">حالة الكاميرات</a></div></main>
+<script>
+const $=id=>document.getElementById(id), SAVED=__SAVED__;
+function note(el,t,bad){ $(el).innerHTML=t?'<div class="msg'+(bad?' err':'')+'">'+t+'</div>':''; }
+async function find(){ $('devs').innerHTML='<span class="small">يبحث… (3 ثواني)</span>';
+  try{ const r=await (await fetch('/discover')).json(); const L=r.devices||[];
+    $('devs').innerHTML=L.length?L.map(d=>'<button type="button" class="b2" onclick="$(\\'host\\').value=\\''+d.ip+'\\'">'+d.ip+' · '+(d.model||'هكفيجن')+(d.channels?' · '+d.channels+' قناة':'')+'</button>').join(''):'<span class="small">ما لكيت أجهزة. اكتب العنوان يدوياً (قسم الـIT يعرفه).</span>';
+    if(L.length===1) $('host').value=L[0].ip; }catch(e){ $('devs').innerHTML='<span class="small">تعذّر البحث. اكتب العنوان يدوياً.</span>'; } }
+async function load(){ note('m2','يتصل بجهاز التسجيل…'); const b=new URLSearchParams({host:$('host').value,user:$('user').value,password:$('pw').value});
+  try{ const r=await (await fetch('/channels',{method:'POST',body:b})).json(); if(r.error) return note('m2','❌ '+r.error,1);
+    const C=r.channels||[]; if(!C.length) return note('m2','❌ وصلت للجهاز بس ما لكيت كاميرات. تأكد من الصلاحيات.',1);
+    note('m2','✅ لكيت '+C.length+' كاميرا'); const on=new Set(SAVED.map(c=>c.channel)), nm={}; SAVED.forEach(c=>nm[c.channel]=c.name);
+    $('cams').innerHTML=C.map(c=>'<label class="cam'+(on.has(c.channel)?' on':'')+'"><img loading="lazy" src="/thumb?ch='+c.channel+'&t='+Date.now()+'" alt=""><div><span><input type="checkbox" data-ch="'+c.channel+'"'+(on.has(c.channel)?' checked':'')+' onchange="this.closest(\\'.cam\\').classList.toggle(\\'on\\',this.checked)"> قناة '+c.channel+'</span><input type="text" data-nm="'+c.channel+'" value="'+(nm[c.channel]||c.name).replace(/"/g,'&quot;')+'"></div></label>').join('');
+  }catch(e){ note('m2','❌ تعذّر الاتصال بالجسر',1); } }
+async function save(){ const b=new URLSearchParams(); document.querySelectorAll('[data-ch]').forEach(x=>{ if(x.checked){ b.append('ch',x.dataset.ch); b.append('name',document.querySelector('[data-nm="'+x.dataset.ch+'"]').value); } });
+  if(!b.getAll('ch').length) return note('m3','أشّر على كاميرا وحدة على الأقل',1);
+  await fetch('/setup',{method:'POST',body:b}); note('m3','✅ تم. ينفتح مِرصاد بعد ثواني…'); setTimeout(()=>location.href='/app',4000); }
+</script></body></html>"""
+    return (html.replace('__MSG__', '<div class="msg">%s</div>' % esc(msg) if msg else '').replace('__HOST__', esc(n.get('host', '')))
+            .replace('__USER__', esc(n.get('user', ''))).replace('__PWH__', 'محفوظة (اتركها فارغة إذا لم تتغير)' if n.get('password') else '')
+            .replace('__SAVED__', saved)).encode()
 
 
 class H(BaseHTTPRequestHandler):
@@ -168,7 +259,27 @@ class H(BaseHTTPRequestHandler):
         o = self.headers.get('Origin', '')
         if o and not (o.startswith('http://127.0.0.1') or o.startswith('http://localhost')):   # لا تقبل حفظ الإعدادات من مواقع أخرى
             self.head(403, 'text/plain'); return
-        if urllib.parse.urlsplit(self.path).path.strip('/') != 'setup':
+        route = urllib.parse.urlsplit(self.path).path.strip('/')
+        if route == 'channels':   # حفظ عنوان الجهاز والمستخدم وكلمة السر، ثم جلب قائمة الكاميرات منه
+            q = urllib.parse.parse_qs(self.rfile.read(int(self.headers.get('Content-Length', 0) or 0)).decode('utf-8'), keep_blank_values=True)
+            old = {}
+            try: old = json.load(open(CFG_PATH, encoding='utf-8-sig'))
+            except Exception: pass
+            on = old.get('nvr') or {}
+            host, user = (q.get('host') or [''])[0].strip(), (q.get('user') or [''])[0].strip()
+            pw = (q.get('password') or [''])[0] or on.get('password', '')
+            http = int((q.get('http') or [on.get('http_port', 80)])[0] or 80)
+            try:
+                chs = list_channels(host, user, pw, http)
+            except urllib.error.HTTPError as e:
+                return self.jsend({'error': 'المستخدم أو كلمة السر غلط' if e.code == 401 else 'رفض الجهاز الطلب (%d)' % e.code})
+            except Exception:
+                return self.jsend({'error': 'ما وصلت لجهاز التسجيل: تأكد من العنوان'})
+            old['nvr'] = {'host': host, 'rtsp_port': on.get('rtsp_port', 554), 'http_port': http, 'user': user, 'password': pw}
+            old.setdefault('cameras', [])
+            json.dump(old, open(CFG_PATH, 'w', encoding='utf-8'), ensure_ascii=False, indent=2)
+            return self.jsend({'channels': chs})
+        if route != 'setup':
             self.head(404, 'text/plain'); return
         q = urllib.parse.parse_qs(self.rfile.read(int(self.headers.get('Content-Length', 0) or 0)).decode('utf-8'), keep_blank_values=True)
         old = {}
@@ -177,19 +288,38 @@ class H(BaseHTTPRequestHandler):
         pw = (q.get('password') or [''])[0] or (old.get('nvr') or {}).get('password', '')
         cams = [{'id': 'c%d' % int(ch), 'name': nm.strip() or 'كاميرا %d' % int(ch), 'channel': int(ch)} for nm, ch in zip(q.get('name', []), q.get('ch', [])) if ch.strip().isdigit()]
         cfg = {k: v for k, v in old.items() if k not in ('nvr', 'cameras')}
-        cfg['nvr'] = {'host': (q.get('host') or [''])[0].strip(), 'rtsp_port': (old.get('nvr') or {}).get('rtsp_port', 554), 'user': (q.get('user') or [''])[0].strip(), 'password': pw}
+        on = old.get('nvr') or {}
+        cfg['nvr'] = {'host': (q.get('host') or [on.get('host', '')])[0].strip(), 'rtsp_port': on.get('rtsp_port', 554), 'http_port': on.get('http_port', 80), 'user': (q.get('user') or [on.get('user', '')])[0].strip(), 'password': pw}
         cfg['cameras'] = cams
         json.dump(cfg, open(CFG_PATH, 'w', encoding='utf-8'), ensure_ascii=False, indent=2)
         load_cams(cfg)
         self.head(200, 'text/html; charset=utf-8'); self.wfile.write(setup_page('✅ تم الحفظ. انتظر 10 ثواني ثم افتح «حالة الكاميرات» أو «فتح مِرصاد».'))
 
+    def creds(self):
+        cfg = {}
+        try: cfg = json.load(open(CFG_PATH, encoding='utf-8-sig'))
+        except Exception: pass
+        return cfg.get('nvr') or {}
+
+    def jsend(self, obj, code=200):
+        self.head(code, 'application/json; charset=utf-8'); self.wfile.write(json.dumps(obj, ensure_ascii=False).encode())
+
     def do_GET(self):
-        path = urllib.parse.urlsplit(self.path).path.strip('/')
+        sp = urllib.parse.urlsplit(self.path); path = sp.path.strip('/'); qs = urllib.parse.parse_qs(sp.query)
+        if path == 'discover':
+            return self.jsend({'devices': discover()})
+        if path == 'thumb':   # صورة مصغّرة من قناة، بالبيانات المحفوظة (كلمة السر لا تمر بالمتصفح)
+            n = self.creds()
+            try:
+                jpg = snapshot(n['host'], n['user'], n['password'], int(qs.get('ch', ['1'])[0]), int(n.get('http_port', 80)))
+                self.head(200, 'image/jpeg'); self.wfile.write(jpg)
+            except Exception:
+                self.head(502, 'text/plain')
+            return
         if path == 'setup':
             self.head(200, 'text/html; charset=utf-8'); self.wfile.write(setup_page()); return
         if path == 'app':   # مِرصاد نفسه من نفس الكمبيوتر (mirsad.html أو haris.html بجانب الجسر)
-            for f in ('mirsad.html', 'haris.html'):
-                fp = os.path.join(HERE, f)
+            for fp in [os.path.join(HERE, f) for f in ('mirsad.html', 'haris.html')] + ([os.path.join(BUNDLE, 'haris.html')] if BUNDLE else []):
                 if os.path.exists(fp):
                     self.head(200, 'text/html; charset=utf-8'); self.wfile.write(open(fp, 'rb').read()); return
             self.head(404, 'text/plain; charset=utf-8'); self.wfile.write('ضع mirsad.html بجانب الجسر'.encode()); return
@@ -224,18 +354,23 @@ class H(BaseHTTPRequestHandler):
 
 
 def main():
-    global CFG_PATH
-    if len(sys.argv) > 1: CFG_PATH = os.path.abspath(sys.argv[1])
+    global CFG_PATH, HERE
+    if BUNDLE: HERE = os.path.dirname(os.path.abspath(sys.executable)); CFG_PATH = os.path.join(HERE, 'cameras.json')
+    args = [a for a in sys.argv[1:] if not a.startswith('--')]
+    if args: CFG_PATH = os.path.abspath(args[0])
     cfg = {}
     if os.path.exists(CFG_PATH): cfg = json.load(open(CFG_PATH, encoding='utf-8-sig'))
-    if not shutil.which('ffmpeg'):
+    if FFMPEG == 'ffmpeg' and not shutil.which('ffmpeg'):
         print('تنبيه: ffmpeg غير موجود. نزّله من ffmpeg.org وأضفه للـ PATH.', flush=True)
     load_cams(cfg)
     host, port = cfg.get('listen', '127.0.0.1'), int(cfg.get('port', 8765))
     print('جسر مِرصاد يعمل: http://%s:%d — %d كاميرا. الإعداد: http://127.0.0.1:%d/setup' % (host, port, len(CAMS), port), flush=True)
     for c in CAMS.values():
         print('  %-10s %s' % (c.id, c.status()['source']), flush=True)
-    ThreadingHTTPServer((host, port), H).serve_forever()
+    srv = ThreadingHTTPServer((host, port), H)
+    if BUNDLE or '--open' in sys.argv:   # ملف exe: يفتح المتصفح وحده
+        threading.Timer(1.5, lambda: webbrowser.open('http://127.0.0.1:%d/%s' % (port, 'app' if CAMS else 'setup'))).start()
+    srv.serve_forever()
 
 
 if __name__ == '__main__':
