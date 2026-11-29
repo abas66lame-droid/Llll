@@ -298,7 +298,7 @@ button{font:inherit;padding:11px 16px;border-radius:11px;border:0;background:var
 .bar{position:fixed;inset:auto 0 0 0;background:#06122bee;border-top:1px solid var(--line);backdrop-filter:blur(6px)}.bar div{max-width:980px;margin:auto;padding:12px 18px;display:flex;align-items:center;justify-content:space-between;gap:12px}
 a{color:var(--cyan)}
 </style></head><body><main>
-<div class="hd"><svg class="logo" viewBox="0 0 520 170" aria-label="مِرصاد"><path d="M28 26 L196 18 Q206 18 206 28 L192 146 Q191 154 182 154 L38 150 Q28 150 27 140 L18 36 Q17 27 28 26 Z" fill="none" stroke="#eaf2ff" stroke-width="10" stroke-linejoin="round"/><g fill="#b9d3f5"><rect x="46" y="46" width="38" height="30" rx="6"/><rect x="94" y="45" width="38" height="30" rx="6"/><rect x="142" y="44" width="38" height="30" rx="6"/><rect x="48" y="100" width="38" height="30" rx="6"/><rect x="96" y="100" width="38" height="30" rx="6"/><rect x="144" y="100" width="36" height="30" rx="6"/></g><rect x="10" y="84" width="208" height="8" rx="4" fill="#8be3ff"/><line x1="240" y1="26" x2="240" y2="146" stroke="#eaf2ff" stroke-opacity=".5" stroke-width="2"/><text x="262" y="84" font-family="Segoe UI,Tahoma,sans-serif" font-weight="700" font-size="58" fill="#eaf2ff" letter-spacing="2">MIRSAD</text><text x="262" y="146" font-family="Segoe UI,Tahoma,sans-serif" font-weight="700" font-size="50" fill="#eaf2ff">مِرصاد</text></svg><div class="t"><b>ربط كاميرات هكفيجن</b>ثلاث خطوات، وتبدي المراقبة</div></div>__MSG__
+<div class="hd"><svg class="logo" viewBox="0 0 520 170" aria-label="مِرصاد"><path d="M28 26 L196 18 Q206 18 206 28 L192 146 Q191 154 182 154 L38 150 Q28 150 27 140 L18 36 Q17 27 28 26 Z" fill="none" stroke="#eaf2ff" stroke-width="10" stroke-linejoin="round"/><g fill="#b9d3f5"><rect x="46" y="46" width="38" height="30" rx="6"/><rect x="94" y="45" width="38" height="30" rx="6"/><rect x="142" y="44" width="38" height="30" rx="6"/><rect x="48" y="100" width="38" height="30" rx="6"/><rect x="96" y="100" width="38" height="30" rx="6"/><rect x="144" y="100" width="36" height="30" rx="6"/></g><rect x="10" y="84" width="208" height="8" rx="4" fill="#8be3ff"/><line x1="240" y1="26" x2="240" y2="146" stroke="#eaf2ff" stroke-opacity=".5" stroke-width="2"/><text x="262" y="84" font-family="Segoe UI,Tahoma,sans-serif" font-weight="700" font-size="58" fill="#eaf2ff" letter-spacing="2">MIRSAD</text><text x="262" y="146" font-family="Segoe UI,Tahoma,sans-serif" font-weight="700" font-size="50" fill="#eaf2ff">مِرصاد</text></svg><div class="t"><b>ربط كاميرات هكفيجن</b>ثلاث خطوات، وتبدي المراقبة · <a href="/help" target="_blank" title="دليل قسم تقنية المعلومات">؟ دليل قسم الـIT</a></div></div>__MSG__
 <div class="steps"><div class="stp on" id="s1"><i>١</i>جهاز التسجيل</div><div class="stp" id="s2"><i>٢</i>الدخول</div><div class="stp" id="s3"><i>٣</i>اختيار الكاميرات</div></div>
 <div class="card"><h2>جهاز التسجيل</h2><p class="sub">نبحث بالشبكة عن أجهزة هكفيجن، أو اكتب العنوان بإيدك.</p>
 <button type="button" onclick="find()">🔍 ابحث عن جهاز التسجيل</button><div id="devs" style="display:flex;flex-direction:column;gap:6px"></div>
@@ -438,6 +438,10 @@ class H(BaseHTTPRequestHandler):
             return
         if path == 'setup':
             self.head(200, 'text/html; charset=utf-8'); self.wfile.write(setup_page()); return
+        if path == 'help':   # دليل قسم تقنية المعلومات
+            for fp in [os.path.join(HERE, 'help.html')] + ([os.path.join(BUNDLE, 'help.html')] if BUNDLE else []):
+                if os.path.exists(fp):
+                    self.head(200, 'text/html; charset=utf-8'); self.wfile.write(open(fp, 'rb').read()); return
         if path == 'app':   # مِرصاد نفسه من نفس الكمبيوتر (mirsad.html أو haris.html بجانب الجسر)
             for fp in [os.path.join(HERE, f) for f in ('mirsad.html', 'haris.html')] + ([os.path.join(BUNDLE, 'haris.html')] if BUNDLE else []):
                 if os.path.exists(fp):

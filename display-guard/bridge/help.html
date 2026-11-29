@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>مِرصاد · دليل قسم تقنية المعلومات</title>
+<style>
+:root{--navy:#0a1f44;--cyan:#1593d6;--ink:#14213a;--mut:#56657d;--line:#d9e1ec;--soft:#f3f6fa;--good:#1f9d6a;--warn:#b7791f}
+*{box-sizing:border-box}html,body{margin:0;background:#fff;color:var(--ink);font:13.5px/1.65 "Segoe UI",Tahoma,sans-serif}
+@page{size:A4;margin:12mm}
+.hd{background:linear-gradient(135deg,#0a1f44,#12336e);color:#fff;padding:16px 22px;display:flex;align-items:center;justify-content:space-between;gap:12px;border-radius:12px}
+.hd svg{width:170px;height:auto;direction:ltr}.hd h1{margin:0;font-size:20px}.hd p{margin:2px 0 0;color:#b9cbe8;font-size:12.5px}
+main{max-width:920px;margin:auto;padding:14px;display:grid;grid-template-columns:1fr 1fr;gap:12px}
+section{border:1px solid var(--line);border-radius:10px;padding:9px 11px;break-inside:avoid}
+section.w{break-inside:auto}
+section.w{grid-column:1/-1}
+h2{margin:0 0 6px;font-size:14.5px;color:var(--navy);display:flex;align-items:center;gap:6px}
+h2 i{font-style:normal;background:var(--navy);color:#fff;border-radius:6px;width:22px;height:22px;display:inline-grid;place-items:center;font-size:12px}
+ol,ul{margin:0;padding-inline-start:18px}li{margin:1px 0}
+table{width:100%;border-collapse:collapse;font-size:12.5px}th,td{border-bottom:1px solid var(--line);padding:4px 6px;text-align:right;vertical-align:top}th{background:var(--soft);color:var(--mut);font-weight:600}
+code{direction:ltr;unicode-bidi:isolate;background:var(--soft);border:1px solid var(--line);border-radius:4px;padding:0 4px;font-size:12px}
+.flow{display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;font-size:12.5px}
+.flow b{background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:5px 9px;font-weight:600}.flow span{color:var(--mut)}
+.ok{color:var(--good);font-weight:600}.wn{color:var(--warn);font-weight:600}.mut{color:var(--mut)}
+@media (max-width:700px){main{grid-template-columns:1fr}}
+@media print{html,body{font-size:11.3px}main{max-width:none;padding:6px 0;gap:8px}.hd{padding:10px 16px}.hd svg{width:140px}section{padding:7px 9px}table{font-size:10.8px}th,td{padding:3px 5px}}
+</style></head><body>
+<div class="hd"><div><h1>دليل قسم تقنية المعلومات</h1><p>تشغيل «جسر مِرصاد» وربطه بأجهزة تسجيل هكفيجن · صفحة واحدة</p></div>
+<svg viewBox="0 0 520 170" aria-label="مِرصاد"><path d="M28 26 L196 18 Q206 18 206 28 L192 146 Q191 154 182 154 L38 150 Q28 150 27 140 L18 36 Q17 27 28 26 Z" fill="none" stroke="#fff" stroke-width="10" stroke-linejoin="round"/><g fill="#b9d3f5"><rect x="46" y="46" width="38" height="30" rx="6"/><rect x="94" y="45" width="38" height="30" rx="6"/><rect x="142" y="44" width="38" height="30" rx="6"/><rect x="48" y="100" width="38" height="30" rx="6"/><rect x="96" y="100" width="38" height="30" rx="6"/><rect x="144" y="100" width="36" height="30" rx="6"/></g><rect x="10" y="84" width="208" height="8" rx="4" fill="#8be3ff"/><line x1="240" y1="26" x2="240" y2="146" stroke="#fff" stroke-opacity=".5" stroke-width="2"/><text x="262" y="84" font-family="Segoe UI,Tahoma,sans-serif" font-weight="700" font-size="58" fill="#fff" letter-spacing="2">MIRSAD</text><text x="262" y="146" font-family="Segoe UI,Tahoma,sans-serif" font-weight="700" font-size="50" fill="#fff">مِرصاد</text></svg></div>
+<main>
+<section class="w"><h2><i>١</i>شلون يشتغل</h2>
+<div class="flow"><b>كاميرات هكفيجن</b><span>←</span><b>جهاز التسجيل NVR</b><span>← RTSP (البث الخفيف) ←</span><b>Mirsad.exe على كمبيوتر بالشبكة</b><span>←</span><b>المتصفح على نفس الكمبيوتر</b><span>← تنبيه ←</span><b>موبايل المشرف</b></div>
+<p class="mut" style="margin:6px 0 0">البرنامج <b>يقرأ بس</b>، وما يغيّر أي إعداد بجهاز التسجيل. التسجيل الكامل يبقى بجهاز التسجيل مثل ما هو. مِرصاد يحلل الصورة على الكمبيوتر، ويحفظ مقاطع الحالات بس.</p></section>
+
+<section><h2><i>٢</i>المتطلبات</h2><ul>
+<li>ويندوز 10 أو 11 (64 بت)، وما يحتاج تثبيت. <code>Mirsad.exe</code> بي كل شي (Python و ffmpeg).</li>
+<li><b>للتجربة:</b> معالج 4 أنوية، و8 جيجا رام. يتحمّل <b>1 إلى 8 كاميرات</b>.</li>
+<li>الكمبيوتر <b>على نفس شبكة</b> جهاز التسجيل (أو يوصله بالتوجيه).</li>
+<li>متصفح Chrome أو Edge.</li>
+<li><span class="wn">ملاحظة:</span> للـ450 كاميرا تنحتاج «نسخة السيرفر» (قيد التطوير).</li></ul></section>
+
+<section><h2><i>٣</i>تجهيز جهاز التسجيل</h2><ol>
+<li>سوّوا مستخدم جديد <code>mirsad_view</code> من نوع Operator أو User، وصلاحيته <b>Live View بس</b> للقنوات المطلوبة.</li>
+<li>تأكدوا إن <b>RTSP</b> مفعّل (المنفذ 554)، وإن <b>ISAPI</b> مفعّل (بالإصدارات الجديدة: Network ← Advanced ← Integration Protocol).</li>
+<li><b>البث الخفيف (Sub-stream) المقترح:</b> H.264، و1280×720 (أو D1)، و6 إلى 10 صور بالثانية، و512 إلى 1024 كيلوبت.</li>
+<li>الوقت مضبوط (NTP)، حتى تطابق أوقات الحالات التسجيل.</li></ol></section>
+
+<section class="w"><h2><i>٤</i>المنافذ والاتصالات</h2><table>
+<tr><th>الاتجاه</th><th>العنوان والمنفذ</th><th>الغرض</th></tr>
+<tr><td>داخل الكمبيوتر</td><td><code>127.0.0.1:8765</code> TCP</td><td>صفحات الإعداد والجدار والتطبيق. <b>ما تنفتح للشبكة</b></td></tr>
+<tr><td>الكمبيوتر ← جهاز التسجيل</td><td><code>554/TCP</code> RTSP</td><td>البث الخفيف <code>/Streaming/Channels/&lt;قناة&gt;02</code></td></tr>
+<tr><td>الكمبيوتر ← جهاز التسجيل</td><td><code>80/TCP</code> HTTP · ISAPI (Digest)</td><td>قائمة القنوات وصورة مصغّرة لكل قناة (قراءة بس)</td></tr>
+<tr><td>الكمبيوتر ← الشبكة المحلية</td><td><code>37020/UDP</code> بث متعدد على <code>239.255.255.250</code></td><td>البحث التلقائي عن أجهزة هكفيجن (SADP). وإذا انمنع، يفحص المنفذ 80 بالشبكة</td></tr>
+<tr><td>الكمبيوتر ← الإنترنت</td><td><code>api.anthropic.com:443</code></td><td>الحكم الذكي على الحالة المشبوهة بس (صور الحالة، بدون فيديو مستمر)</td></tr>
+<tr><td>الكمبيوتر ← الإنترنت</td><td>خادم Supabase الخاص بالشركة <code>:443</code></td><td>رفع مقاطع وصور الحالات وقراءتها</td></tr>
+<tr><td>الكمبيوتر ← الإنترنت (اختياري)</td><td><code>api.telegram.org:443</code></td><td>تنبيهات تليكرام إذا انفعّلت</td></tr>
+</table><p class="mut" style="margin:4px 0 0"><b>الحمل على الشبكة:</b> تقريباً 0.5 إلى 1 ميغابت لكل كاميرا بالبث الخفيف. وما ينطلب أي منفذ داخل من الإنترنت.</p></section>
+
+<section><h2><i>٥</i>البيانات والأمان</h2><ul>
+<li>الإعدادات وكلمة السر تنحفظ بملف <code>cameras.json</code> <b>جوّا المجلد بس</b>. احموا المجلد بصلاحيات ويندوز.</li>
+<li>كلمة السر <b>ما تظهر</b> بالصفحات، وتطلع مخفية بالسجلات.</li>
+<li>صفحة الإعداد ترفض أي طلب يجي من موقع ثاني.</li>
+<li>بدون تعرّف على الوجوه، وبدون فيديو مستمر للإنترنت.</li>
+<li><b>ننصح بـ:</b> شبكة كاميرات معزولة (VLAN)، وبدون Port Forwarding، وبدون P2P/Hik-Connect إذا ما تحتاجوه، وتحديث برنامج الأجهزة لأن بيها ثغرات معروفة من 2025.</li></ul></section>
+
+<section><h2><i>٦</i>التشغيل</h2><ol>
+<li>دبل كلك على <code>Mirsad.exe</code>. ويندوز ممكن يحذّر لأن الملف جديد وما عليه توقيع: <b>More info ← Run anyway</b>.</li>
+<li>تنفتح صفحة الإعداد: ابحث ← اختار الجهاز ← اكتب المستخدم وكلمة السر ← أشّر على الكاميرات ← «حفظ وبدء المراقبة».</li>
+<li><b>جدار الكاميرات:</b> <code>http://127.0.0.1:8765/cameras</code></li>
+<li><b>التشغيل اليومي:</b> نفس الملف، ويفتح مِرصاد وحده.</li>
+<li>حطوا <code>mirsad.html</code> (نسخة الشركة) بنفس المجلد حتى يشتغل الحكم الذكي.</li></ol></section>
+
+<section class="w"><h2><i>٧</i>حل المشاكل</h2><table>
+<tr><th>الرسالة أو المشكلة</th><th>السبب الأرجح</th><th>الحل</th></tr>
+<tr><td>«المستخدم أو كلمة السر غلط»</td><td>المصادقة فشلت (401)</td><td>تأكدوا من الحساب، وإن صلاحية Live View مفعّلة</td></tr>
+<tr><td>«ما وصلت لجهاز التسجيل»</td><td>العنوان غلط، أو شبكة ثانية، أو جدار ناري</td><td>جرّبوا <code>ping</code>، واسمحوا لـ 80 و 554 من الكمبيوتر للجهاز</td></tr>
+<tr><td>«رقم القناة غلط»</td><td>القناة غير موجودة (404)</td><td>شوفوا رقمها بجهاز التسجيل (أول كاميرا = 1)</td></tr>
+<tr><td>البحث ما لكى جهاز</td><td>البث المتعدد ممنوع بالشبكة</td><td>اكتبوا العنوان بإيدكم</td></tr>
+<tr><td>الكاميرا «متوقف» بالجدار</td><td>البث الخفيف ماطافي، أو الجهاز وصل لحد الاتصالات</td><td>فعّلوا Sub-stream، وقللوا المشاهدين على الجهاز</td></tr>
+<tr><td>ما تطلع صورة مصغّرة للقناة</td><td>ISAPI مطفي أو الصلاحية ناقصة</td><td>فعّلوا ISAPI، أو أضيفوا القناة برقمها</td></tr>
+</table></section>
+</main></body></html>
