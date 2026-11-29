@@ -102,6 +102,7 @@ def list_channels(host, user, pw, http=80):
             if cid and cid.isdigit(): out.append({'channel': int(cid), 'name': nm or 'كاميرا %s' % cid})
     except urllib.error.HTTPError as e:
         if e.code == 401: raise
+    except (urllib.error.URLError, OSError): raise   # ما وصلنا للجهاز أصلاً (عنوان غلط أو شبكة ثانية)
     except Exception: pass
     if not out:   # كاميرا مباشرة أو NVR تناظري
         try:
