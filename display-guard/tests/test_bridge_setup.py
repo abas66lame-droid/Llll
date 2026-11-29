@@ -33,6 +33,9 @@ async def main():
             res['good'] = await pg.inner_text('#m2')
             res['thumbs'] = await pg.evaluate("[...document.querySelectorAll('#cams img')].filter(i => i.naturalWidth > 0).length")
             await pg.check('[data-ch="1"]'); await pg.check('[data-ch="3"]'); await pg.fill('[data-nm="3"]', 'المدخل')
+            await pg.fill('#addch', '7'); await pg.click('text=أضف قناة برقمها'); await pg.wait_for_timeout(1200)
+            res['manual_thumb'] = await pg.evaluate("document.querySelector('[data-ch=\"7\"]').closest('.cam').querySelector('img').naturalWidth > 0")
+            await pg.fill('[data-nm="7"]', 'مخزن')
             await pg.click('text=حفظ وتشغيل'); await pg.wait_for_timeout(1500)
             html = await pg.content(); await pg.goto('http://127.0.0.1:%d/setup' % BR); html += await pg.content()
             res['pw_leak'] = 'S3cret!' in html
@@ -40,7 +43,7 @@ async def main():
         cfg = json.load(open(os.path.join(d, 'cameras.json'), encoding='utf-8'))
         res['saved'] = [(c['channel'], c['name']) for c in cfg['cameras']]
         ok = ('127.0.0.1' in res['found'] and 'غلط' in res['bad'] and 'لكيت 3' in res['good'] and res['thumbs'] == 3
-              and res['saved'] == [(1, 'Shelf A'), (3, 'المدخل')] and not res['pw_leak'] and cfg['nvr']['password'] == 'S3cret!' and not errs)
+              and res['saved'] == [(1, 'Shelf A'), (3, 'المدخل'), (7, 'مخزن')] and res['manual_thumb'] and not res['pw_leak'] and cfg['nvr']['password'] == 'S3cret!' and not errs)
         print(('PASS' if ok else 'FAIL'), 'bridge setup wizard', res, errs)
     finally:
         br.terminate(); nvr.terminate()

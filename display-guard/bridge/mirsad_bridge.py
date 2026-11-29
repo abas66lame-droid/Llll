@@ -42,6 +42,44 @@ def discover(timeout=3.0, port=37020, group='239.255.255.250'):
     s.close(); return list(found.values())
 
 
+# ----- خطة ب: إذا فشل SADP (شبكة مختلفة أو البث المتعدد ممنوع) نفحص الشبكة المحلية بحثاً عن أجهزة ترد على ISAPI -----
+def local_prefixes():
+    out = set()
+    try:
+        u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.connect(('10.255.255.255', 1)); out.add(u.getsockname()[0].rsplit('.', 1)[0]); u.close()
+    except OSError: pass
+    try:
+        for ip in socket.gethostbyname_ex(socket.gethostname())[2]:
+            if not ip.startswith('127.'): out.add(ip.rsplit('.', 1)[0])
+    except OSError: pass
+    return sorted(out)
+
+
+def probe_isapi(ip, port=80, timeout=0.6):
+    """جهاز هكفيجن يرد على /ISAPI/System/deviceInfo بطلب مصادقة (401) أو بمعلوماته."""
+    try:
+        c = socket.create_connection((ip, port), timeout=timeout); c.close()
+    except OSError: return None
+    try:
+        urllib.request.urlopen('http://%s:%d/ISAPI/System/deviceInfo' % (ip, port), timeout=1.5); return {'ip': ip, 'http': port, 'model': 'جهاز ISAPI'}
+    except urllib.error.HTTPError as e:
+        return {'ip': ip, 'http': port, 'model': 'جهاز هكفيجن (يطلب كلمة السر)'} if e.code == 401 else None
+    except Exception: return None
+
+
+def scan_subnet(prefixes=None, port=80, workers=64):
+    ips = ['%s.%d' % (p, i) for p in (prefixes or local_prefixes()) for i in range(1, 255)]
+    found, lock, it = [], threading.Lock(), iter(ips)
+    def work():
+        for ip in it:
+            r = probe_isapi(ip, port)
+            if r:
+                with lock: found.append(r)
+    ts = [threading.Thread(target=work, daemon=True) for _ in range(workers)]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    return sorted(found, key=lambda d: [int(x) for x in d['ip'].split('.')])
+
+
 # ----- ISAPI (هكفيجن): قائمة القنوات وصورة من كل كاميرا، بمصادقة Digest -----
 def isapi(host, user, pw, path, http=80, timeout=6):
     url = 'http://%s:%d%s' % (host, http, path)
@@ -214,6 +252,7 @@ button{font:inherit;padding:12px;border-radius:12px;border:0;background:#35c8ff;
 <div class="step"><h2>٢. الدخول</h2><label>المستخدم (مشاهدة فقط)<input id="user" value="__USER__" placeholder="mirsad_view" dir="ltr"></label>
 <label>كلمة السر<input id="pw" type="password" placeholder="__PWH__" dir="ltr"></label><button type="button" onclick="load()">اعرض الكاميرات</button><div id="m2"></div></div>
 <div class="step"><h2>٣. اختر الكاميرات</h2><div class="small">أشّر على الكاميرات اللي تريد مِرصاد يراقبها، وغيّر اسمها إذا تحب.</div><div id="cams" class="grid"></div>
+<div style="display:flex;gap:8px"><input id="addch" type="number" min="1" placeholder="رقم قناة" style="max-width:130px"><button type="button" class="b2" onclick="addCh()">+ أضف قناة برقمها</button></div>
 <button type="button" onclick="save()">✅ حفظ وتشغيل</button><div id="m3"></div></div>
 <div class="small"><a href="/app" style="color:#35c8ff">← فتح مِرصاد</a> · <a href="/cameras" style="color:#9fb6d8">حالة الكاميرات</a></div></main>
 <script>
@@ -221,14 +260,16 @@ const $=id=>document.getElementById(id), SAVED=__SAVED__;
 function note(el,t,bad){ $(el).innerHTML=t?'<div class="msg'+(bad?' err':'')+'">'+t+'</div>':''; }
 async function find(){ $('devs').innerHTML='<span class="small">يبحث… (3 ثواني)</span>';
   try{ const r=await (await fetch('/discover')).json(); const L=r.devices||[];
-    $('devs').innerHTML=L.length?L.map(d=>'<button type="button" class="b2" onclick="$(\\'host\\').value=\\''+d.ip+'\\'">'+d.ip+' · '+(d.model||'هكفيجن')+(d.channels?' · '+d.channels+' قناة':'')+'</button>').join(''):'<span class="small">ما لكيت أجهزة. اكتب العنوان يدوياً (قسم الـIT يعرفه).</span>';
-    if(L.length===1) $('host').value=L[0].ip; }catch(e){ $('devs').innerHTML='<span class="small">تعذّر البحث. اكتب العنوان يدوياً.</span>'; } }
-async function load(){ note('m2','يتصل بجهاز التسجيل…'); const b=new URLSearchParams({host:$('host').value,user:$('user').value,password:$('pw').value});
+    $('devs').innerHTML=L.length?L.map(d=>'<button type="button" class="b2" onclick="$(\\'host\\').value=\\''+d.ip+'\\';window.HTTP='+(d.http||80)+'">'+d.ip+' · '+(d.model||'هكفيجن')+(d.channels?' · '+d.channels+' قناة':'')+'</button>').join(''):'<span class="small">ما لكيت أجهزة. اكتب العنوان يدوياً (قسم الـIT يعرفه).</span>';
+    if(L.length===1){ $('host').value=L[0].ip; window.HTTP=L[0].http||80; } }catch(e){ $('devs').innerHTML='<span class="small">تعذّر البحث. اكتب العنوان يدوياً.</span>'; } }
+async function load(){ note('m2','يتصل بجهاز التسجيل…'); const b=new URLSearchParams({host:$('host').value,user:$('user').value,password:$('pw').value}); if(window.HTTP) b.append('http',window.HTTP);
   try{ const r=await (await fetch('/channels',{method:'POST',body:b})).json(); if(r.error) return note('m2','❌ '+r.error,1);
-    const C=r.channels||[]; if(!C.length) return note('m2','❌ وصلت للجهاز بس ما لكيت كاميرات. تأكد من الصلاحيات.',1);
+    const C=r.channels||[]; if(!C.length){ note('m2','⚠️ وصلت للجهاز بس ما رجّع قائمة الكاميرات (صلاحيات المستخدم). أضفها برقمها من الأسفل.',1); $('cams').innerHTML=''; SAVED.forEach(c=>$('cams').insertAdjacentHTML('beforeend',camCard(c.channel,c.name,true))); return; }
     note('m2','✅ لكيت '+C.length+' كاميرا'); const on=new Set(SAVED.map(c=>c.channel)), nm={}; SAVED.forEach(c=>nm[c.channel]=c.name);
-    $('cams').innerHTML=C.map(c=>'<label class="cam'+(on.has(c.channel)?' on':'')+'"><img loading="lazy" src="/thumb?ch='+c.channel+'&t='+Date.now()+'" alt=""><div><span><input type="checkbox" data-ch="'+c.channel+'"'+(on.has(c.channel)?' checked':'')+' onchange="this.closest(\\'.cam\\').classList.toggle(\\'on\\',this.checked)"> قناة '+c.channel+'</span><input type="text" data-nm="'+c.channel+'" value="'+(nm[c.channel]||c.name).replace(/"/g,'&quot;')+'"></div></label>').join('');
+    $('cams').innerHTML=C.map(c=>camCard(c.channel,nm[c.channel]||c.name,on.has(c.channel))).join(''); SAVED.filter(c=>!C.some(x=>x.channel===c.channel)).forEach(c=>$('cams').insertAdjacentHTML('beforeend',camCard(c.channel,c.name,true)));
   }catch(e){ note('m2','❌ تعذّر الاتصال بالجسر',1); } }
+function camCard(ch,name,on){ return '<label class="cam'+(on?' on':'')+'"><img loading="lazy" src="/thumb?ch='+ch+'&t='+Date.now()+'" alt="" onerror="this.alt=&quot;لا صورة من هذه القناة&quot;"><div><span><input type="checkbox" data-ch="'+ch+'"'+(on?' checked':'')+' onchange="this.closest(&quot;.cam&quot;).classList.toggle(&quot;on&quot;,this.checked)"> قناة '+ch+'</span><input type="text" data-nm="'+ch+'" value="'+String(name).replace(/"/g,'&quot;')+'"></div></label>'; }
+function addCh(){ const ch=parseInt($('addch').value); if(!ch) return; if(document.querySelector('[data-ch="'+ch+'"]')) return note('m3','القناة '+ch+' موجودة بالقائمة'); $('cams').insertAdjacentHTML('beforeend',camCard(ch,'كاميرا '+ch,true)); $('addch').value=''; note('m3',''); }
 async function save(){ const b=new URLSearchParams(); document.querySelectorAll('[data-ch]').forEach(x=>{ if(x.checked){ b.append('ch',x.dataset.ch); b.append('name',document.querySelector('[data-nm="'+x.dataset.ch+'"]').value); } });
   if(!b.getAll('ch').length) return note('m3','أشّر على كاميرا وحدة على الأقل',1);
   await fetch('/setup',{method:'POST',body:b}); note('m3','✅ تم. ينفتح مِرصاد بعد ثواني…'); setTimeout(()=>location.href='/app',4000); }
@@ -307,7 +348,9 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         sp = urllib.parse.urlsplit(self.path); path = sp.path.strip('/'); qs = urllib.parse.parse_qs(sp.query)
         if path == 'discover':
-            return self.jsend({'devices': discover()})
+            d = discover()
+            if not d: d = scan_subnet()   # خطة ب
+            return self.jsend({'devices': d})
         if path == 'thumb':   # صورة مصغّرة من قناة، بالبيانات المحفوظة (كلمة السر لا تمر بالمتصفح)
             n = self.creds()
             try:
