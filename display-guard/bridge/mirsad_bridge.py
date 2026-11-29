@@ -231,6 +231,37 @@ def load_cams(cfg):
         CAMS[cam['id']] = Cam(cfg, cam)
 
 
+SETUP_CSS = r'''<style>
+:root{--bg:#050d1f;--panel:#0b1a36;--panel2:#10244a;--line:#1d3563;--ink:#eaf2ff;--mut:#8fa6c8;--cyan:#35c8ff;--good:#45d39a;--bad:#ff7a7a;--gold:#d9b46a}
+*{box-sizing:border-box}html{background:var(--bg)}body{margin:0;background:radial-gradient(120% 600px at 50% 0%,#12336e 0%,#081733 60%,var(--bg) 100%) no-repeat,var(--bg);color:var(--ink);font:15px/1.7 "Segoe UI",Tahoma,sans-serif}
+main{max-width:980px;margin:auto;padding:28px 18px 120px;display:flex;flex-direction:column;gap:18px}
+.hd{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}.logo{width:220px;height:auto;direction:ltr}
+.hd .t{font-size:13px;color:var(--mut)}.hd .t b{display:block;font-size:20px;color:var(--ink)}
+.steps{display:flex;gap:8px}.stp{flex:1;display:flex;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;color:var(--mut);font-size:14px}
+.stp i{flex:none;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-weight:700;background:var(--panel2);color:var(--mut)}
+.stp.on{border-color:var(--cyan);color:var(--ink)}.stp.on i{background:var(--cyan);color:#06142e}.stp.ok i{background:var(--good);color:#06142e}
+.card{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:16px;padding:18px;display:flex;flex-direction:column;gap:12px}
+h2{margin:0;font-size:17px}.sub{margin:-6px 0 0;color:var(--mut);font-size:13px}
+.row{display:flex;gap:10px;flex-wrap:wrap}.row>*{flex:1;min-width:200px}
+label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mut)}input{font:inherit;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:#081633;color:#fff;outline:none}input:focus{border-color:var(--cyan)}
+button{font:inherit;padding:11px 16px;border-radius:11px;border:0;background:var(--cyan);color:#06142e;font-weight:700;cursor:pointer}button:hover{filter:brightness(1.08)}
+.b2{background:var(--panel2);color:var(--ink);border:1px solid var(--line);font-weight:600}
+.dev{display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:right;width:100%}.dev small{color:var(--mut);font-weight:400}
+.msg{border-radius:10px;padding:9px 12px;background:#0f3a2a;font-size:14px}.err{background:#4a1820}.small{font-size:13px;color:var(--mut)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
+.cam{position:relative;border-radius:14px;overflow:clip;border:2px solid var(--line);background:#000;cursor:pointer;display:block;transition:border-color .15s}
+.cam.on{border-color:var(--cyan);box-shadow:0 0 0 3px #35c8ff33}.cam img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;background:#0a1530}
+.cam .ov{position:absolute;inset:auto 0 0 0;padding:8px;background:linear-gradient(0deg,#000c,#0000);display:flex;flex-direction:column;gap:4px}
+.cam .chip{position:absolute;top:8px;right:8px;background:#000a;color:#fff;font-size:12px;border-radius:99px;padding:1px 9px}
+.cam .tick{position:absolute;top:8px;left:8px;width:26px;height:26px;border-radius:50%;border:2px solid #fff;background:#0006;display:grid;place-items:center;font-weight:700;color:#06142e}
+.cam.on .tick{background:var(--cyan);border-color:var(--cyan)}.cam.on .tick::after{content:"✓"}
+.cam input[type=checkbox]{position:absolute;opacity:0;pointer-events:none}.cam input[type=text]{padding:5px 8px;background:#0009;border-color:#ffffff33;font-size:14px}
+.bar{position:fixed;inset:auto 0 0 0;background:#06122bee;border-top:1px solid var(--line);backdrop-filter:blur(6px)}.bar div{max-width:980px;margin:auto;padding:12px 18px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+a{color:var(--cyan)}
+</style>'''
+SETUP_LOGO = r'''<svg class="logo" viewBox="0 0 520 170" aria-label="مِرصاد"><path d="M28 26 L196 18 Q206 18 206 28 L192 146 Q191 154 182 154 L38 150 Q28 150 27 140 L18 36 Q17 27 28 26 Z" fill="none" stroke="#eaf2ff" stroke-width="10" stroke-linejoin="round"/><g fill="#b9d3f5"><rect x="46" y="46" width="38" height="30" rx="6"/><rect x="94" y="45" width="38" height="30" rx="6"/><rect x="142" y="44" width="38" height="30" rx="6"/><rect x="48" y="100" width="38" height="30" rx="6"/><rect x="96" y="100" width="38" height="30" rx="6"/><rect x="144" y="100" width="36" height="30" rx="6"/></g><rect x="10" y="84" width="208" height="8" rx="4" fill="#8be3ff"/><line x1="240" y1="26" x2="240" y2="146" stroke="#eaf2ff" stroke-opacity=".5" stroke-width="2"/><text x="262" y="84" font-family="Segoe UI,Tahoma,sans-serif" font-weight="700" font-size="58" fill="#eaf2ff" letter-spacing="2">MIRSAD</text><text x="262" y="146" font-family="Segoe UI,Tahoma,sans-serif" font-weight="700" font-size="50" fill="#eaf2ff">مِرصاد</text></svg>'''
+
+
 def setup_page(msg=''):
     cfg = {}
     try: cfg = json.load(open(CFG_PATH, encoding='utf-8-sig'))
@@ -238,38 +269,64 @@ def setup_page(msg=''):
     n = cfg.get('nvr') or {}
     esc = lambda v: str(v).replace('&', '&amp;').replace('<', '&lt;').replace('"', '&quot;')
     saved = json.dumps([{'channel': c.get('channel'), 'name': c.get('name')} for c in cfg.get('cameras', []) if c.get('channel')], ensure_ascii=False)
-    html = """<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>إعداد مِرصاد</title>
-<style>body{font:16px/1.7 Tahoma,sans-serif;background:#071631;color:#eaf2ff;margin:0;padding:24px}main{max-width:760px;margin:auto;display:flex;flex-direction:column;gap:16px}
-h1{margin:0;font-size:24px}h2{margin:0;font-size:18px;color:#35c8ff}.step{background:#0b1f44;border:1px solid #1d3a6a;border-radius:16px;padding:16px;display:flex;flex-direction:column;gap:10px}
-label{display:flex;flex-direction:column;gap:4px;font-size:14px;color:#9fb6d8}input{font:inherit;padding:10px;border-radius:10px;border:1px solid #23406f;background:#0d2148;color:#fff}
-button{font:inherit;padding:12px;border-radius:12px;border:0;background:#35c8ff;color:#06142e;font-weight:bold;cursor:pointer}.b2{background:#163061;color:#eaf2ff;text-align:right}
-.msg{border-radius:10px;padding:10px;background:#0f3a2a}.err{background:#4a1820}.small{font-size:13px;color:#9fb6d8}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}.cam{background:#0d2148;border:2px solid #23406f;border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
-.cam.on{border-color:#35c8ff}.cam img{width:100%;aspect-ratio:16/9;object-fit:cover;background:#000}.cam div{padding:8px;display:flex;flex-direction:column;gap:6px}.cam input[type=text]{padding:6px}</style></head><body><main>
-<h1>📡 ربط كاميرات هكفيجن</h1>__MSG__
-<div class="step"><h2>١. جهاز التسجيل</h2><button type="button" onclick="find()">🔍 ابحث عن جهاز التسجيل بالشبكة</button><div id="devs" style="display:flex;flex-direction:column;gap:6px"></div>
-<label>أو اكتب عنوانه<input id="host" value="__HOST__" placeholder="192.168.1.64" dir="ltr"></label></div>
-<div class="step"><h2>٢. الدخول</h2><label>المستخدم (مشاهدة فقط)<input id="user" value="__USER__" placeholder="mirsad_view" dir="ltr"></label>
-<label>كلمة السر<input id="pw" type="password" placeholder="__PWH__" dir="ltr"></label><button type="button" onclick="load()">اعرض الكاميرات</button><div id="m2"></div></div>
-<div class="step"><h2>٣. اختر الكاميرات</h2><div class="small">أشّر على الكاميرات اللي تريد مِرصاد يراقبها، وغيّر اسمها إذا تحب.</div><div id="cams" class="grid"></div>
-<div style="display:flex;gap:8px"><input id="addch" type="number" min="1" placeholder="رقم قناة" style="max-width:130px"><button type="button" class="b2" onclick="addCh()">+ أضف قناة برقمها</button></div>
-<button type="button" onclick="save()">✅ حفظ وتشغيل</button><div id="m3"></div></div>
-<div class="small"><a href="/app" style="color:#35c8ff">← فتح مِرصاد</a> · <a href="/cameras" style="color:#9fb6d8">حالة الكاميرات</a></div></main>
+    html = """<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>مِرصاد · ربط الكاميرات</title>
+<style>
+:root{--bg:#050d1f;--panel:#0b1a36;--panel2:#10244a;--line:#1d3563;--ink:#eaf2ff;--mut:#8fa6c8;--cyan:#35c8ff;--good:#45d39a;--bad:#ff7a7a;--gold:#d9b46a}
+*{box-sizing:border-box}html{background:var(--bg)}body{margin:0;background:radial-gradient(120% 600px at 50% 0%,#12336e 0%,#081733 60%,var(--bg) 100%) no-repeat,var(--bg);color:var(--ink);font:15px/1.7 "Segoe UI",Tahoma,sans-serif}
+main{max-width:980px;margin:auto;padding:28px 18px 120px;display:flex;flex-direction:column;gap:18px}
+.hd{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}.logo{width:220px;height:auto;direction:ltr}
+.hd .t{font-size:13px;color:var(--mut)}.hd .t b{display:block;font-size:20px;color:var(--ink)}
+.steps{display:flex;gap:8px}.stp{flex:1;display:flex;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;color:var(--mut);font-size:14px}
+.stp i{flex:none;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-weight:700;background:var(--panel2);color:var(--mut)}
+.stp.on{border-color:var(--cyan);color:var(--ink)}.stp.on i{background:var(--cyan);color:#06142e}.stp.ok i{background:var(--good);color:#06142e}
+.card{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:16px;padding:18px;display:flex;flex-direction:column;gap:12px}
+h2{margin:0;font-size:17px}.sub{margin:-6px 0 0;color:var(--mut);font-size:13px}
+.row{display:flex;gap:10px;flex-wrap:wrap}.row>*{flex:1;min-width:200px}
+label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mut)}input{font:inherit;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:#081633;color:#fff;outline:none}input:focus{border-color:var(--cyan)}
+button{font:inherit;padding:11px 16px;border-radius:11px;border:0;background:var(--cyan);color:#06142e;font-weight:700;cursor:pointer}button:hover{filter:brightness(1.08)}
+.b2{background:var(--panel2);color:var(--ink);border:1px solid var(--line);font-weight:600}
+.dev{display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:right;width:100%}.dev small{color:var(--mut);font-weight:400}
+.msg{border-radius:10px;padding:9px 12px;background:#0f3a2a;font-size:14px}.err{background:#4a1820}.small{font-size:13px;color:var(--mut)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
+.cam{position:relative;border-radius:14px;overflow:clip;border:2px solid var(--line);background:#000;cursor:pointer;display:block;transition:border-color .15s}
+.cam.on{border-color:var(--cyan);box-shadow:0 0 0 3px #35c8ff33}.cam img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;background:#0a1530}
+.cam .ov{position:absolute;inset:auto 0 0 0;padding:8px;background:linear-gradient(0deg,#000c,#0000);display:flex;flex-direction:column;gap:4px}
+.cam .chip{position:absolute;top:8px;right:8px;background:#000a;color:#fff;font-size:12px;border-radius:99px;padding:1px 9px}
+.cam .tick{position:absolute;top:8px;left:8px;width:26px;height:26px;border-radius:50%;border:2px solid #fff;background:#0006;display:grid;place-items:center;font-weight:700;color:#06142e}
+.cam.on .tick{background:var(--cyan);border-color:var(--cyan)}.cam.on .tick::after{content:"✓"}
+.cam input[type=checkbox]{position:absolute;opacity:0;pointer-events:none}.cam input[type=text]{padding:5px 8px;background:#0009;border-color:#ffffff33;font-size:14px}
+.bar{position:fixed;inset:auto 0 0 0;background:#06122bee;border-top:1px solid var(--line);backdrop-filter:blur(6px)}.bar div{max-width:980px;margin:auto;padding:12px 18px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+a{color:var(--cyan)}
+</style></head><body><main>
+<div class="hd"><svg class="logo" viewBox="0 0 520 170" aria-label="مِرصاد"><path d="M28 26 L196 18 Q206 18 206 28 L192 146 Q191 154 182 154 L38 150 Q28 150 27 140 L18 36 Q17 27 28 26 Z" fill="none" stroke="#eaf2ff" stroke-width="10" stroke-linejoin="round"/><g fill="#b9d3f5"><rect x="46" y="46" width="38" height="30" rx="6"/><rect x="94" y="45" width="38" height="30" rx="6"/><rect x="142" y="44" width="38" height="30" rx="6"/><rect x="48" y="100" width="38" height="30" rx="6"/><rect x="96" y="100" width="38" height="30" rx="6"/><rect x="144" y="100" width="36" height="30" rx="6"/></g><rect x="10" y="84" width="208" height="8" rx="4" fill="#8be3ff"/><line x1="240" y1="26" x2="240" y2="146" stroke="#eaf2ff" stroke-opacity=".5" stroke-width="2"/><text x="262" y="84" font-family="Segoe UI,Tahoma,sans-serif" font-weight="700" font-size="58" fill="#eaf2ff" letter-spacing="2">MIRSAD</text><text x="262" y="146" font-family="Segoe UI,Tahoma,sans-serif" font-weight="700" font-size="50" fill="#eaf2ff">مِرصاد</text></svg><div class="t"><b>ربط كاميرات هكفيجن</b>ثلاث خطوات، وتبدي المراقبة</div></div>__MSG__
+<div class="steps"><div class="stp on" id="s1"><i>١</i>جهاز التسجيل</div><div class="stp" id="s2"><i>٢</i>الدخول</div><div class="stp" id="s3"><i>٣</i>اختيار الكاميرات</div></div>
+<div class="card"><h2>جهاز التسجيل</h2><p class="sub">نبحث بالشبكة عن أجهزة هكفيجن، أو اكتب العنوان بإيدك.</p>
+<button type="button" onclick="find()">🔍 ابحث عن جهاز التسجيل</button><div id="devs" style="display:flex;flex-direction:column;gap:6px"></div>
+<label>عنوان الجهاز (IP)<input id="host" value="__HOST__" placeholder="192.168.1.64" dir="ltr" oninput="st(1)"></label></div>
+<div class="card"><h2>الدخول</h2><p class="sub">حساب «مشاهدة فقط». كلمة السر تنحفظ على هذا الكمبيوتر بس.</p>
+<div class="row"><label>المستخدم<input id="user" value="__USER__" placeholder="mirsad_view" dir="ltr"></label><label>كلمة السر<input id="pw" type="password" placeholder="__PWH__" dir="ltr"></label></div>
+<button type="button" onclick="load()">اعرض الكاميرات</button><div id="m2"></div></div>
+<div class="card"><h2>اختيار الكاميرات</h2><p class="sub">اضغط على صورة الكاميرا حتى تختارها، وغيّر اسمها إذا تحب.</p><div id="cams" class="grid"></div>
+<div class="row" style="align-items:end"><label style="max-width:180px">قناة غير ظاهرة؟<input id="addch" type="number" min="1" placeholder="رقم القناة"></label><button type="button" class="b2" style="max-width:220px" onclick="addCh()">+ أضف القناة</button></div><div id="m3"></div></div>
+<div class="small"><a href="/cameras">جدار الكاميرات</a> · <a href="/app">فتح مِرصاد</a></div></main>
+<div class="bar"><div><span id="cnt" class="small">ما اخترت كاميرا بعد</span><button type="button" onclick="save()">✅ حفظ وبدء المراقبة</button></div></div>
 <script>
 const $=id=>document.getElementById(id), SAVED=__SAVED__;
+function st(n){ [1,2,3].forEach(k=>{ const e=$('s'+k); e.classList.toggle('on',k===n); e.classList.toggle('ok',k<n); }); }
+function cnt(){ const n=document.querySelectorAll('[data-ch]:checked').length; $('cnt').textContent=n?('تم اختيار '+n+' كاميرا'):'ما اخترت كاميرا بعد'; }
 function note(el,t,bad){ $(el).innerHTML=t?'<div class="msg'+(bad?' err':'')+'">'+t+'</div>':''; }
 async function find(){ $('devs').innerHTML='<span class="small">يبحث… (3 ثواني)</span>';
   try{ const r=await (await fetch('/discover')).json(); const L=r.devices||[];
-    $('devs').innerHTML=L.length?L.map(d=>'<button type="button" class="b2" onclick="$(\\'host\\').value=\\''+d.ip+'\\';window.HTTP='+(d.http||80)+'">'+d.ip+' · '+(d.model||'هكفيجن')+(d.channels?' · '+d.channels+' قناة':'')+'</button>').join(''):'<span class="small">ما لكيت أجهزة. اكتب العنوان يدوياً (قسم الـIT يعرفه).</span>';
-    if(L.length===1){ $('host').value=L[0].ip; window.HTTP=L[0].http||80; } }catch(e){ $('devs').innerHTML='<span class="small">تعذّر البحث. اكتب العنوان يدوياً.</span>'; } }
+    $('devs').innerHTML=L.length?L.map(d=>'<button type="button" class="b2 dev" onclick="$(\\'host\\').value=\\''+d.ip+'\\';window.HTTP='+(d.http||80)+';st(2)"><span>📼 '+(d.model||'جهاز هكفيجن')+'</span><small dir="ltr">'+d.ip+(d.channels?' · '+d.channels+' ch':'')+'</small></button>').join(''):'<span class="small">ما لكيت أجهزة. اكتب العنوان يدوياً (قسم الـIT يعرفه).</span>';
+    if(L.length===1){ $('host').value=L[0].ip; window.HTTP=L[0].http||80; st(2); } }catch(e){ $('devs').innerHTML='<span class="small">تعذّر البحث. اكتب العنوان يدوياً.</span>'; } }
 async function load(){ note('m2','يتصل بجهاز التسجيل…'); const b=new URLSearchParams({host:$('host').value,user:$('user').value,password:$('pw').value}); if(window.HTTP) b.append('http',window.HTTP);
   try{ const r=await (await fetch('/channels',{method:'POST',body:b})).json(); if(r.error) return note('m2','❌ '+r.error,1);
     const C=r.channels||[]; if(!C.length){ note('m2','⚠️ وصلت للجهاز بس ما رجّع قائمة الكاميرات (صلاحيات المستخدم). أضفها برقمها من الأسفل.',1); $('cams').innerHTML=''; SAVED.forEach(c=>$('cams').insertAdjacentHTML('beforeend',camCard(c.channel,c.name,true))); return; }
-    note('m2','✅ لكيت '+C.length+' كاميرا'); const on=new Set(SAVED.map(c=>c.channel)), nm={}; SAVED.forEach(c=>nm[c.channel]=c.name);
-    $('cams').innerHTML=C.map(c=>camCard(c.channel,nm[c.channel]||c.name,on.has(c.channel))).join(''); SAVED.filter(c=>!C.some(x=>x.channel===c.channel)).forEach(c=>$('cams').insertAdjacentHTML('beforeend',camCard(c.channel,c.name,true)));
+    note('m2','✅ لكيت '+C.length+' كاميرا'); st(3); const on=new Set(SAVED.map(c=>c.channel)), nm={}; SAVED.forEach(c=>nm[c.channel]=c.name);
+    $('cams').innerHTML=C.map(c=>camCard(c.channel,nm[c.channel]||c.name,on.has(c.channel))).join(''); SAVED.filter(c=>!C.some(x=>x.channel===c.channel)).forEach(c=>$('cams').insertAdjacentHTML('beforeend',camCard(c.channel,c.name,true))); cnt();
   }catch(e){ note('m2','❌ تعذّر الاتصال بالجسر',1); } }
-function camCard(ch,name,on){ return '<label class="cam'+(on?' on':'')+'"><img loading="lazy" src="/thumb?ch='+ch+'&t='+Date.now()+'" alt="" onerror="this.alt=&quot;لا صورة من هذه القناة&quot;"><div><span><input type="checkbox" data-ch="'+ch+'"'+(on?' checked':'')+' onchange="this.closest(&quot;.cam&quot;).classList.toggle(&quot;on&quot;,this.checked)"> قناة '+ch+'</span><input type="text" data-nm="'+ch+'" value="'+String(name).replace(/"/g,'&quot;')+'"></div></label>'; }
-function addCh(){ const ch=parseInt($('addch').value); if(!ch) return; if(document.querySelector('[data-ch="'+ch+'"]')) return note('m3','القناة '+ch+' موجودة بالقائمة'); $('cams').insertAdjacentHTML('beforeend',camCard(ch,'كاميرا '+ch,true)); $('addch').value=''; note('m3',''); }
+function camCard(ch,name,on){ return '<label class="cam'+(on?' on':'')+'"><img loading="lazy" src="/thumb?ch='+ch+'&t='+Date.now()+'" alt=""><span class="chip">قناة '+ch+'</span><span class="tick"></span><input type="checkbox" data-ch="'+ch+'"'+(on?' checked':'')+' onchange="this.closest(&quot;.cam&quot;).classList.toggle(&quot;on&quot;,this.checked);cnt()"><span class="ov"><input type="text" data-nm="'+ch+'" value="'+String(name).replace(/"/g,'&quot;')+'" onclick="event.preventDefault();event.stopPropagation();this.focus()"></span></label>'; }
+function addCh(){ const ch=parseInt($('addch').value); if(!ch) return; if(document.querySelector('[data-ch="'+ch+'"]')) return note('m3','القناة '+ch+' موجودة بالقائمة'); $('cams').insertAdjacentHTML('beforeend',camCard(ch,'كاميرا '+ch,true)); $('addch').value=''; note('m3',''); cnt(); }
 async function save(){ const b=new URLSearchParams(); document.querySelectorAll('[data-ch]').forEach(x=>{ if(x.checked){ b.append('ch',x.dataset.ch); b.append('name',document.querySelector('[data-nm="'+x.dataset.ch+'"]').value); } });
   if(!b.getAll('ch').length) return note('m3','أشّر على كاميرا وحدة على الأقل',1);
   await fetch('/setup',{method:'POST',body:b}); note('m3','✅ تم. ينفتح مِرصاد بعد ثواني…'); setTimeout(()=>location.href='/app',4000); }
@@ -277,6 +334,26 @@ async function save(){ const b=new URLSearchParams(); document.querySelectorAll(
     return (html.replace('__MSG__', '<div class="msg">%s</div>' % esc(msg) if msg else '').replace('__HOST__', esc(n.get('host', '')))
             .replace('__USER__', esc(n.get('user', ''))).replace('__PWH__', 'محفوظة (اتركها فارغة إذا لم تتغير)' if n.get('password') else '')
             .replace('__SAVED__', saved)).encode()
+
+
+def wall_page():
+    css, logo = SETUP_CSS, SETUP_LOGO
+    return ("""<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>مِرصاد · جدار الكاميرات</title>""" + css + """
+<style>.st{position:absolute;top:8px;left:8px;font-size:12px;border-radius:99px;padding:1px 9px;font-weight:700}.ok{background:var(--good);color:#06142e}.no{background:var(--bad);color:#2a0606}
+.ft{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px;background:var(--panel)}.ft b{font-size:14px}.ft small{color:var(--mut)} #wall .cam{background:var(--panel);align-self:start} #wall a.b2{white-space:nowrap;flex:none} #wall img[data-bad]{visibility:hidden}</style></head><body><main>
+<div class="hd">""" + logo + """<div class="t"><b>جدار الكاميرات</b><span id="sum">…</span></div></div>
+<div id="wall" class="grid"></div><div class="small"><a href="/setup">إضافة أو تعديل الكاميرات</a> · <a href="/app">فتح مِرصاد</a></div></main>
+<script>
+const W=document.getElementById('wall');
+async function tick(){ let L=[]; try{ L=(await (await fetch('/cameras.json',{cache:'no-store'})).json()).cameras||[]; }catch(e){}
+  const ok=L.filter(c=>c.ok).length; document.getElementById('sum').textContent=L.length?(ok+' من '+L.length+' كاميرا تعمل'):'ما مضاف كاميرات بعد';
+  L.forEach(c=>{ let el=document.getElementById('c_'+c.id); if(!el){ el=document.createElement('div'); el.id='c_'+c.id; el.className='cam'; el.style.cursor='default';
+      el.innerHTML='<img alt=""><span class="st"></span><div class="ft"><div><b></b><br><small></small></div><a class="b2" style="padding:6px 10px;border-radius:9px;text-decoration:none" href="/app#cam-'+c.id+'" target="_blank">فتح بمِرصاد</a></div>'; W.appendChild(el); }
+    const im=el.querySelector('img'); if(c.ok){ im.removeAttribute('data-bad'); im.src='/cam/'+c.id+'.jpg?t='+Date.now(); } else im.setAttribute('data-bad','1'); el.querySelector('b').textContent=c.name;
+    const s=el.querySelector('.st'); s.className='st '+(c.ok?'ok':'no'); s.textContent=c.ok?'● يعمل':'● متوقف';
+    el.querySelector('small').textContent=c.ok?(c.fps+' صورة/ث · '+c.width+' بكسل'):(c.hint||c.error||'يتصل…'); }); }
+tick(); setInterval(tick,2500);
+</script></body></html>""").encode()
 
 
 class H(BaseHTTPRequestHandler):
@@ -366,7 +443,9 @@ class H(BaseHTTPRequestHandler):
                 if os.path.exists(fp):
                     self.head(200, 'text/html; charset=utf-8'); self.wfile.write(open(fp, 'rb').read()); return
             self.head(404, 'text/plain; charset=utf-8'); self.wfile.write('ضع mirsad.html بجانب الجسر'.encode()); return
-        if path in ('', 'cameras'):
+        if path == 'cameras' and 'text/html' in (self.headers.get('Accept') or ''):
+            self.head(200, 'text/html; charset=utf-8'); self.wfile.write(wall_page()); return
+        if path in ('', 'cameras', 'cameras.json'):
             body = json.dumps({'mirsad_bridge': 1, 'cameras': [c.status() for c in CAMS.values()]}, ensure_ascii=False).encode()
             self.head(200, 'application/json; charset=utf-8'); self.wfile.write(body); return
         parts = path.split('/')
