@@ -1143,6 +1143,16 @@ function markNotProd(e){
   saveZones();
   toast(g.n >= 2 ? 'تعلّم مِرصاد: هذا المكان بـ«' + z.name + '» مو منتج، راح يتجاهل حركته' : 'انحفظ. إذا تكرر بنفس المكان، النظام يتجاهله', 6000);
 }
+// تقدّم التعلّم: لكل أسبوع، كم إنذار، وكم منها طلع غلط حسب تصنيف الموظفين. النزول = النظام دا يتحسّن
+function learnTrend(){
+  const W = [], t0 = now();
+  for(let k = 5; k >= 0; k--){ const a = t0 - (k + 1) * 7 * 86400, b = t0 - k * 7 * 86400;
+    const ev = S.events.filter(e => e.t_start >= a && e.t_start < b && ['removal', 'night', 'weak'].includes(e.kind) && e.truth);
+    W.push({ k, n: ev.length, f: ev.filter(e => e.truth === 'false').length }); }
+  const rows = W.map(w => `<div style="display:flex;align-items:center;gap:8px;margin:3px 0"><span class="xs mut" style="width:74px">${w.k ? 'قبل ' + w.k + ' أسبوع' : 'هذا الأسبوع'}</span>
+    <div class="bar" style="flex:1"><i style="width:${w.n ? Math.round(100 * w.f / w.n) : 0}%;background:#e53e3e"></i></div><span class="xs" style="width:92px">${w.n ? Math.round(100 * w.f / w.n) + '% غلط من ' + w.n : 'ماكو تصنيف'}</span></div>`).join('');
+  return `<div style="margin-top:10px"><b class="sm">📈 نسبة الإنذارات الغلط بالأسبوع (كل ما تنزل، النظام يتحسّن)</b>${rows}</div>`;
+}
 // ----- التعلّم الذاتي من تصنيف الموظفين («✓ صحيح / ✗ خطأ» و«سرقة مؤكدة») -----
 // 1) النموذج الخاص (HARIS_MODEL) يتحدّث فوراً بخطوة تعلّم صغيرة لكل تصنيف (انحدار لوجستي متصل)، ويُحفظ على الجهاز
 // 2) لكل عارضة: 3 إنذارات خاطئة أو أكثر خلال 14 يوماً، وأكثر من ثلاثة أضعاف المؤكدة ← «حذرة» (حساسية عادية بدل الدقيقة)
@@ -2008,7 +2018,7 @@ function vSet(){
   return `<h2>الإعدادات</h2>
     <div class="card"><h3>🧠 التعلّم الذاتي</h3><div class="sm">كل «✓ صحيح / ✗ خطأ» يعلّم النظام فوراً على هذا الجهاز، ويُرفع للخادم لإعادة التدريب الأسبوعية.</div>
       <div class="sm" style="margin-top:6px">تعلّم من <b>${L.n}</b> تصنيف${window.HARIS_MODEL ? '' : ' (النموذج الخاص غير موجود بهذه النسخة: تُحفظ التصنيفات للتدريب القادم)'}. أماكن «مو منتج» يتجاهلها: <b>${S.zones.reduce((a, z) => a + (z.ign || []).filter(g => g.n >= 2).length, 0)}</b> ${S.zones.some(z => (z.ign || []).length) && ACC.can('manager') ? '<button class="btn sm" onclick="if(confirm(\'ترجع المراقبة على كل الأماكن المتجاهلة؟\')){S.zones.forEach(z=>z.ign=[]);saveZones();render()}">مسحها</button>' : ''}<br>عارضات خُففت حساسيتها: <b>${cz.length ? cz.map(z => esc(z.name)).join('، ') : 'لا يوجد'}</b></div>
-      ${ACC.on() && ACC.role() === 'admin' ? '<button class="btn sm" style="margin-top:8px" onclick="LEARN.reset()">تصفير التعلّم (للمالك بس)</button>' : ''}</div>
+      ${learnTrend()}${ACC.on() && ACC.role() === 'admin' ? '<button class="btn sm" style="margin-top:8px" onclick="LEARN.reset()">تصفير التعلّم (للمالك بس)</button>' : ''}</div>
     <div class="card"><h3>عام</h3>${f('site', 'اسم الفرع')}<div class="f2">${f('open', 'بداية الدوام', 'time')}${f('close', 'نهاية الدوام', 'time')}</div>
       <div class="f2">${f('grace', 'مهلة رجوع المنتج (دقيقة)', 'number', 'min="1"')}${f('cleaning', 'مدة التنظيف/العرض (دقيقة)', 'number', 'min="1"')}</div>
       <div class="f2">${f('saleWin', 'نافذة مطابقة البيع (دقيقة)', 'number')}${f('poll', 'تحليل الصورة كل (ثانية)', 'number', 'min="2"')}</div>
