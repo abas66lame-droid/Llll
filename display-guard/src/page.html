@@ -1344,6 +1344,8 @@ const ACC = {
   ses: LS.get('haris_session', null), list: [], err: '',
   on(){ return !!(window.SB_URL && window.SB_KEY); },
   mail: u => String(u).trim().toLowerCase().replace(/[^a-z0-9._-]/g, '') + '@mirsad.local',
+  // Supabase يطلب 6 أحرف على الأقل؛ الشركة تريد رموز قصيرة (1111): نطوّلها داخلياً بنفس الطريقة بالدخول والإنشاء
+  pw: p => String(p) + '#Mirsad',
   async auth(path, body){
     const r = await fetch(window.SB_URL + '/auth/v1/' + path, { method: 'POST', headers: { apikey: window.SB_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({})); if(!r.ok) throw new Error(j.msg || j.error_description || j.message || ('HTTP ' + r.status)); return j;
@@ -1361,22 +1363,22 @@ const ACC = {
   can(min){ return !this.on() || !S.cfg.needLogin || (RANK[this.role()] || 0) >= RANK[min]; },
   who(){ return this.ses && this.ses.p ? (this.ses.p.full_name || this.ses.p.username) : ''; },
   async login(u, pw){
-    const j = await this.auth('token?grant_type=password', { email: this.mail(u), password: pw });
+    const j = await this.auth('token?grant_type=password', { email: this.mail(u), password: this.pw(pw) });
     const pr = await this.rest('mirsad_profiles?id=eq.' + j.user.id + '&select=*', {}, j.access_token);
     if(!pr || !pr[0]) throw new Error('الحساب موجود بس ما إله ملف بمِرصاد، كلّم المدير العام');
     if(!pr[0].active) throw new Error('هذا الحساب موقوف');
     this.keep(j, pr[0]);
   },
   async firstAdmin(u, name, pw){ // أول حساب = مدير عام (السياسة بقاعدة البيانات تسمح بهذا بس إذا الجدول فارغ)
-    const j = await this.auth('signup', { email: this.mail(u), password: pw });
+    const j = await this.auth('signup', { email: this.mail(u), password: this.pw(pw) });
     if(!j.access_token) throw new Error('فعّل الدخول بدون تأكيد إيميل: Authentication ← Email ← أطفئ Confirm email');
     const pr = await this.rest('mirsad_profiles', { method: 'POST', body: JSON.stringify({ id: j.user.id, username: u.trim().toLowerCase(), full_name: name, role: 'admin' }) }, j.access_token);
     this.keep(j, pr[0]);
   },
   async create(u, name, pw, role, branch){ // المدير العام يسوّي حساب: تسجيل بدون ما يغيّر دخوله، وبعدها يكتب الملف بصلاحيته
-    if(!/^[a-z0-9._-]{3,}$/i.test(u.trim())) throw new Error('اسم المستخدم: 3 أحرف إنكليزية أو أرقام على الأقل');
-    if(pw.length < 6) throw new Error('كلمة السر 6 أحرف على الأقل');
-    await this.fresh(); const j = await this.auth('signup', { email: this.mail(u), password: pw });
+    if(!/^[a-z0-9._-]{2,}$/i.test(u.trim())) throw new Error('اسم المستخدم: حرفين إنكليزية أو أرقام على الأقل');
+    if(pw.length < 4) throw new Error('الرمز 4 أحرف على الأقل');
+    await this.fresh(); const j = await this.auth('signup', { email: this.mail(u), password: this.pw(pw) });
     const id = (j.user || j).id; if(!id) throw new Error('ما انسوّى الحساب');
     await this.rest('mirsad_profiles', { method: 'POST', body: JSON.stringify({ id, username: u.trim().toLowerCase(), full_name: name, role, branch }) });
   },
@@ -1401,7 +1403,7 @@ async function doLogin(){ try{ $('#lm').style.color = 'var(--mut)'; $('#lm').tex
 function vAcc(){
   if(!ACC.on()) return '<h2>الحسابات</h2><div class="card sm">الحسابات تحتاج نسخة الشركة (mirsad.html) لأن بيها ربط الخادم.</div>';
   if(!ACC.ses) return `<h2>الحسابات</h2><div class="card" style="max-width:440px"><h3>👑 أول مرة: حساب المدير العام</h3><div class="sm mut">قبلها شغّل <code>sql/accounts.sql</code> بـ Supabase مرة وحدة. أول حساب يصير مدير عام.</div>
-    ${fld('au', '👤', 'اسم المستخدم (إنكليزي)')}${fld('an', '🪪', 'الاسم الكامل')}${fld('ap', '🔒', 'كلمة السر (6 أو أكثر)', 'password')}
+    ${fld('au', '👤', 'اسم المستخدم (إنكليزي)')}${fld('an', '🪪', 'الاسم الكامل')}${fld('ap', '🔒', 'الرمز (4 أو أكثر)', 'password')}
     <button class="bigbtn" onclick="accFirst()">سوّي الحساب</button><button class="btn" style="width:100%;margin-top:8px" onclick="S.cfg.needLogin=true;saveCfg();gate()">عندي حساب: دخول</button><div id="am" class="amsg"></div></div>`;
   const me = ACC.ses.p, adm = me.role === 'admin';
   if(adm && !ACC.list.length && !ACC.err && !ACC._l){ ACC._l = 1; ACC.load().then(render); }
@@ -1410,7 +1412,7 @@ function vAcc(){
   <div class="prof">${avatar(me)}<div><b style="font-size:16px">${esc(ACC.who())}</b><div class="sm">${ROLES[me.role]}${me.branch ? ' · ' + esc(me.branch) : ''} · @${esc(me.username)}</div></div><button class="btn sm" onclick="ACC.out()">خروج ↩</button></div>
   ${adm ? `<div class="kpis" style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px">${Object.keys(ROLES).map(r => `<div class="kpi"><div class="v">${cnt(r)}</div><div class="l">${ROLES[r]}</div></div>`).join('')}</div>
   <div class="card"><label class="sm" style="display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:auto" ${S.cfg.needLogin ? 'checked' : ''} onchange="S.cfg.needLogin=this.checked;saveCfg()"> 🔐 الدخول إجباري على هذا الجهاز</label></div>
-  <div class="card"><h3>➕ حساب جديد</h3><div class="f2">${fld('au', '👤', 'اسم المستخدم (إنكليزي)')}${fld('an', '🪪', 'الاسم الكامل')}${fld('ap', '🔒', 'كلمة السر (6 أو أكثر)', 'password')}
+  <div class="card"><h3>➕ حساب جديد</h3><div class="f2">${fld('au', '👤', 'اسم المستخدم (إنكليزي)')}${fld('an', '🪪', 'الاسم الكامل')}${fld('ap', '🔒', 'الرمز (4 أو أكثر)', 'password')}
     <div class="fld"><span>🎖️</span><select id="ar">${Object.entries(ROLES).map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select></div>${fld('ab', '🏬', 'الفرع')}</div>
     <button class="bigbtn" onclick="accNew()">إضافة الحساب</button><div id="am" class="amsg"></div></div>
   <div class="card"><h3>⚡ إضافة سريعة لهيكل الشركة</h3><div class="sm mut">ينسوّى حساب مشرف واحد و10 حسابات موظفين، بأسماء وكلمات سر تلقائية. تطلع ورقة تطبعها وتوزعها، وتكدر تعدّل الأسماء بعدين.</div>
