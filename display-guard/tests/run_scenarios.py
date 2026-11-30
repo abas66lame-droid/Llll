@@ -56,6 +56,8 @@ SCENARIOS = {
               lambda ev: any(s in ('incident', 'resolved') for _, k, s in ev if k == 'removal'), None),
     'gum':   ('gum.y4m',   [{'id': 'g', 'name': 'علكة', 'section': '', 'x': .35, 'y': .35, 'w': .3, 'h': .3}], 25,
               lambda ev: [s for _, k, s in ev if k == 'removal'] == ['incident'], None),
+    # بدون رسم عارضة: المراقبة على كل الصورة — نفس سرقة العلكة والماوس لازم تنكشف
+    'user_whole': ('user.y4m', [], 40, lambda ev: sum(1 for _, k, s in ev if k == 'removal' and s == 'incident') >= 1, None),
     'user':  ('user.y4m',  [GUM, MOUSE], 40,  # 40ث: يتسع لأجهزة أبطأ (MediaPipe على CPU يبطئ القراءات)
               lambda ev: {z for z, k, s in ev if k == 'removal' and s == 'incident'} == {'العلكة', 'الماوس'}, None),
     'focus': ('focus.y4m', [{'id': 'k', 'name': 'ك', 'section': '', 'x': .149, 'y': .27, 'w': .52, 'h': .17}], 40,

@@ -763,7 +763,7 @@ function grabFrame(){
 // مؤقّت داخل Worker حتى لا يتباطأ التحليل عندما لا تكون الصفحة في الواجهة
 let ticker = null;
 function startLoop(){
-  S.running = true;
+  S.running = true; autoZone();
   if(ticker) return;
   try{
     const w = new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(1),500)'], { type: 'text/javascript' })));
@@ -1560,6 +1560,8 @@ function learnTrend(){
     <div class="bar" style="flex:1"><i style="width:${w.n ? Math.round(100 * w.f / w.n) : 0}%;background:#e53e3e"></i></div><span class="xs" style="width:92px">${w.n ? Math.round(100 * w.f / w.n) + '% غلط من ' + w.n : 'ماكو تصنيف'}</span></div>`).join('');
   return `<div style="margin-top:10px"><b class="sm">📈 نسبة الإنذارات الغلط بالأسبوع (كل ما تنزل، النظام يتحسّن)</b>${rows}</div>`;
 }
+// بدون رسم: إذا الكاميرا ما بيها عارضات، المراقبة على كل الصورة (يتحذف وحده أول ما ترسم عارضة)
+function autoZone(){ if(!S.zones.length){ S.zones.push({ id: 'all', name: 'الصورة كاملة', section: '', x: 0.01, y: 0.01, w: 0.98, h: 0.98, auto: true }); saveZones(); } }
 // ----- التعلّم الذاتي من تصنيف الموظفين («✓ صحيح / ✗ خطأ» و«سرقة مؤكدة») -----
 // 1) النموذج الخاص (HARIS_MODEL) يتحدّث فوراً بخطوة تعلّم صغيرة لكل تصنيف (انحدار لوجستي متصل)، ويُحفظ على الجهاز
 // 2) لكل عارضة: 3 إنذارات خاطئة أو أكثر خلال 14 يوماً، وأكثر من ثلاثة أضعاف المؤكدة ← «حذرة» (حساسية عادية بدل الدقيقة)
@@ -1891,7 +1893,7 @@ function vMon(){
     ${SIMPLE ? '<div class="counts" id="counts"></div>' : ''}<div class="chips" id="chips"></div>
     ${S.zones.length && Math.max(...S.zones.map(z => z.w)) < 0.55 ? `<div class="note wa" style="margin-top:8px">📏 العارضة صغيرة في الصورة: كل علبة صارت بضع نقاط فيضعف الكشف. <b>قرّب الموبايل</b> حتى تملأ العارضة أغلب عرض الصورة، ثم احذف العارضة وارسمها من جديد.</div>` : ''}
     <div class="card feed" id="feed"></div>
-    ${!S.zones.length && !S.drawMode ? `<div class="note wa" style="margin-top:10px"><b>الخطوة التالية:</b> اضغط «✏️ رسم عارضة على الصورة» وارسم مربعاً حول العارضة، حتى تبدأ المراقبة.</div>` : ''}
+    ${!S.zones.length && !S.drawMode ? `<div class="note wa" style="margin-top:10px">المراقبة تشتغل على <b>كل الصورة</b> بدون رسم. إذا تريد تركّز على عارضة معيّنة، اضغط «✏️ رسم عارضة».</div>` : ''}
     ${!isDemo() ? `<div class="card" style="padding:10px 14px"><div class="row" style="justify-content:space-between"><div><b class="sm">وضع الاختبار السريع</b><div class="xs mut">${isTest() ? 'مفعّل: المهلة ' + fmtGrace() + '، والتحليل كل ثانية. أطفئه قبل التشغيل الفعلي.' : 'للتجربة فقط: مهلة قصيرة جداً وتحليل كل ثانية.'}</div></div>
       <div class="row">${isTest() ? `<select style="width:auto" onchange="S.cfg.testSec=+this.value;saveCfg();render()">${[5, 10, 15, 30].map(s => `<option value="${s}" ${+S.cfg.testSec === s ? 'selected' : ''}>${s} ثانية</option>`).join('')}</select>` : ''}<button class="sw ${isTest() ? 'on' : ''}" onclick="S.cfg.test=!S.cfg.test;saveCfg();render()"></button></div></div>
       <div class="row" style="justify-content:space-between;margin-top:10px"><div><b class="sm">دقة عالية للقطع الصغيرة</b><div class="xs mut">علكة، شاحن، إكسسوارات صغيرة. ارسم المربع ضيقاً حول مكانها.</div></div><button class="sw ${S.cfg.fine ? 'on' : ''}" onclick="S.cfg.fine=!S.cfg.fine;saveCfg();render()"></button></div>
@@ -1937,7 +1939,7 @@ function mountDraw(){
   cv.onpointerup = () => { const d = S.drawing; if(!d) return; S.drawing = null; paint();
     const r = { x: Math.min(d.x0, d.x1), y: Math.min(d.y0, d.y1), w: Math.abs(d.x1 - d.x0), h: Math.abs(d.y1 - d.y0) };
     if(r.w > 0.03 && r.h > 0.03 && SIMPLE){ // رسم مباشر بلا نموذج: العارضة تُحفظ فوراً وتبدأ مراقبتها
-      S.zones.push(Object.assign({ id: rid(), name: 'عارضة ' + (S.zones.length + 1), section: '' }, r)); saveZones(); S.drawMode = false; S.freeze = null; S.touchAt = now(); render(); toast('تم حفظ العارضة، والمراقبة تعمل عليها الآن'); }
+      S.zones = S.zones.filter(z => !z.auto); S.zones.push(Object.assign({ id: rid(), name: 'عارضة ' + (S.zones.length + 1), section: '' }, r)); saveZones(); S.drawMode = false; S.freeze = null; S.touchAt = now(); render(); toast('تم حفظ العارضة، والمراقبة تعمل عليها الآن'); }
     else if(r.w > 0.03 && r.h > 0.03){ window._afterZone = () => { S.drawMode = false; S.freeze = null; S.touchAt = now(); render(); }; zoneForm(null, r); }
     else if(SIMPLE){ const z = S.zones.find(z => r.x >= z.x && r.x <= z.x + z.w && r.y >= z.y && r.y <= z.y + z.h); if(z) confirmBox('حذف هذه العارضة؟', () => { S.zones = S.zones.filter(x => x.id !== z.id); saveZones(); render(); }); }
     else { const z = S.zones.find(z => r.x >= z.x && r.x <= z.x + z.w && r.y >= z.y && r.y <= z.y + z.h); if(z) zoneForm(z.id); } };
