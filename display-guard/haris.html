@@ -1651,7 +1651,7 @@ function counts(){
 
 // ----- الحسابات (Supabase Auth + جدول mirsad_profiles، انظر sql/accounts.sql) -----
 // اسم المستخدم يتحوّل لبريد داخلي، فما يحتاج الموظف إيميل. الأدوار: staff موظف، supervisor مشرف، manager مدير فرع، admin مدير عام.
-const ROLES = { staff: 'موظف', supervisor: 'مشرف', manager: 'مدير فرع', admin: 'مدير عام' }, RANK = { staff: 1, supervisor: 2, manager: 3, admin: 4 };
+const ROLES = { staff: 'موظف', supervisor: 'مشرف', manager: 'مدير فرع', admin: 'المالك / مدير عام' }, RANK = { staff: 1, supervisor: 2, manager: 3, admin: 4 };
 const ACC = {
   ses: LS.get('haris_session', null), list: [], err: '',
   on(){ return !!(window.SB_URL && window.SB_KEY); },
@@ -1725,11 +1725,27 @@ function vAcc(){
   <div class="card"><h3>➕ حساب جديد</h3><div class="f2">${fld('au', '👤', 'اسم المستخدم (إنكليزي)')}${fld('an', '🪪', 'الاسم الكامل')}${fld('ap', '🔒', 'كلمة السر (6 أو أكثر)', 'password')}
     <div class="fld"><span>🎖️</span><select id="ar">${Object.entries(ROLES).map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select></div>${fld('ab', '🏬', 'الفرع')}</div>
     <button class="bigbtn" onclick="accNew()">إضافة الحساب</button><div id="am" class="amsg"></div></div>
+  <div class="card"><h3>⚡ إضافة سريعة لهيكل الشركة</h3><div class="sm mut">ينسوّى حساب مشرف واحد و10 حسابات موظفين، بأسماء وكلمات سر تلقائية. تطلع ورقة تطبعها وتوزعها، وتكدر تعدّل الأسماء بعدين.</div>
+    <div class="f2">${fld('bb', '🏬', 'الفرع')}${fld('bn', '🔢', 'عدد الموظفين (10)', 'number')}</div><button class="bigbtn" onclick="accBulk()">سوّي الحسابات</button><div id="bm" class="amsg"></div></div>
   <div class="card"><h3>👥 الموظفين (${L.length})</h3>${ACC.err ? `<div class="amsg">${esc(ACC.err)}</div>` : ''}
     <div class="ugrid">${L.map(p => `<div class="uc ${p.active ? '' : 'off'}"><div class="t">${avatar(p)}<div style="flex:1;min-width:0"><b>${esc(p.full_name || p.username)}</b><div class="xs mut">@${esc(p.username)}${p.branch ? ' · ' + esc(p.branch) : ''}</div></div>${roleChip(p.role)}</div>
       ${p.id === me.id ? '<div class="xs mut">هذا حسابك</div>' : `<div style="display:flex;gap:6px"><select style="padding:5px 8px" onchange="ACC.patch('${p.id}',{role:this.value})">${Object.entries(ROLES).map(([k, n]) => `<option value="${k}" ${p.role === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
       <button class="btn sm" onclick="ACC.patch('${p.id}',{active:${!p.active}})">${p.active ? '⏸ إيقاف' : '▶ تفعيل'}</button></div>`}</div>`).join('')}</div></div>`
   : '<div class="card sm mut">إدارة الحسابات للمدير العام بس.</div>'}`;
+}
+async function accBulk(){
+  const br = $('#bb').value.trim(), n = Math.min(50, +$('#bn').value || 10), out = [], m = $('#bm'), taken = new Set(ACC.list.map(p => p.username));
+  const pw = () => { const a = new Uint32Array(2); crypto.getRandomValues(a); return 'M' + (a[0] % 9000 + 1000) + '-' + (a[1] % 9000 + 1000); };
+  const want = [['supervisor', 'مشرف', 'mushrif']].concat(Array.from({ length: n }, (_, i) => ['staff', 'موظف ' + (i + 1), 'staff' + (i + 1)]));
+  for(const [role, name, u0] of want){
+    let u = u0, k = 2; while(taken.has(u)) u = u0 + '_' + k++; taken.add(u);
+    const p = pw(); m.style.color = 'var(--mut)'; m.textContent = 'جاري: ' + name + '…';
+    try{ await ACC.create(u, name, p, role, br); out.push([name, u, p, ROLES[role]]); }catch(x){ out.push([name, u, '✗ ' + x.message, ROLES[role]]); }
+  }
+  await ACC.load(); render();
+  const w = window.open('', '_blank'); if(!w){ alert(out.map(r => r.join('  ')).join('\n')); return; }
+  w.document.write(`<html dir="rtl"><meta charset="utf-8"><title>حسابات مِرصاد</title><body style="font-family:Tahoma;padding:20px"><h2>حسابات مِرصاد · ${esc(br)}</h2><p>سلّم كل موظف ورقته. كلمة السر تنعرض هنا مرة وحدة بس.</p>
+    <table border="1" cellpadding="8" style="border-collapse:collapse;width:100%"><tr><th>الاسم</th><th>الدور</th><th>اسم المستخدم</th><th>كلمة السر</th></tr>${out.map(r => `<tr><td>${esc(r[0])}</td><td>${r[3]}</td><td dir="ltr">${esc(r[1])}</td><td dir="ltr"><b>${esc(r[2])}</b></td></tr>`).join('')}</table><p><button onclick="print()">🖨️ طباعة</button></p></body></html>`);
 }
 async function accFirst(){ try{ await ACC.firstAdmin($('#au').value, $('#an').value, $('#ap').value); S.cfg.needLogin = true; saveCfg(); render(); toast('انسوّى حساب المدير العام'); }catch(x){ $('#am').textContent = x.message; } }
 async function accNew(){ try{ $('#am').textContent = '…'; await ACC.create($('#au').value, $('#an').value, $('#ap').value, $('#ar').value, $('#ab').value); await ACC.load(); render(); toast('انضاف الحساب'); }catch(x){ $('#am').textContent = /registered/i.test(x.message) ? 'اسم المستخدم مستعمل' : x.message; } }
