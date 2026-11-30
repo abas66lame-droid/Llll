@@ -718,6 +718,18 @@ async function startCamera(deviceId, facing){
     useStream(st, 'camera');
   }catch(e){ toast('تعذّر فتح الكاميرا: ' + (e.message || e)); }
 }
+// تجربة بفيديو مسجّل (مقطع من جهاز التسجيل على فلاشة، أو فيديو من الهاتف): يشتغل كأنه كاميرا حية
+function pickVideoFile(){
+  const f = document.createElement('input'); f.type = 'file'; f.accept = 'video/*';
+  f.onchange = () => { const file = f.files[0]; if(!file) return; const v = document.createElement('video');
+    v.muted = true; v.playsInline = true; v.src = URL.createObjectURL(file); v.style.cssText = 'position:fixed;width:2px;height:2px;opacity:0;pointer-events:none'; document.body.appendChild(v);
+    v.onloadeddata = () => { const st = (v.captureStream || v.mozCaptureStream || (() => null)).call(v);
+      if(!st){ v.remove(); return toast('هذا المتصفح ما يدعم التجربة بفيديو. استعمل Chrome', 7000); }
+      v.onended = () => toast('🎞 خلص الفيديو. شوف تبويب «الحالات» للنتيجة', 8000);
+      useStream(st, 'file'); S.fileVid = v; toast('🎞 يشتغل «' + file.name + '» كأنه كاميرا. خلّيه لحد ما يخلص', 6000); };
+    v.play().catch(() => toast('ما اشتغل الفيديو، جرّب ملف ثاني (mp4)')); };
+  f.click();
+}
 function clearDemo(){
   if(S.zones.some(z => z.demo)){ S.zones = S.zones.filter(z => !z.demo); saveZones(); }
   S.events.filter(e => e.demo).forEach(e => DB.del('events', e.id)); S.events = S.events.filter(e => !e.demo);
@@ -727,7 +739,7 @@ function useStream(st, kind){
   stopSource(true); clearDemo(); S.snap = null;
   S.stream = st; S.src = kind; S.demo = null;
   const v = $('#vid'); v.srcObject = st; v.play().catch(() => {});
-  st.getVideoTracks()[0].addEventListener('ended', () => { if(S.stream === st){ stopSource(); sourceLost(); } });
+  st.getVideoTracks()[0].addEventListener('ended', () => { if(S.stream === st){ if(kind === 'file'){ S.lastSrc = 'file'; stopSource(); return; } stopSource(); sourceLost(); } }); // نهاية فيديو التجربة مو انقطاع كاميرا
   // تثبيت التركيز بعد ما تستقر الكاميرا، حتى لا «يتنفس» العدسة وتتغير الصورة (يعمل على الأجهزة التي تدعمه)
   setTimeout(() => { try{ const tr = st.getVideoTracks()[0], cap = tr.getCapabilities ? tr.getCapabilities() : {};
     if(cap.focusMode && cap.focusMode.includes('manual')) tr.applyConstraints({ advanced: [{ focusMode: 'manual' }] }).then(() => { S.focusLocked = true; }).catch(() => {});
@@ -742,6 +754,7 @@ function useStream(st, kind){
 }
 function startDemo(){ stopSource(true); S.snap = null; S.src = 'demo'; S.demo = new DemoSource(); S.demo.ensureZones(); startLoop(); render(); }
 function stopSource(silent){
+  if(S.fileVid){ try{ S.fileVid.pause(); URL.revokeObjectURL(S.fileVid.src); S.fileVid.remove(); }catch(_){} S.fileVid = null; }
   if(!silent && CAM_ID && S.bridgeStop) fetch(bridgeUrl() + '/hb?cam=' + encodeURIComponent(CAM_ID), { method: 'POST' }).catch(() => {}); // إيقاف بإيدك = الحارس ما يرجّعها
   if(S.bridgeStop){ S.bridgeStop(); S.bridgeStop = null; }
   if(S.stream){ S.stream.getTracks().forEach(t => t.stop()); S.stream = null; }
@@ -1933,6 +1946,7 @@ function vMon(){
     <div class="src" style="margin-top:12px">
       <button class="on" onclick="startCamera(null,'environment')"><b>📷 تشغيل الكاميرا</b><span class="sm mut">على الموبايل تُفتح الكاميرا الخلفية، وعلى الكمبيوتر كاميرا الويب. وجّهها نحو العارضة وثبّتها.</span></button>
       <button onclick="pickBridge()"><b>📡 كاميرا هكفيجن</b><span class="sm mut">عبر «جسر مِرصاد» على كمبيوتر المحل: يسحب البث من جهاز التسجيل (NVR). كل كاميرا بتبويب خاص.</span></button>
+      <button onclick="pickVideoFile()"><b>🎞 تجربة بفيديو</b><span class="sm mut">بدون كاميرا: اختار مقطع مسجّل (من جهاز التسجيل على فلاشة، أو من الهاتف) ومِرصاد يراقبه كأنه كاميرا حية.</span></button>
       <button onclick="startDemo()"><b>🧪 تجربة بدون كاميرا</b><span class="sm mut">كاميرا افتراضية تُحاكي زبوناً يمر، وعرضاً لزبون، وبيعاً، وتنظيفاً، واختفاءً بدون بيع.</span></button>
     </div>
     <div class="row" style="margin-top:8px"><button class="btn sm" onclick="pickCamera()">اختيار كاميرا أخرى (كاميرا USB موصولة بالكمبيوتر)</button></div>
