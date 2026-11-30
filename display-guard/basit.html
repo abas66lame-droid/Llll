@@ -564,7 +564,8 @@ const CAMVIEW = { s: [], t: 0,
   } };
 const isCeil = () => !!S.cfg.ceilAuto;
 // كاميرا السقف تُفحص بالدقة العالية تلقائياً (القطع تظهر صغيرة من فوق)
-const fineOf = z => z.sens === 'fine' || (z.sens !== 'normal' && (!!S.cfg.fine || isCeil()));
+// التعلّم الذاتي: عارضة كثرت فيها الإنذارات الخاطئة (حسب تصنيف الموظفين) تعود للحساسية العادية تلقائياً، ما لم يخترها المشرف «دقيقة» صراحة
+const fineOf = z => z.sens === 'fine' || (z.sens !== 'normal' && (!!S.cfg.fine || isCeil()) && !(typeof LEARN !== 'undefined' && LEARN.cautious(z.id)));
 const MOVE_SIM = 0.8; // حد تطابق بصمة القطعة لاعتبار الشيل «نقلاً»
 const PUT = 0.25; // قطبية التغيّر: فوقها = وُضع شيء بوضوح، وتحت سالبها = أُخذ شيء بوضوح
 const MOVE_SIM_HAND = 0.6;
@@ -1242,7 +1243,8 @@ function startCleaning(zid, minutes){
 }
 function resolveEv(id, res, note, who){
   const e = S.events.find(e => e.id === id); if(!e) return;
-  e.status = 'resolved'; e.resolution = res; e.resolved_by = who || ''; e.t_resolved = now(); if(note) e.note = ((e.note || '') + ' ' + note).trim();
+  e.status = 'resolved'; e.resolution = res; e.resolved_by = who || (typeof ACC !== 'undefined' ? ACC.who() : '') || ''; e.t_resolved = now(); if(note) e.note = ((e.note || '') + ' ' + note).trim();
+  if(res === 'theft' && !e.truth){ e.truth = 'removal'; LEARN.label(e, 'removal'); }
   putEvent(e);
 }
 /* =================== الحكم الذكي (Claude) عند كل حدث ===================
@@ -1483,13 +1485,45 @@ function stockRegions(r, rc){
 }
 // أجزاء نفس القطعة قد تظهر منطقتين متلاصقتين بنوعين مختلفين بالملمس (أعلاها كشف علبة خلفها، وأسفلها كشف الخشب).
 // ندمج المتلاصقة التي لها نفس الاتجاه (أخذ مع أخذ، وضع مع وضع) في تغيّر واحد، ونعيد حساب بصمته على المربع الموحّد
-function modelP(e, d){
-  const M = window.HARIS_MODEL; if(!M || !d || d.pol === undefined) return null;
+function modelFeats(e, d){
+  const M = window.HARIS_MODEL; if(!M || !d || d.pol === undefined || !e.box) return null;
   const b = e.box, lo = Math.min(b.w, b.h), hi = Math.max(b.w, b.h), ca = d.carry || {};
   const f = [d.pol, d.self || 0, d.hand ? 1 : 0, d.type === 'rem' ? 1 : 0, /قبل الشيل/.test(e.note || '') ? 1 : 0, ca.take || 0, ca.put || 0, Math.log(b.w * b.h + 1e-6), hi > 3 * Math.max(lo, 1e-6) ? 1 : 0];
   if(M.w.length > 9) f.push(d.emb ?? M.mu[9]); // تشابه القطعة قبل/بعد بـ MobileNet (بدون النموذج: قيمة محايدة)
+  return f;
+}
+function modelP(e, d){
+  const M = window.HARIS_MODEL, f = modelFeats(e, d); if(!f) return null;
   let z = M.b; f.forEach((v, i) => z += M.w[i] * (v - M.mu[i]) / M.sd[i]); return 1 / (1 + Math.exp(-z));
 }
+// ----- التعلّم الذاتي من تصنيف الموظفين («✓ صحيح / ✗ خطأ» و«سرقة مؤكدة») -----
+// 1) النموذج الخاص (HARIS_MODEL) يتحدّث فوراً بخطوة تعلّم صغيرة لكل تصنيف (انحدار لوجستي متصل)، ويُحفظ على الجهاز
+// 2) لكل عارضة: 3 إنذارات خاطئة أو أكثر خلال 14 يوماً، وأكثر من ثلاثة أضعاف المؤكدة ← «حذرة» (حساسية عادية بدل الدقيقة)
+// كل تصنيف يُرفع أيضاً للخادم (sbSample) لإعادة التدريب الكاملة الأسبوعية
+const LEARN = {
+  st: LS.get('haris_learn', { zones: {}, n: 0, model: null }),
+  save(){ LS.set('haris_learn', this.st); },
+  init(){ const M = window.HARIS_MODEL, m = this.st.model; if(M && m && m.w && m.w.length === M.w.length) window.HARIS_MODEL = Object.assign({}, M, { w: m.w.slice(), b: m.b }); },
+  prune(z){ const lim = now() - 14 * 86400; z.fp = z.fp.filter(t => t > lim); z.tp = z.tp.filter(t => t > lim); },
+  cautious(zid){ const z = this.st.zones[zid]; if(!z) return false; this.prune(z); return z.fp.length >= 3 && z.fp.length >= 3 * z.tp.length; },
+  label(e, truth){
+    if(!['removal', 'weak', 'night', 'added', 'swap', 'moved'].includes(e.kind) || !truth) return;
+    const was = this.cautious(e.zone), z = this.st.zones[e.zone] = this.st.zones[e.zone] || { fp: [], tp: [] };
+    if(truth === 'false') z.fp.push(now()); else if(truth === 'removal') z.tp.push(now());
+    const M = window.HARIS_MODEL, f = modelFeats(e, e.dbg), y = truth === 'false' ? 0 : truth === 'removal' ? 1 : null;
+    if(M && f && y !== null && ['removal', 'weak', 'night'].includes(e.kind)){
+      M.w = M.w.slice(); let zz = M.b; f.forEach((v, i) => zz += M.w[i] * (v - M.mu[i]) / M.sd[i]);
+      const g = y - 1 / (1 + Math.exp(-zz)), lr = 0.08;
+      f.forEach((v, i) => { M.w[i] += Math.max(-0.2, Math.min(0.2, lr * g * (v - M.mu[i]) / M.sd[i])); }); M.b += Math.max(-0.2, Math.min(0.2, lr * g));
+      this.st.model = { w: M.w.slice(), b: M.b }; this.st.n++;
+    }
+    this.save();
+    const now_ = this.cautious(e.zone);
+    if(now_ && !was) toast('تعلّم مِرصاد: إنذارات «' + zoneOf(e.zone).name + '» كثير منها خطأ، فخُففت حساسيتها تلقائياً', 6000);
+    if(!now_ && was) toast('تعلّم مِرصاد: رجعت حساسية «' + zoneOf(e.zone).name + '» طبيعية بعد تأكيد سرقات فيها', 6000);
+  },
+  reset(){ this.st = { zones: {}, n: 0, model: null }; this.save(); toast('صُفّر التعلّم الذاتي، يُعاد النموذج الأصلي عند إعادة فتح الصفحة'); render(); }
+};
 function mergeCands(cs, remake){
   const cls = a => a.pol > PUT ? 1 : a.pol < -PUT ? -1 : 0, g = 0.02;
   for(let ch = true; ch;){ ch = false;
@@ -1605,12 +1639,88 @@ function counts(){
   return { pending: E.filter(e => e.status === 'pending').length, incident: E.filter(e => e.status === 'incident').length, today: rem.length,
     returned: rem.filter(e => e.status === 'returned').length, sold: rem.filter(e => e.status === 'sold').length, inc: rem.filter(e => e.status === 'incident' || e.status === 'resolved').length };
 }
+
+// ----- الحسابات (Supabase Auth + جدول mirsad_profiles، انظر sql/accounts.sql) -----
+// اسم المستخدم يتحوّل لبريد داخلي، فما يحتاج الموظف إيميل. الأدوار: staff موظف، supervisor مشرف، manager مدير فرع، admin مدير عام.
+const ROLES = { staff: 'موظف', supervisor: 'مشرف', manager: 'مدير فرع', admin: 'مدير عام' }, RANK = { staff: 1, supervisor: 2, manager: 3, admin: 4 };
+const ACC = {
+  ses: LS.get('haris_session', null), list: [], err: '',
+  on(){ return !!(window.SB_URL && window.SB_KEY); },
+  mail: u => String(u).trim().toLowerCase().replace(/[^a-z0-9._-]/g, '') + '@mirsad.local',
+  async auth(path, body){
+    const r = await fetch(window.SB_URL + '/auth/v1/' + path, { method: 'POST', headers: { apikey: window.SB_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({})); if(!r.ok) throw new Error(j.msg || j.error_description || j.message || ('HTTP ' + r.status)); return j;
+  },
+  async rest(path, opt = {}, tok){
+    const r = await fetch(window.SB_URL + '/rest/v1/' + path, Object.assign({}, opt, { headers: { apikey: window.SB_KEY, Authorization: 'Bearer ' + (tok || this.ses.access_token), 'Content-Type': 'application/json', Prefer: 'return=representation' } }));
+    const j = await r.json().catch(() => null); if(!r.ok) throw new Error((j && (j.message || j.hint)) || ('HTTP ' + r.status)); return j;
+  },
+  async fresh(){ // تجديد الدخول قبل انتهائه
+    if(!this.ses) return false; if(this.ses.exp - now() > 120) return true;
+    try{ const j = await this.auth('token?grant_type=refresh_token', { refresh_token: this.ses.refresh_token }); this.keep(j, this.ses.p); return true; }catch(_){ this.out(); return false; }
+  },
+  keep(j, p){ this.ses = { access_token: j.access_token, refresh_token: j.refresh_token, exp: now() + (j.expires_in || 3600), uid: j.user.id, p }; LS.set('haris_session', this.ses); },
+  role(){ return this.ses && this.ses.p ? this.ses.p.role : null; },
+  can(min){ return !this.on() || !S.cfg.needLogin || (RANK[this.role()] || 0) >= RANK[min]; },
+  who(){ return this.ses && this.ses.p ? (this.ses.p.full_name || this.ses.p.username) : ''; },
+  async login(u, pw){
+    const j = await this.auth('token?grant_type=password', { email: this.mail(u), password: pw });
+    const pr = await this.rest('mirsad_profiles?id=eq.' + j.user.id + '&select=*', {}, j.access_token);
+    if(!pr || !pr[0]) throw new Error('الحساب موجود بس ما إله ملف بمِرصاد، كلّم المدير العام');
+    if(!pr[0].active) throw new Error('هذا الحساب موقوف');
+    this.keep(j, pr[0]);
+  },
+  async firstAdmin(u, name, pw){ // أول حساب = مدير عام (السياسة بقاعدة البيانات تسمح بهذا بس إذا الجدول فارغ)
+    const j = await this.auth('signup', { email: this.mail(u), password: pw });
+    if(!j.access_token) throw new Error('فعّل الدخول بدون تأكيد إيميل: Authentication ← Email ← أطفئ Confirm email');
+    const pr = await this.rest('mirsad_profiles', { method: 'POST', body: JSON.stringify({ id: j.user.id, username: u.trim().toLowerCase(), full_name: name, role: 'admin' }) }, j.access_token);
+    this.keep(j, pr[0]);
+  },
+  async create(u, name, pw, role, branch){ // المدير العام يسوّي حساب: تسجيل بدون ما يغيّر دخوله، وبعدها يكتب الملف بصلاحيته
+    if(!/^[a-z0-9._-]{3,}$/i.test(u.trim())) throw new Error('اسم المستخدم: 3 أحرف إنكليزية أو أرقام على الأقل');
+    if(pw.length < 6) throw new Error('كلمة السر 6 أحرف على الأقل');
+    await this.fresh(); const j = await this.auth('signup', { email: this.mail(u), password: pw });
+    const id = (j.user || j).id; if(!id) throw new Error('ما انسوّى الحساب');
+    await this.rest('mirsad_profiles', { method: 'POST', body: JSON.stringify({ id, username: u.trim().toLowerCase(), full_name: name, role, branch }) });
+  },
+  async load(){ try{ await this.fresh(); this.list = await this.rest('mirsad_profiles?select=*&order=created_at'); this.err = ''; }catch(x){ this.err = x.message; } },
+  async patch(id, f){ await this.fresh(); await this.rest('mirsad_profiles?id=eq.' + id, { method: 'PATCH', body: JSON.stringify(f) }); await this.load(); render(); },
+  out(){ this.ses = null; LS.set('haris_session', null); gate(); render(); }
+};
+function gate(){ // شاشة الدخول: تظهر إذا الدخول مطلوب وما في جلسة
+  let o = $('#login'); const need = ACC.on() && S.cfg.needLogin && !ACC.ses;
+  if(!need){ if(o) o.remove(); return; }
+  if(!o){ o = document.createElement('div'); o.id = 'login'; o.style.cssText = 'position:fixed;inset:0;z-index:99;background:#0a1f44;display:grid;place-items:center;padding:16px'; document.body.appendChild(o); }
+  o.innerHTML = `<div class="card" style="max-width:340px;width:100%"><div style="display:flex;gap:8px;align-items:center"><span style="width:34px;display:inline-flex">${MIRSAD_ICON}</span><h2 style="margin:0">دخول مِرصاد</h2></div>
+    <input id="lu" placeholder="اسم المستخدم" autocomplete="username" style="width:100%;margin-top:10px"><input id="lp" type="password" placeholder="كلمة السر" autocomplete="current-password" style="width:100%;margin-top:6px">
+    <button class="btn" style="width:100%;margin-top:10px" onclick="doLogin()">دخول</button><div id="lm" class="sm" style="margin-top:6px;color:#c0392b"></div></div>`;
+}
+async function doLogin(){ try{ $('#lm').textContent = '…'; await ACC.login($('#lu').value, $('#lp').value); gate(); render(); toast('هلا ' + ACC.who()); }catch(x){ $('#lm').textContent = /invalid/i.test(x.message) ? 'اسم المستخدم أو كلمة السر غلط' : x.message; } }
+function vAcc(){
+  if(!ACC.on()) return '<h2>الحسابات</h2><div class="card sm">الحسابات تحتاج نسخة الشركة (mirsad.html) لأن بيها ربط الخادم.</div>';
+  if(!ACC.ses) return `<h2>الحسابات</h2><div class="card"><h3>أول مرة: سوّي حساب المدير العام</h3><div class="sm">قبلها شغّل ملف <code>sql/accounts.sql</code> بـ Supabase مرة وحدة. أول حساب يصير مدير عام.</div>
+    <input id="au" placeholder="اسم المستخدم (إنكليزي)"><input id="an" placeholder="الاسم الكامل"><input id="ap" type="password" placeholder="كلمة السر (6+)">
+    <button class="btn" onclick="accFirst()">سوّي الحساب</button> <button class="btn sm" onclick="S.cfg.needLogin=true;saveCfg();gate()">عندي حساب: دخول</button><div id="am" class="sm"></div></div>`;
+  const me = ACC.ses.p, adm = me.role === 'admin';
+  if(adm && !ACC.list.length && !ACC.err && !ACC._l){ ACC._l = 1; ACC.load().then(render); }
+  return `<h2>الحسابات</h2><div class="card">داخل باسم <b>${esc(ACC.who())}</b> (${ROLES[me.role]}${me.branch ? ' · ' + esc(me.branch) : ''}) <button class="btn sm" onclick="ACC.out()">خروج</button>
+    <label class="sm" style="display:block;margin-top:6px"><input type="checkbox" ${S.cfg.needLogin ? 'checked' : ''} ${adm ? '' : 'disabled'} onchange="S.cfg.needLogin=this.checked;saveCfg()"> الدخول إجباري على هذا الجهاز</label></div>
+  ${adm ? `<div class="card"><h3>➕ حساب جديد</h3><input id="au" placeholder="اسم المستخدم (إنكليزي)"><input id="an" placeholder="الاسم الكامل"><input id="ap" type="password" placeholder="كلمة السر (6+)">
+    <select id="ar">${Object.entries(ROLES).map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select><input id="ab" placeholder="الفرع">
+    <button class="btn" onclick="accNew()">إضافة</button><div id="am" class="sm"></div></div>
+  <div class="card"><h3>👥 الموظفين (${ACC.list.length})</h3>${ACC.err ? `<div class="sm" style="color:#c0392b">${esc(ACC.err)}</div>` : ''}
+    <table style="width:100%">${ACC.list.map(p => `<tr><td><b>${esc(p.full_name || p.username)}</b><div class="sm">${esc(p.username)}${p.branch ? ' · ' + esc(p.branch) : ''}</div></td>
+      <td><select ${p.id === me.id ? 'disabled' : ''} onchange="ACC.patch('${p.id}',{role:this.value})">${Object.entries(ROLES).map(([k, n]) => `<option value="${k}" ${p.role === k ? 'selected' : ''}>${n}</option>`).join('')}</select></td>
+      <td>${p.id === me.id ? '' : `<button class="btn sm" onclick="ACC.patch('${p.id}',{active:${!p.active}})">${p.active ? 'إيقاف' : 'تفعيل'}</button>`}</td></tr>`).join('')}</table></div>` : '<div class="card sm">إدارة الحسابات للمدير العام بس.</div>'}`;
+}
+async function accFirst(){ try{ await ACC.firstAdmin($('#au').value, $('#an').value, $('#ap').value); S.cfg.needLogin = true; saveCfg(); render(); toast('انسوّى حساب المدير العام'); }catch(x){ $('#am').textContent = x.message; } }
+async function accNew(){ try{ $('#am').textContent = '…'; await ACC.create($('#au').value, $('#an').value, $('#ap').value, $('#ar').value, $('#ab').value); await ACC.load(); render(); toast('انضاف الحساب'); }catch(x){ $('#am').textContent = /registered/i.test(x.message) ? 'اسم المستخدم مستعمل' : x.message; } }
 function header(){
   const c = counts();
   $('#hdr').innerHTML = `<div style="display:flex;align-items:center;gap:8px"><span style="width:34px;flex:none;display:inline-flex">${MIRSAD_ICON}</span><div><b>مِرصاد <span style="font-weight:600;opacity:.7;font-size:.8em">MIRSAD</span></b><small>${esc(S.cfg.site)}</small></div></div><span class="sp"></span>
     ${S.running ? (isDemo() ? '<span class="badge amber">وضع تجريبي</span>' : '<span class="badge green">المراقبة تعمل</span>') : '<span class="badge red">المراقبة متوقفة</span>'}
     ${isTest() ? `<span class="badge amber">وضع الاختبار: مهلة ${fmtGrace()}</span>` : ''}${isNight() ? '<span class="badge">مراقبة ليلية</span>' : ''}${c.incident ? `<span class="badge red">${c.incident} تنبيه مفتوح</span>` : ''}`;
-  const T = SIMPLE ? [['mon', '◉', 'المراقبة'], ['ev', '⚠', 'الحالات'], ['zones', '▦', 'العارضات']] : [['mon', '◉', 'المراقبة'], ['ev', '⚠', 'التنبيهات'], ['zones', '▦', 'العارضات'], ['sales', '🛒', 'المبيعات'], ['rep', '▤', 'التقارير'], ['set', '⚙', 'الإعدادات']];
+  const T = SIMPLE ? [['mon', '◉', 'المراقبة'], ['ev', '⚠', 'الحالات'], ['zones', '▦', 'العارضات']] : [['mon', '◉', 'المراقبة'], ['ev', '⚠', 'التنبيهات'], ['zones', '▦', 'العارضات'], ['sales', '🛒', 'المبيعات'], ['rep', '▤', 'التقارير'], ['set', '⚙', 'الإعدادات'], ['acc', '👤', 'الحسابات']].filter(([k]) => k === 'acc' || ({ zones: ACC.can('supervisor'), set: ACC.can('manager'), sales: ACC.can('supervisor'), rep: ACC.can('supervisor') }[k] ?? true));
   $('#nav').innerHTML = T.map(([k, i, n]) => `<button class="${S.tab === k ? 'on' : ''}" onclick="go('${k}')"><b>${i}</b>${n}${k === 'ev' && c.incident ? `<span class="cnt">${c.incident}</span>` : ''}</button>`).join('');
 }
 function go(t){ S.tab = t; window.scrollTo(0, 0); render(); }
@@ -1623,6 +1733,7 @@ function render(){
   else if(S.tab === 'sales') v.innerHTML = vSales();
   else if(S.tab === 'rep') v.innerHTML = vRep();
   else if(S.tab === 'set') v.innerHTML = vSet();
+  else if(S.tab === 'acc') v.innerHTML = vAcc();
 }
 
 /* ----- المراقبة ----- */
@@ -1810,7 +1921,7 @@ function teachKind(id){
 }
 function teach(id, ok, why, kindFix){
   const e = S.events.find(x => x.id === id); if(!e) return;
-  e.truth = ok ? (kindFix || TRUTH[e.kind] || e.kind) : 'false'; e.ack = true;
+  e.truth = ok ? (kindFix || TRUTH[e.kind] || e.kind) : 'false'; e.ack = true; LEARN.label(e, e.truth);
   if(kindFix && kindFix !== 'removal' && (e.status === 'pending' || e.status === 'incident')) resolveEv(id, 'false', 'النوع الصحيح: ' + KIND_FIX[kindFix], LS.get('haris_who') || '');
   if(why){ e.why = why; e.note = ((e.note || '') + ' [تعليم: ' + ((ok ? WHY_OK : WHY_NO)[why] || why) + ']').trim(); }
   if(!ok && (e.status === 'pending' || e.status === 'incident')) resolveEv(id, 'false', '', LS.get('haris_who') || '');
@@ -2182,7 +2293,11 @@ function exportCsv(){
 function vSet(){
   if(S.cfg.pin && !S.adminOk) return `<div class="card"><h3>الإعدادات محمية</h3><button class="btn pri" onclick="pinGate(render)">إدخال رمز الإدارة</button></div>`;
   const c = S.cfg, f = (k, l, t = 'text', ex = '') => `<div class="fld"><label>${l}</label><input id="c_${k}" type="${t}" value="${esc(c[k])}" ${ex}></div>`;
+  const L = LEARN.st, cz = S.zones.filter(z => LEARN.cautious(z.id));
   return `<h2>الإعدادات</h2>
+    <div class="card"><h3>🧠 التعلّم الذاتي</h3><div class="sm">كل «✓ صحيح / ✗ خطأ» يعلّم النظام فوراً على هذا الجهاز، ويُرفع للخادم لإعادة التدريب الأسبوعية.</div>
+      <div class="sm" style="margin-top:6px">تعلّم من <b>${L.n}</b> تصنيف${window.HARIS_MODEL ? '' : ' (النموذج الخاص غير موجود بهذه النسخة: تُحفظ التصنيفات للتدريب القادم)'}. عارضات خُففت حساسيتها: <b>${cz.length ? cz.map(z => esc(z.name)).join('، ') : 'لا يوجد'}</b></div>
+      <button class="btn sm" style="margin-top:8px" onclick="LEARN.reset()">تصفير التعلّم</button></div>
     <div class="card"><h3>عام</h3>${f('site', 'اسم الفرع')}<div class="f2">${f('open', 'بداية الدوام', 'time')}${f('close', 'نهاية الدوام', 'time')}</div>
       <div class="f2">${f('grace', 'مهلة رجوع المنتج (دقيقة)', 'number', 'min="1"')}${f('cleaning', 'مدة التنظيف/العرض (دقيقة)', 'number', 'min="1"')}</div>
       <div class="f2">${f('saleWin', 'نافذة مطابقة البيع (دقيقة)', 'number')}${f('poll', 'تحليل الصورة كل (ثانية)', 'number', 'min="2"')}</div>
@@ -2228,6 +2343,7 @@ setInterval(() => { header(); if(S.tab === 'mon') updMon();
 }, 1000);
 (async () => {
   await DB.open();
+  LEARN.init(); setTimeout(gate, 0);
   S.events = (await DB.all('events')).filter(e => (e.cam || '') === CAM_ID).sort((a, b) => b.t_start - a.t_start);
   S.sales = (await DB.all('sales')).sort((a, b) => b.t - a.t);
   if(!window.isSecureContext) toast('افتح الملف مباشرة من الكمبيوتر بمتصفح Chrome أو Edge', 6000);
