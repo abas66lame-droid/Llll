@@ -491,6 +491,37 @@ class H(BaseHTTPRequestHandler):
         self.head(404, 'text/plain')
 
 
+def find_private():
+    """نسخة الشركة (mirsad.html، فيها المفاتيح) لا تُبنى على GitHub العام. نبحث عنها تلقائياً في التنزيلات وسطح المكتب والمستندات
+    (ملفاً مباشراً أو داخل zip «مرصاد…») وننسخ الأحدث بجانب البرنامج، فيعمل الحكم الذكي بلا خطوات يدوية."""
+    import zipfile, glob
+    dst = os.path.join(HERE, 'mirsad.html'); home = os.path.expanduser('~'); best = None
+    for d in ('Downloads', 'Desktop', 'Documents', os.path.join('OneDrive', 'Desktop'), os.path.join('OneDrive', 'Documents')):
+        root = os.path.join(home, d)
+        if not os.path.isdir(root): continue
+        for fp in glob.glob(os.path.join(root, '**', 'mirsad*.html'), recursive=True)[:50]:
+            t = os.path.getmtime(fp)
+            if not best or t > best[0]: best = (t, fp, None)
+        for zp in glob.glob(os.path.join(root, '**', '*.zip'), recursive=True)[:200]:
+            if os.path.getsize(zp) > 200_000_000: continue
+            try:
+                with zipfile.ZipFile(zp) as z:
+                    for n in z.namelist():
+                        if n.endswith('mirsad.html'):
+                            t = os.path.getmtime(zp)
+                            if not best or t > best[0]: best = (t, zp, n)
+            except Exception: pass
+    if not best: return False
+    if os.path.exists(dst) and os.path.getmtime(dst) >= best[0]: return True
+    try:
+        if best[2]:
+            with zipfile.ZipFile(best[1]) as z: open(dst, 'wb').write(z.read(best[2]))
+        else:
+            import shutil as sh; sh.copyfile(best[1], dst)
+        print('نسخة الشركة: أُخذت من', best[1], flush=True); return True
+    except Exception: return False
+
+
 def main():
     global CFG_PATH, HERE
     if BUNDLE: HERE = os.path.dirname(os.path.abspath(sys.executable)); CFG_PATH = os.path.join(HERE, 'cameras.json')
@@ -501,6 +532,8 @@ def main():
     if FFMPEG == 'ffmpeg' and not shutil.which('ffmpeg'):
         print('تنبيه: ffmpeg غير موجود. نزّله من ffmpeg.org وأضفه للـ PATH.', flush=True)
     load_cams(cfg)
+    try: find_private()
+    except Exception: pass
     host, port = cfg.get('listen', '127.0.0.1'), int(cfg.get('port', 8765))
     print('جسر مِرصاد يعمل: http://%s:%d — %d كاميرا. الإعداد: http://127.0.0.1:%d/setup' % (host, port, len(CAMS), port), flush=True)
     for c in CAMS.values():
