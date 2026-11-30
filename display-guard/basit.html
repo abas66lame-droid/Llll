@@ -995,10 +995,9 @@ const ENG = {
     const oc = occl(this.baseCv, c, reg); if(DBG_CUR) DBG_CUR.occ = oc;
     // محجوب: المكان صار شي جديد (بعيد عن الرف حوله وعن المنتج)، والتغيّر «نقص» بلا يد تسحب القطعة. نهاراً بس: بالليل كل تغيّر إنذار
     const dc = DBG_CUR || {}, pulled = (dc.carry && (dc.carry.take > 0 || dc.carry.v === 'take')) || (dc.hand && dc.pol < -0.3);
-    if(!night && oc && oc.bg > 30 && oc.prev > 60 && reg.type === 'rem' && !pulled){
-      const r = this.newInfo(z, reg, 'blocked', c, 'المنتج على الأغلب موجود بس شي واقف قدامه (كرتونة، إعلان، شخص). تأكد بعينك.');
-      return r;
-    }
+    // (الاختبار الكامل) بالفيديوهات الحقيقية سرقات فعلية تعطي نفس الأرقام تقريباً (37–53)، فما نلغي الإنذار: تلميح بس، والحالة تنسكر وحدها لما ينشال الحاجز ويرجع المنتج يبين
+    const maybeBlocked = !night && oc && oc.bg > 30 && oc.prev > 60 && reg.type === 'rem' && !pulled;
+    if(maybeBlocked) why = ((why || '') + ' 🙈 ممكن المنتج موجود بس شي واقف قدامه، تأكد بعينك.').trim();
     const box = { x: reg.x, y: reg.y, w: reg.w, h: reg.h }; // لا نُسقط شيلاً بسبب حدث قريب: تنبيه «نقل» سابق في نفس المكان كان يُخفي سرقة
     const t = now(), cu = S.cleaning[z.id] || 0;
     let deadline = t + grace() * 60; if(cu > t) deadline = Math.max(deadline, cu + 60);
