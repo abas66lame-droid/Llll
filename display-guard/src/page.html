@@ -1125,7 +1125,7 @@ const LEARN = {
     if(now_ && !was) toast('تعلّم مِرصاد: إنذارات «' + zoneOf(e.zone).name + '» كثير منها خطأ، فخُففت حساسيتها تلقائياً', 6000);
     if(!now_ && was) toast('تعلّم مِرصاد: رجعت حساسية «' + zoneOf(e.zone).name + '» طبيعية بعد تأكيد سرقات فيها', 6000);
   },
-  reset(){ this.st = { zones: {}, n: 0, model: null }; this.save(); toast('صُفّر التعلّم الذاتي، يُعاد النموذج الأصلي عند إعادة فتح الصفحة'); render(); }
+  reset(){ if(!(ACC.on() && ACC.role() === 'admin')) return toast('التصفير للمالك بس'); if(!confirm('أكيد تصفّر كل اللي تعلّمه النظام؟ ما يرجع')) return; this.st = { zones: {}, n: 0, model: null }; this.save(); toast('صُفّر التعلّم الذاتي، يُعاد النموذج الأصلي عند إعادة فتح الصفحة'); render(); }
 };
 function mergeCands(cs, remake){
   const cls = a => a.pol > PUT ? 1 : a.pol < -PUT ? -1 : 0, g = 0.02;
@@ -1925,7 +1925,7 @@ function vSet(){
   return `<h2>الإعدادات</h2>
     <div class="card"><h3>🧠 التعلّم الذاتي</h3><div class="sm">كل «✓ صحيح / ✗ خطأ» يعلّم النظام فوراً على هذا الجهاز، ويُرفع للخادم لإعادة التدريب الأسبوعية.</div>
       <div class="sm" style="margin-top:6px">تعلّم من <b>${L.n}</b> تصنيف${window.HARIS_MODEL ? '' : ' (النموذج الخاص غير موجود بهذه النسخة: تُحفظ التصنيفات للتدريب القادم)'}. عارضات خُففت حساسيتها: <b>${cz.length ? cz.map(z => esc(z.name)).join('، ') : 'لا يوجد'}</b></div>
-      <button class="btn sm" style="margin-top:8px" onclick="LEARN.reset()">تصفير التعلّم</button></div>
+      ${ACC.on() && ACC.role() === 'admin' ? '<button class="btn sm" style="margin-top:8px" onclick="LEARN.reset()">تصفير التعلّم (للمالك بس)</button>' : ''}</div>
     <div class="card"><h3>عام</h3>${f('site', 'اسم الفرع')}<div class="f2">${f('open', 'بداية الدوام', 'time')}${f('close', 'نهاية الدوام', 'time')}</div>
       <div class="f2">${f('grace', 'مهلة رجوع المنتج (دقيقة)', 'number', 'min="1"')}${f('cleaning', 'مدة التنظيف/العرض (دقيقة)', 'number', 'min="1"')}</div>
       <div class="f2">${f('saleWin', 'نافذة مطابقة البيع (دقيقة)', 'number')}${f('poll', 'تحليل الصورة كل (ثانية)', 'number', 'min="2"')}</div>
