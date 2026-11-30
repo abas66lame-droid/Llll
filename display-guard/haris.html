@@ -1530,7 +1530,7 @@ const LEARN = {
   label(e, truth){
     if(!['removal', 'weak', 'night', 'added', 'swap', 'moved'].includes(e.kind) || !truth) return;
     const was = this.cautious(e.zone), z = this.st.zones[e.zone] = this.st.zones[e.zone] || { fp: [], tp: [] };
-    if(truth === 'false') z.fp.push(now()); else if(truth === 'removal') z.tp.push(now());
+    if(truth === 'false' && e.why !== 'blocked') z.fp.push(now()); else if(truth === 'removal') z.tp.push(now());
     const M = window.HARIS_MODEL, f = modelFeats(e, e.dbg), y = truth === 'false' ? 0 : truth === 'removal' ? 1 : null;
     if(M && f && y !== null && ['removal', 'weak', 'night'].includes(e.kind)){
       M.w = M.w.slice(); let zz = M.b; f.forEach((v, i) => zz += M.w[i] * (v - M.mu[i]) / M.sd[i]);
@@ -1939,7 +1939,7 @@ function ackEv(id){ const e = S.events.find(x => x.id === id); if(e){ e.ack = tr
 const TRUTH = { weak: 'removal', removal: 'removal', night: 'removal', added: 'added', moved: 'moved', swap: 'swap' };
 // أسباب جاهزة بضغطة: «صحيح لكن…» و«خطأ لأن…» — تعلّمنا أكثر من ✓/✗ وحدها
 const WHY_OK = { box: 'المربع أكبر أو أصغر من القطعة', merged: 'دمج أكثر من قطعة', kind: 'النوع غلط (مثلاً نقل لا سرقة)' };
-const WHY_NO = { flip: 'قلب أو تحريك بسيط', light: 'ظل أو إضاءة', staff: 'يد موظف أو ترتيب', back: 'القطعة رجعت', kind: 'النوع غلط (صار شي بس مو هذا)', notprod: 'مو منتج (مروحة، إعلان، ستارة…)', none: 'لم يحدث شيء' };
+const WHY_NO = { flip: 'قلب أو تحريك بسيط', light: 'ظل أو إضاءة', staff: 'يد موظف أو ترتيب', back: 'القطعة رجعت', kind: 'النوع غلط (صار شي بس مو هذا)', notprod: 'مو منتج (مروحة، إعلان، ستارة…)', blocked: 'المنتج موجود بس شي واقف قدامه', none: 'لم يحدث شيء' };
 // «فاتني شيء»: حدث لم يرصده النظام = أثمن مثال تدريب (يُحفظ بصورة المرجع والصورة الآن)
 const MISSED = { removal: 'سرقة / شيل', returned: 'إرجاع', added: 'إضافة', moved: 'نقل أو تحريك', other: 'شيء آخر' };
 function missedForm(){
@@ -1967,7 +1967,7 @@ function teachKind(id){
 }
 function teach(id, ok, why, kindFix){
   const e = S.events.find(x => x.id === id); if(!e) return;
-  e.truth = ok ? (kindFix || TRUTH[e.kind] || e.kind) : 'false'; e.ack = true; LEARN.label(e, e.truth);
+  e.truth = ok ? (kindFix || TRUTH[e.kind] || e.kind) : 'false'; e.ack = true; if(why) e.why = why; LEARN.label(e, e.truth);
   if(kindFix && kindFix !== 'removal' && (e.status === 'pending' || e.status === 'incident')) resolveEv(id, 'false', 'النوع الصحيح: ' + KIND_FIX[kindFix], LS.get('haris_who') || '');
   if(why === 'notprod') markNotProd(e);
   if(why){ e.why = why; e.note = ((e.note || '') + ' [تعليم: ' + ((ok ? WHY_OK : WHY_NO)[why] || why) + ']').trim(); }
