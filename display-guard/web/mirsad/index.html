@@ -29,8 +29,19 @@ async function open_(j){
   try{ localStorage.setItem(KEEP, j.refresh_token); }catch(_){}
   say('لحظة…');
   const r = await fetch(OPS_URL + '/storage/v1/object/authenticated/mirsad/mirsad.html?t=' + Date.now(), { headers: { apikey: OPS_KEY, Authorization: 'Bearer ' + j.access_token } });
-  if(!r.ok){ try{ localStorage.removeItem(KEEP); }catch(_){} throw new Error('حسابك ما عنده صلاحية مِرصاد. كلّم المدير'); }
+  if(!r.ok){
+    // مسموح بس الملف بعده ما انرفع ← زر رفع نسخة الشركة من هنا (بدل لوحة Supabase)
+    const a = await fetch(OPS_URL + '/rest/v1/mirsad_allow?select=user_id', { headers: { apikey: OPS_KEY, Authorization: 'Bearer ' + j.access_token } }).then(x => x.ok ? x.json() : []).catch(() => []);
+    if(a.length){ upload(j); return; }
+    try{ localStorage.removeItem(KEEP); }catch(_){} throw new Error('حسابك ما عنده صلاحية مِرصاد. كلّم المدير'); }
   const html = await r.text(); document.open(); document.write(html); document.close();
+}
+function upload(j){
+  say(''); $('g').querySelector('p').textContent = 'أول مرة: اختار ملف mirsad.html (نسخة الشركة) حتى ينحفظ بالخزنة المقفولة';
+  const f = document.createElement('input'); f.type = 'file'; f.accept = '.html'; f.style.cssText = 'height:auto;padding:10px'; $('b').replaceWith(f);
+  f.onchange = async () => { say('دا يرفع…');
+    const r = await fetch(OPS_URL + '/storage/v1/object/mirsad/mirsad.html', { method: 'POST', headers: { apikey: OPS_KEY, Authorization: 'Bearer ' + j.access_token, 'Content-Type': 'text/html', 'x-upsert': 'true' }, body: f.files[0] });
+    if(!r.ok) return say('ما انرفع، جرّب مرة ثانية'); say('انرفع ✓'); open_(j).catch(e => say(e.message)); };
 }
 $('b').onclick = async () => { say('…'); try{ await open_(await auth('password', { email: mail($('u').value), password: $('p').value })); }catch(e){ say(e.message); } };
 $('p').onkeydown = e => { if(e.key === 'Enter') $('b').click(); };
