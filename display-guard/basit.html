@@ -991,7 +991,14 @@ const ENG = {
     return c.toDataURL('image/jpeg', 0.75);
   },
   newRemoval(z, reg, c, night, sig, why){
-    if(ignoredAt(z.id, reg)) return;
+    if(ignoredAt(z.id, reg) || this.unblocked(z, reg, c)) return;
+    const oc = occl(this.baseCv, c, reg); if(DBG_CUR) DBG_CUR.occ = oc;
+    // محجوب: المكان صار شي جديد (بعيد عن الرف حوله وعن المنتج)، والتغيّر «نقص» بلا يد تسحب القطعة. نهاراً بس: بالليل كل تغيّر إنذار
+    const dc = DBG_CUR || {}, pulled = (dc.carry && (dc.carry.take > 0 || dc.carry.v === 'take')) || (dc.hand && dc.pol < -0.3);
+    if(!night && oc && oc.bg > 30 && oc.prev > 60 && reg.type === 'rem' && !pulled){
+      const r = this.newInfo(z, reg, 'blocked', c, 'المنتج على الأغلب موجود بس شي واقف قدامه (كرتونة، إعلان، شخص). تأكد بعينك.');
+      return r;
+    }
     const box = { x: reg.x, y: reg.y, w: reg.w, h: reg.h }; // لا نُسقط شيلاً بسبب حدث قريب: تنبيه «نقل» سابق في نفس المكان كان يُخفي سرقة
     const t = now(), cu = S.cleaning[z.id] || 0;
     let deadline = t + grace() * 60; if(cu > t) deadline = Math.max(deadline, cu + 60);
@@ -1130,14 +1137,24 @@ const ENG = {
     addEvent(e); alertEv(e); return e;
   },
   newInfo(z, reg, kind, c, note){
+    if(kind !== 'blocked' && this.unblocked(z, reg, c)) return;
     // إصلاح: تجاهل إذا كان هناك حدث حديث (5 ثواني) يتداخل >70% (يمنع التعداد المزدوج)
     const box = { x: reg.x, y: reg.y, w: reg.w, h: reg.h };
     if(ignoredAt(z.id, box)) return;
     if(kind !== 'moved' && S.events.some(e => e.t_start > now() - 5 && e.kind === kind && DET.overlap(e.box, box) > 0.70)) return;
     // تشابه المكان قبل/بعد (MobileNet) لكل الأحداث، لا للشيل فقط: يدخل أرقام القرار ويتعلّم منه النموذج القادم
     if(DBG_CUR){ const b0 = embCrop(this.baseCv, box), a1 = b0 && embCrop(c, box); if(a1) DBG_CUR.emb = +embSim(b0, a1).toFixed(3); }
-    addEvent({ id: rid(), zone: z.id, kind, status: 'info', t_start: now(), t_end: now(), box, note: note || '',
-      img_b: this.shot(this.baseCv, reg, '#e0a020'), img_a: this.shot(c, reg, '#38a169'), img_c: this.crop(this.baseCv, c, reg) });
+    const ev = { id: rid(), zone: z.id, kind, status: 'info', t_start: now(), t_end: now(), box, note: note || '',
+      img_b: this.shot(this.baseCv, reg, '#e0a020'), img_a: this.shot(c, reg, '#38a169'), img_c: this.crop(this.baseCv, c, reg) };
+    if(kind === 'blocked'){ const r0 = grayThumb(this.baseCv, box); if(r0) ev.ref = r0; }
+    addEvent(ev); return ev;
+  },
+  // الحاجز انشال: المكان رجع مثل ما كان قبل الحجب ← نسكّر «محجوب» بـ«المنتج موجود ✓» بلا إنذار
+  unblocked(z, reg, c){
+    const e = S.events.find(x => x.kind === 'blocked' && x.zone === z.id && x.status === 'info' && !x.unblocked && x.ref && now() - x.t_start < 12 * 3600 && DET.overlap(reg, x.box) > 0.4);
+    if(!e) return false;
+    const t = grayThumb(c, e.box); if(!t || t.length !== e.ref.length || thumbDiff(e.ref, t) >= 0.25) return false;
+    e.unblocked = now(); e.note = ((e.note || '') + ' انشال الشي اللي كان قدامه، والمنتج موجود ✓').trim(); e.img_r = this.shot(c, e.box, '#38a169'); putEvent(e); render(); return true;
   },
   returned(e, c, reg){
     // (تجربة ميدانية) 4 قطع في حالة واحدة طويلة، رجعت قطعة واحدة فأُغلقت كلها: الحالة تُغلق فقط حين يغطي الراجع أغلب مكانها
@@ -1508,6 +1525,22 @@ function modelP(e, d){
   const M = window.HARIS_MODEL, f = modelFeats(e, d); if(!f) return null;
   let z = M.b; f.forEach((v, i) => z += M.w[i] * (v - M.mu[i]) / M.sd[i]); return 1 / (1 + Math.exp(-z));
 }
+// «محجوب»: بعد التغيّر، هل المكان يشبه الرف الفارغ حوله (= انشال) أو شي جديد يختلف عن المنتج وعن الرف (= شي واقف قدامه)؟
+function patchStats(cv, b){
+  const W = cv.width, H = cv.height, x0 = Math.max(0, Math.floor(b.x * W)), y0 = Math.max(0, Math.floor(b.y * H)), w = Math.max(1, Math.min(W - x0, Math.round(b.w * W))), h = Math.max(1, Math.min(H - y0, Math.round(b.h * H)));
+  const d = cv.getContext('2d').getImageData(x0, y0, w, h).data, n = d.length / 4, m = [0, 0, 0], q = [0, 0, 0];
+  for(let i = 0; i < d.length; i += 4) for(let k = 0; k < 3; k++){ m[k] += d[i + k]; q[k] += d[i + k] * d[i + k]; }
+  return m.map((v, k) => v / n).concat(q.map((v, k) => Math.sqrt(Math.max(0, v / n - (m[k] / n) ** 2))));
+}
+function occl(bcv, acv, r){
+  if(!bcv || !acv) return null;
+  const pad = 0.35, ring = [[r.x - r.w * pad, r.y, r.w * pad, r.h], [r.x + r.w, r.y, r.w * pad, r.h], [r.x, r.y - r.h * pad, r.w, r.h * pad], [r.x, r.y + r.h, r.w, r.h * pad]]
+    .map(([x, y, w, h]) => ({ x: Math.max(0, x), y: Math.max(0, y), w: Math.max(0, Math.min(1, x + w) - Math.max(0, x)), h: Math.max(0, Math.min(1, y + h) - Math.max(0, y)) })).filter(b => b.w > 0.005 && b.h > 0.005);
+  if(!ring.length) return null;
+  const A = patchStats(acv, r), B = patchStats(bcv, r), dist = (p, q) => Math.hypot(...p.map((v, i) => (v - q[i]) * (i < 3 ? 1 : 1.5)));
+  const toBg = Math.min(...ring.map(b => dist(A, patchStats(bcv, b)))), toBefore = dist(A, B);
+  return { bg: +toBg.toFixed(1), prev: +toBefore.toFixed(1) };
+}
 // أماكن «مو منتج» (مروحة، إعلان يتحرك…): تغيّر داخلها ما يفتح حالة. تُعلَّم من «✗ خطأ ← مو منتج» مرتين بنفس المكان
 const ignoredAt = (zid, box) => { const z = zoneOf(zid); return !!(z && z.ign && box && z.ign.some(g => g.n >= 2 && DET.overlap(box, g) > 0.6)); };
 function markNotProd(e){
@@ -1652,7 +1685,7 @@ class DemoSource {
 }
 
 /* =================== الواجهة =================== */
-const KIND = { missed: '🚩 فات النظام', weak: 'نقص غير مؤكد', removal: 'نقص', night: 'نقص ليلي', added: 'إضافة', swap: 'تبديل', major: 'تغيّر كبير', tamper: 'عبث بالكاميرا', moved: 'نقل', pick: 'التقاط من الرف', restock: 'تعبئة', conceal: 'اشتباه إخفاء' };
+const KIND = { missed: '🚩 فات النظام', weak: 'نقص غير مؤكد', removal: 'نقص', night: 'نقص ليلي', added: 'إضافة', swap: 'تبديل', major: 'تغيّر كبير', tamper: 'عبث بالكاميرا', moved: 'نقل', pick: 'التقاط من الرف', restock: 'تعبئة', conceal: 'اشتباه إخفاء', blocked: '🙈 محجوب' };
 const STA = { pending: ['ضمن المهلة', 't-wa'], incident: ['اختفاء غير مبرر', 't-da'], returned: ['رجع إلى مكانه', 't-ok'], moved: ['نُقل لمكان آخر', 't-ok'], sold: ['مُباع', 't-ok'], resolved: ['تمت المعالجة', 't-mut'], info: ['معلومة', 't-inf'] };
 const RES = { sold: 'مُباع', justified: 'مبرر', theft: 'سرقة مؤكدة', false: 'خطأ في الكشف', returned: 'عاد إلى مكانه', moved: 'نُقل لمكان آخر' };
 let rt = 0; function refreshSoon(){ clearTimeout(rt); rt = setTimeout(() => { header(); if(S.tab === 'ev' && !$('#modal').innerHTML) render(); else if(S.tab === 'mon') updMon(); }, 300); }
@@ -1937,7 +1970,7 @@ function saveTotal(id){ const z = S.zones.find(x => x.id === id), v = parseInt($
 const onScreen = e => e.t_start >= (S.liveSince || 0) && (e.zone === '_cam' || S.zones.some(z => z.id === e.zone)) && (e.status !== 'incident' || now() - e.t_start < 600);
 function ackEv(id){ const e = S.events.find(x => x.id === id); if(e){ e.ack = true; putEvent(e); } updMon(); }
 // تعليم من الاستخدام اليومي: «صحيح/خطأ» على كل حدث يُحفظ مع الحدث ويُرسل مثالاً للتدريب (Supabase إن وُجد)
-const TRUTH = { weak: 'removal', removal: 'removal', night: 'removal', added: 'added', moved: 'moved', swap: 'swap' };
+const TRUTH = { blocked: 'blocked', weak: 'removal', removal: 'removal', night: 'removal', added: 'added', moved: 'moved', swap: 'swap' };
 // أسباب جاهزة بضغطة: «صحيح لكن…» و«خطأ لأن…» — تعلّمنا أكثر من ✓/✗ وحدها
 const WHY_OK = { box: 'المربع أكبر أو أصغر من القطعة', merged: 'دمج أكثر من قطعة', kind: 'النوع غلط (مثلاً نقل لا سرقة)' };
 const WHY_NO = { flip: 'قلب أو تحريك بسيط', light: 'ظل أو إضاءة', staff: 'يد موظف أو ترتيب', back: 'القطعة رجعت', kind: 'النوع غلط (صار شي بس مو هذا)', notprod: 'مو منتج (مروحة، إعلان، ستارة…)', blocked: 'المنتج موجود بس شي واقف قدامه', none: 'لم يحدث شيء' };

@@ -99,6 +99,10 @@ SCENARIOS = {
     'handswap': ('handswap.y4m', [ZL, ZR], 34, lambda ev: [(z, s) for z, k, s in ev if k == 'removal'] == [('عارضة يسار', 'incident')] and not [1 for _, k, s in ev if k == 'moved' or s == 'moved'], MOCK_HAND),
     'putthentake': ('putthentake.y4m', [ZL, ZR], 34, lambda ev: [(z, s) for z, k, s in ev if k == 'removal'] == [('عارضة يمين', 'incident')] and not [1 for _, k, s in ev if k == 'moved' or s == 'moved'], MOCK_HAND),
     # عارضة مزدحمة: إضافة قطعة تغطي جزءاً مما خلفها ≠ سرقة، ونقل قطعة = نقل واحد لا سرقتان (بيد وبدونها)
+    'blockfront': ('blockfront.y4m', [ZALL], 32, lambda ev: NO_ALARM(ev) and any(k == 'blocked' for _, k, _ in ev), MOCK_HAND),
+    'blockfront_nohand': ('blockfront_nohand.y4m', [ZALL], 32, lambda ev: NO_ALARM(ev) and any(k == 'blocked' for _, k, _ in ev), None, {'ai': False}),
+    'blockgone': ('blockgone.y4m', [ZALL], 50, NO_ALARM, MOCK_HAND),
+    'blockgone_nohand': ('blockgone_nohand.y4m', [ZALL], 50, NO_ALARM, None, {'ai': False}),
     'addfront': ('addfront.y4m', [ZALL], 32, lambda ev: NO_ALARM(ev) and [k for _, k, _ in ev] == ['added'], MOCK_HAND),
     'addfront_nohand': ('addfront_nohand.y4m', [ZALL], 32, NO_ALARM, None, {'ai': False}),
     'moveclutter': ('moveclutter.y4m', [ZALL], 36, lambda ev: NO_ALARM(ev) and len([1 for _, k, s in ev if k == 'moved' or s == 'moved']) == 1, MOCK_HAND),

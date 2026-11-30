@@ -281,6 +281,7 @@ def hand_scene(items, hand=None, marker=True, cloth=False):
         elif kind.startswith('back'):  # قطع خلفية مزدحمة (علب ملونة بخطوط) تُغطّى جزئياً بما يوضع أمامها
             col = [(220, 60, 60), (60, 150, 220), (240, 190, 40), (90, 180, 90)][int(kind[4:])]
             d.rectangle([cx - 46, cy - 90, cx + 46, cy + 90], fill=col); [d.line([cx - 46, cy - 90 + k * 14, cx + 46, cy - 80 + k * 14], fill=(250, 250, 250), width=3) for k in range(13)]
+        elif kind == 'carton': d.rectangle([cx - 85, cy - 110, cx + 85, cy + 110], fill=(176, 132, 82)); d.line([cx - 85, cy - 20, cx + 85, cy - 20], fill=(120, 86, 50), width=6); d.rectangle([cx - 30, cy + 10, cx + 30, cy + 50], fill=(240, 236, 225))  # كرتونة تنوضع كدام المنتج وتغطيه كله
         elif kind == 'gift': d.rectangle([cx - 36, cy - 36, cx + 36, cy + 36], fill=(40, 90, 210)); d.rectangle([cx - 6, cy - 36, cx + 6, cy + 36], fill=(250, 250, 250)); d.rectangle([cx - 36, cy - 6, cx + 36, cy + 6], fill=(250, 250, 250))
     if hand:
         d.ellipse([hand[0] - 45, hand[1] - 40, hand[0] + 45, hand[1] + 40], fill=(205, 160, 135)); d.rectangle([hand[0] - 30, min(SH, hand[1] + 30), hand[0] + 30, SH], fill=(60, 64, 80))  # الذراع حتى أسفل الصورة
@@ -342,6 +343,14 @@ def hands():
         clutter('addfront2' + sfx, 73, [], [Pf], [((250, 290), [Pf])], mk)
         Q0, Q1 = ('phone', 110, 290), ('phoneR', 530, 290)
         clutter('moveclutter2' + sfx, 74, [Q0], [Q1], [((110, 290), [Q0]), ((110, 290), []), ((320, 300), []), ((530, 290), [Q1])], mk)
+        # (طلب ميداني) «المنتج موجود بس شي واقف قدامه»: كرتونة أكبر من الموبايل تنحط كدامه وتبقى — يُفترض: «محجوب» بلا إنذار سرقة
+        Cb = ('carton', 250, 290)
+        clutter('blockfront' + sfx, 77, [Pf], [Pf, Cb], [((250, 290), [Pf, Cb])], mk)
+        # ونفس الكرتونة بعد شوية تنشال ويرجع المنتج يبين — يُفترض: بلا إنذار سرقة
+        rng = np.random.default_rng(78); f = lambda it, h=None: noisy(rng, hand_scene(back + it, h, mk), 3)
+        seq = [f([Pf]) for _ in range(24)] + [f([Pf, Cb], (250, 290))] * 3 + [f([Pf, Cb], (250, 440)), f([Pf, Cb], (250, 570))] + [f([Pf, Cb]) for _ in range(60)]
+        seq += [f([Pf, Cb], (250, 290))] * 3 + [f([Pf], (250, 440)), f([Pf], (250, 570))] + [f([Pf]) for _ in range(110)]
+        write_y4m('blockgone' + sfx + '.y4m', seq)
                         # أخذ الموبايل ووضع علبة مختلفة — يُفترض: إنذار للموبايل
 
 
