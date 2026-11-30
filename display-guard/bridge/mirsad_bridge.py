@@ -215,7 +215,8 @@ class Cam:
             time.sleep(5)
 
     def status(self):
-        return {'id': self.id, 'name': self.name, 'fps': self.fps, 'width': self.width, 'frames': self.n,
+        a = ALERT.get(self.id); a = {'st': a['st'], 'inc': a['inc'], 'pend': a['pend']} if a and time.time() - a['t'] < 240 else {'st': 'off', 'inc': 0, 'pend': 0}
+        return {'alert': a, 'id': self.id, 'name': self.name, 'fps': self.fps, 'width': self.width, 'frames': self.n,
                 'age': round(time.time() - self.t, 1) if self.t else None, 'ok': bool(self.t and time.time() - self.t < 5), 'waiting': not self.want.is_set(),
                 'error': safe(self.err), 'hint': hint(self.err), 'restarts': self.restarts, 'source': 'file' if self.is_file else safe(self.src)}
 
@@ -341,8 +342,11 @@ def wall_page():
     css, logo = SETUP_CSS, SETUP_LOGO
     return ("""<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>مِرصاد · جدار الكاميرات</title>""" + css + """
 <style>.st{position:absolute;top:8px;left:8px;font-size:12px;border-radius:99px;padding:1px 9px;font-weight:700}.ok{background:var(--good);color:#06142e}.no{background:var(--bad);color:#2a0606}
-.ft{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px;background:var(--panel)}.ft b{font-size:14px}.ft small{color:var(--mut)} #wall .cam{background:var(--panel);align-self:start} #wall a.b2{white-space:nowrap;flex:none} #wall img[data-bad]{visibility:hidden}</style></head><body><main>
+.ft{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px;background:var(--panel)}.ft b{font-size:14px}.ft small{color:var(--mut)} #wall .cam{background:var(--panel);align-self:start} #wall a.b2{white-space:nowrap;flex:none} #wall img[data-bad]{visibility:hidden}
+#wall .cam{border:4px solid #5b6577;transition:border-color .3s}#wall .cam.a-green{border-color:#22c55e}#wall .cam.a-yellow{border-color:#f5c518}#wall .cam.a-red{border-color:#ef4444;animation:blink 1s infinite}
+@keyframes blink{50%{border-color:#7f1d1d}}.lg{display:flex;gap:12px;flex-wrap:wrap;font-size:12.5px;margin:6px 0}.lg i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-inline-end:4px;vertical-align:-1px}</style></head><body><main>
 <div class="hd">""" + logo + """<div class="t"><b>جدار الكاميرات</b><span id="sum">…</span></div></div>
+<div class="lg"><span><i style="background:#22c55e"></i>تراقب، كل شي تمام</span><span><i style="background:#f5c518"></i>حالة شيل ضمن المهلة</span><span><i style="background:#ef4444"></i>تنبيه مفتوح</span><span><i style="background:#5b6577"></i>مو مفتوحة بمِرصاد</span></div>
 <div id="wall" class="grid"></div><div class="small"><a href="/setup">إضافة أو تعديل الكاميرات</a> · <a href="/app">فتح مِرصاد</a></div></main>
 <script>
 const W=document.getElementById('wall');
@@ -352,7 +356,8 @@ async function tick(){ let L=[]; try{ L=(await (await fetch('/cameras.json',{cac
       el.innerHTML='<img alt=""><span class="st"></span><div class="ft"><div><b></b><br><small></small></div><a class="b2" style="padding:6px 10px;border-radius:9px;text-decoration:none" href="/app#cam-'+c.id+'" target="_blank">فتح بمِرصاد</a></div>'; W.appendChild(el); }
     const im=el.querySelector('img'); if(c.ok){ im.removeAttribute('data-bad'); im.src='/cam/'+c.id+'.jpg?t='+Date.now(); } else im.setAttribute('data-bad','1'); el.querySelector('b').textContent=c.name;
     const s=el.querySelector('.st'); s.className='st '+(c.ok?'ok':'no'); s.textContent=c.ok?'● يعمل':'● متوقف';
-    el.querySelector('small').textContent=c.ok?(c.fps+' صورة/ث · '+c.width+' بكسل'):(c.hint||c.error||'يتصل…'); }); }
+    const a=c.alert||{st:'off'}; el.className='cam a-'+a.st;
+    el.querySelector('small').textContent=(a.st==='red'?'🔴 '+a.inc+' تنبيه مفتوح · ':a.st==='yellow'?'🟡 '+a.pend+' ضمن المهلة · ':a.st==='green'?'🟢 تراقب · ':'⚪ مو مفتوحة بمِرصاد · ')+(c.ok?(c.fps+' صورة/ث'):(c.hint||c.error||'يتصل…')); }); }
 tick(); setInterval(tick,2500);
 </script></body></html>""").encode()
 
@@ -440,7 +445,8 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         sp = urllib.parse.urlsplit(self.path); path = sp.path.strip('/'); qs = urllib.parse.parse_qs(sp.query)
         if path == 'hb':   # نبضة تبويب كاميرا (الإيقاف بطلب POST من نفس الحاسبة بس)
-            return self.jsend({'ok': hb((qs.get('cam') or [''])[0])})
+            n = lambda k: int(((qs.get(k) or ['0'])[0] or '0')[:4]) if ((qs.get(k) or ['0'])[0] or '0').isdigit() else 0
+            return self.jsend({'ok': hb((qs.get('cam') or [''])[0], st=(qs.get('st') or [''])[0], inc=n('inc'), pend=n('pend'))})
         if path == 'discover':
             d = discover()
             if not d: d = scan_subnet()   # خطة ب
@@ -530,7 +536,7 @@ def find_private():
 # ----- الحارس: مِرصاد ما يتوقف -----
 # كل تبويب كاميرا يرسل «نبضة» كل 20 ثانية. إذا تبويب انسد أو علّك (ما وصلت نبضته 3 دقايق) الجسر يفتحه من جديد،
 # وقائمة الكاميرات المفتوحة تنحفظ بملف، فبعد إعادة تشغيل الحاسبة ينفتحن كلهن وحدهن. وويندوز ما ينام طول ما البرنامج شغّال.
-WATCH, WATCH_LOCK, T0 = {}, threading.Lock(), time.time()
+WATCH, WATCH_LOCK, T0, ALERT = {}, threading.Lock(), time.time(), {}
 def tabs_path(): return os.path.join(HERE, 'tabs.json')
 def tabs_load():
     try: return [c for c in json.load(open(tabs_path(), encoding='utf-8')) if isinstance(c, str)]
@@ -538,8 +544,10 @@ def tabs_load():
 def tabs_save(L):
     try: json.dump(sorted(set(L)), open(tabs_path(), 'w', encoding='utf-8'))
     except Exception: pass
-def hb(cam, stop=False):
+def hb(cam, stop=False, st=None, inc=0, pend=0):
     if cam not in CAMS: return False
+    if st in ('green', 'yellow', 'red') and not stop: ALERT[cam] = {'st': st, 'inc': inc, 'pend': pend, 't': time.time()}
+    if stop: ALERT.pop(cam, None)
     with WATCH_LOCK:
         L = tabs_load()
         if stop:

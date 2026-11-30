@@ -342,7 +342,10 @@ function stopSource(silent){
   if(!silent) render();
 }
 // نبضة للحارس بالجسر: طول ما الكاميرا تراقب، الجسر يعرف التبويب حي. لو انسد أو علّك يفتحه من جديد
-setInterval(() => { if(CAM_ID && S.running && S.bridgeStop) fetch(bridgeUrl() + '/hb?cam=' + encodeURIComponent(CAM_ID), { cache: 'no-store' }).catch(() => {}); }, 20000);
+function camState(){ const c = counts(); return c.incident ? 'red' : c.pending ? 'yellow' : 'green'; }
+function sendHb(){ if(CAM_ID && S.running && S.bridgeStop){ const c = counts(); fetch(bridgeUrl() + '/hb?cam=' + encodeURIComponent(CAM_ID) + '&st=' + camState() + '&inc=' + c.incident + '&pend=' + c.pending, { cache: 'no-store' }).catch(() => {}); } }
+setInterval(sendHb, 20000); let hbLast = '';
+setInterval(() => { if(!(CAM_ID && S.bridgeStop)) return; const k = S.running ? camState() : ''; if(k !== hbLast){ hbLast = k; sendHb(); } }, 1500); // تغيّر اللون يوصل للجدار خلال ثواني
 function sourceLost(){
   beep(); toast('⚠️ انقطعت الكاميرا؛ المراقبة متوقفة', 6000);
   notifyAll('⚠️ توقفت المراقبة في ' + S.cfg.site + ': انقطعت الكاميرا (فُصلت أو أُغلقت أو أُطفئ الجهاز).');
@@ -837,10 +840,13 @@ const CLIP = { buf: [], fps: 10, pre: 8, post: 4, keep: 70, last: 0, urls: {}, W
     rec.stop(); await done;
     const blob = new Blob(parts, { type: mime.split(';')[0] }); if(!blob.size) return;
     this.urls[e.id] = URL.createObjectURL(blob); e.clip = { type: blob.type, kb: Math.round(blob.size / 1024), from: +fr[0].t.toFixed(2), to: +fr[fr.length - 1].t.toFixed(2), anchor: an ? +an.toFixed(2) : 0, n: fr.length }; putEvent(e); refreshSoon();
+    await this.upload(e, blob);
+  },
+  async upload(e, blob){
     const U = window.SB_URL, K = window.SB_KEY; if(!U || !K) return;
     const path = 'clips/' + e.id + (blob.type.includes('mp4') ? '.mp4' : '.webm');
     try{ const r = await fetch(`${U}/storage/v1/object/samples/${path}`, { method: 'POST', headers: { apikey: K, Authorization: 'Bearer ' + K, 'Content-Type': blob.type }, body: blob });
-      if(r.ok){ e.clip.path = path; putEvent(e); } }catch(err){}
+      if(r.ok || r.status === 409 || r.status === 400){ e.clip.path = path; putEvent(e); } }catch(err){}
   }
 };
 setInterval(() => CLIP.tick(), 1000 / CLIP.fps);
@@ -849,9 +855,19 @@ function putEvent(e){ DB.put('events', e); refreshSoon(); cloudSync(e); }
 const SYNCED = {}, SYNC_T = {};
 function cloudSync(e){
   if(!window.SB_URL || !e || !e.id || e.demo || e.kind === 'tamper' && e.status === 'info') return;
-  const sig = [e.status, e.truth, e.resolution, e.clip && e.clip.path].join('|'); if(SYNCED[e.id] === sig) return;
-  clearTimeout(SYNC_T[e.id]); SYNC_T[e.id] = setTimeout(() => sbSample(e).then(ok => { if(ok) SYNCED[e.id] = sig; }, () => {}), 4000);
+  const sig = syncSig(e); if(SYNCED[e.id] === sig || e.syncSig === sig) return;
+  clearTimeout(SYNC_T[e.id]); SYNC_T[e.id] = setTimeout(() => sbSample(e).then(ok => { if(ok){ SYNCED[e.id] = sig; e.syncSig = sig; DB.put('events', e); } }, () => {}), 4000);
 }
+const syncSig = e => [e.status, e.truth, e.resolution, e.clip && e.clip.path].join('|');
+// إذا الإنترنت انكطع: كل 3 دقايق نعيد رفع الحالات والمقاطع اللي ما وصلت (آخر 7 أيام)، فما يضيع شي
+setInterval(async () => {
+  if(!window.SB_URL || !navigator.onLine) return; const lim = now() - 7 * 86400; let n = 0;
+  for(const e of S.events){
+    if(n >= 15 || e.t_start < lim) break; if(e.demo) continue;
+    if(e.clip && !e.clip.path && CLIP.urls[e.id]){ n++; try{ await CLIP.upload(e, await (await fetch(CLIP.urls[e.id])).blob()); }catch(_){} }
+    if(e.syncSig !== syncSig(e) && !(e.kind === 'tamper' && e.status === 'info')){ n++; try{ if(await sbSample(e)){ e.syncSig = syncSig(e); SYNCED[e.id] = e.syncSig; DB.put('events', e); } }catch(_){} }
+  }
+}, 180000);
 function trySale(e){
   const w = saleWin() * 60, s = S.sales.filter(s => s.zone === e.zone && s.remaining > 0 && s.t >= e.t_start - w).sort((a, b) => a.t - b.t)[0];
   if(!s) return false;
@@ -1165,6 +1181,14 @@ function learnTrend(){
 }
 // بدون رسم: إذا الكاميرا ما بيها عارضات، المراقبة على كل الصورة (يتحذف وحده أول ما ترسم عارضة)
 function autoZone(){ if(!S.zones.length){ S.zones.push({ id: 'all', name: 'الصورة كاملة', section: '', x: 0.01, y: 0.01, w: 0.98, h: 0.98, auto: true }); saveZones(); } }
+// اعتماد شكل العارضة الحالي كأصل جديد (بدل حذف العارضة ورسمها من جديد): يسكّر حالاتها المفتوحة ويبدي من الصورة الآن
+function rebaseNow(zid){
+  const c = lastFrame(); if(!c || !S.running) return toast('شغّل المراقبة أول، حتى آخذ الصورة الحالية');
+  const F = DET.frameFromCanvas(c), Z = zid ? S.zones.filter(z => z.id === zid) : S.zones;
+  Z.forEach(z => { ENG.rebase(z, F, c); if(ENG.zst) delete ENG.zst[z.id];
+    S.events.filter(e => e.zone === z.id && (e.status === 'pending' || e.status === 'incident')).forEach(e => resolveEv(e.id, e.status === 'incident' ? 'theft' : 'justified', 'اعتُمدت صورة العارضة الحالية', LS.get('haris_who') || '')); });
+  render(); toast('✅ اعتمدت صورة ' + (zid ? '«' + zoneOf(zid).name + '»' : 'كل العارضات') + ' الحالية، والمراقبة تكمل منها');
+}
 // ----- التعلّم الذاتي من تصنيف الموظفين («✓ صحيح / ✗ خطأ» و«سرقة مؤكدة») -----
 // 1) النموذج الخاص (HARIS_MODEL) يتحدّث فوراً بخطوة تعلّم صغيرة لكل تصنيف (انحدار لوجستي متصل)، ويُحفظ على الجهاز
 // 2) لكل عارضة: 3 إنذارات خاطئة أو أكثر خلال 14 يوماً، وأكثر من ثلاثة أضعاف المؤكدة ← «حذرة» (حساسية عادية بدل الدقيقة)
@@ -1676,6 +1700,7 @@ function teach(id, ok, why, kindFix){
   if(why === 'notprod') markNotProd(e);
   if(why){ e.why = why; e.note = ((e.note || '') + ' [تعليم: ' + ((ok ? WHY_OK : WHY_NO)[why] || why) + ']').trim(); }
   if(!ok && (e.status === 'pending' || e.status === 'incident')) resolveEv(id, 'false', '', LS.get('haris_who') || '');
+  else if(ok && !kindFix && e.status === 'incident' && ['removal', 'night', 'weak'].includes(e.kind)) resolveEv(id, 'theft', '', LS.get('haris_who') || ''); // صحيح = سرقة مؤكدة: الحالة تنسكر والكاميرا ترجع خضراء
   else putEvent(e);
   sbSample(e).then(r => toast(r ? 'شكراً — حُفظ مثال تعليم' : 'حُفظ التعليم على الجهاز'), () => toast('حُفظ على الجهاز — تعذّر الرفع الآن'));
   render();
@@ -1935,12 +1960,12 @@ function pinGate(fn){ openModal(`<h2>رمز الإدارة</h2><input id="pg" ty
 function vZones(){
   // الوضع المبسّط: قائمة العارضات مع الحذف فقط (الرسم من شاشة المراقبة)
   if(SIMPLE) return `<h2>العارضات</h2><div class="note sm">ترسم العارضة من «المراقبة» بزر «✏️ رسم عارضة». هنا تحذفها.</div>
-    <div class="card">${S.zones.map(z => `<div class="li"><b class="sp">${esc(z.name)}</b><button class="btn sm dan" onclick="confirmBox('حذف «${esc(z.name)}»؟',()=>{S.zones=S.zones.filter(x=>x.id!=='${z.id}');saveZones();render()})">حذف</button></div>`).join('') || '<div class="empty">لا توجد عارضات. ارسمها من «المراقبة».</div>'}</div>
+    <div class="card">${S.zones.map(z => `<div class="li"><b class="sp">${esc(z.name)}</b><button class="btn sm" onclick="rebaseNow('${z.id}')">📸 اعتمد الشكل الحالي</button><button class="btn sm dan" onclick="confirmBox('حذف «${esc(z.name)}»؟',()=>{S.zones=S.zones.filter(x=>x.id!=='${z.id}');saveZones();render()})">حذف</button></div>`).join('') || '<div class="empty">لا توجد عارضات. ارسمها من «المراقبة».</div>'}</div>
     ${S.zones.length > 1 ? `<button class="btn dan" onclick="confirmBox('حذف كل العارضات؟',()=>{S.zones=[];saveZones();render()})">حذف كل العارضات</button>` : ''}`;
   return `<h2>العارضات</h2><div class="note sm">اسحب بالماوس أو بإصبعك مربعاً حول كل عارضة أو رف في صورة الكاميرا. لا حاجة لتحديد المنتجات؛ النظام يراقب أي شيل أو إضافة داخل المربع. اضغط على مربع موجود لتعديله.</div>
     ${S.src ? `<div class="row" style="margin:10px 0"><button class="btn sm" onclick="takeSnap();drawEd()">تحديث الصورة</button><span class="xs mut">${S.zones.length} منطقة</span></div>
     <div class="editor" id="ed"><canvas id="edimg"></canvas><canvas class="ov" id="edov"></canvas></div>` : `<div class="card empty">ابدأ مصدر الفيديو من «المراقبة» أولاً حتى تظهر الصورة.<div style="height:10px"></div><button class="btn pri" onclick="go('mon')">المراقبة</button></div>`}
-    <div class="card">${S.zones.map(z => `<div class="li"><b class="sp">${esc(z.name)}</b><span class="sm mut">${esc(z.section || '')}</span><button class="btn sm" onclick="zoneForm('${z.id}')">تعديل</button><button class="btn sm dan" onclick="confirmBox('حذف هذه المنطقة؟',()=>{S.zones=S.zones.filter(x=>x.id!=='${z.id}');saveZones();render()})">حذف</button></div>`).join('') || '<div class="empty">لا توجد مناطق.</div>'}</div>`;
+    <div class="card">${S.zones.map(z => `<div class="li"><b class="sp">${esc(z.name)}</b><span class="sm mut">${esc(z.section || '')}</span><button class="btn sm" onclick="rebaseNow('${z.id}')">📸 اعتمد الشكل الحالي</button><button class="btn sm" onclick="zoneForm('${z.id}')">تعديل</button><button class="btn sm dan" onclick="confirmBox('حذف هذه المنطقة؟',()=>{S.zones=S.zones.filter(x=>x.id!=='${z.id}');saveZones();render()})">حذف</button></div>`).join('') || '<div class="empty">لا توجد مناطق.</div>'}</div>`;
 }
 function takeSnap(){ const c = grabFrame(); if(!c) return; S.snap = document.createElement('canvas'); S.snap.width = c.width; S.snap.height = c.height; S.snap.getContext('2d').drawImage(c, 0, 0); }
 function mountZones(){

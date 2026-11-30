@@ -22,6 +22,7 @@ Read `display-guard/PROJECT_SUMMARY.md` first (history, algorithms, thresholds, 
   - `CHROME=/usr/bin/google-chrome python3 tests/run_scenarios.py` (Python playwright; ~20 min, real time)
   - `CHROME=/usr/bin/google-chrome python3 tests/run_bridge.py` (Hikvision bridge end-to-end; needs ffmpeg) and `python3 tests/test_bridge_setup.py` (setup wizard vs `tests/fake_nvr.py`: SADP discovery, ISAPI digest, channels, thumbnails)
   - `python3 tests/test_watchdog.py` (bridge watchdog: reopens frozen/closed camera tabs, survives restart, manual stop respected)
+  - `CHROME=/usr/bin/google-chrome python3 tests/test_wall_colors.py` (camera wall frames: green/yellow/red; «✓ صحيح» closes the alarm → green)
   - `CHROME=/usr/bin/google-chrome python3 tests/tg_buttons.py` (two-way Telegram buttons vs a fake Telegram)
   - `CHROME=/usr/bin/google-chrome python3 tests/xcam_alerts.py` (alerts from other camera tabs show in every tab)
   - `CHROME=/usr/bin/google-chrome python3 tests/web_gate.py` (login gate on the company-app link, fake Supabase)
