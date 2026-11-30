@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# جدار الكاميرات بالألوان: كاميرا مفتوحة بمِرصاد = أخضر؛ تنبيه مفتوح = أحمر؛ الموظف يضغط «✓ صحيح» ← الحالة تنسكر وترجع خضراء.
+# جدار الكاميرات بالألوان + النسخة المحلية (مجلد «نسخة مرصاد»): كاميرا مفتوحة بمِرصاد = أخضر؛ تنبيه مفتوح = أحمر؛ الموظف يضغط «✓ صحيح» ← الحالة تنسكر وترجع خضراء.
 #   CHROME=/usr/bin/google-chrome python3 tests/test_wall_colors.py
 import asyncio, json, os, subprocess, sys, tempfile, time, shutil, urllib.request
 from playwright.async_api import async_playwright
@@ -23,8 +23,11 @@ async def main():
             await wall.wait_for_timeout(5000); res['red'] = await cls()
             await app.evaluate("teach('w1', true)"); await wall.wait_for_timeout(5000); res['after_ok'] = await cls()
             res['resolved'] = await app.evaluate("S.events.find(e => e.id === 'w1').resolution")
+            await app.wait_for_timeout(1500); import glob; f = glob.glob(os.path.join(d, 'نسخة مرصاد', '*', 'case_w1.json'))
+            res['backup'] = bool(f) and json.load(open(f[0], encoding='utf-8'))['resolution'] == 'theft'
+            r = await app.evaluate("fetch('/backup?name=' + encodeURIComponent('../evil.json'), { method: 'POST', body: 'x' }).then(r => r.json())"); res['safe_name'] = not r['ok']
             await b.close()
     finally: br.terminate()
-    ok = 'a-green' in res['green'] and 'a-red' in res['red'] and 'a-green' in res['after_ok'] and res['resolved'] == 'theft' and not errs
+    ok = 'a-green' in res['green'] and 'a-red' in res['red'] and 'a-green' in res['after_ok'] and res['resolved'] == 'theft' and res['backup'] and res['safe_name'] and not errs
     print('PASS' if ok else 'FAIL', 'wall colors', res, errs[:2]); sys.exit(0 if ok else 1)
 asyncio.run(main())

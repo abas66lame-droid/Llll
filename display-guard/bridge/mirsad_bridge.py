@@ -384,6 +384,14 @@ class H(BaseHTTPRequestHandler):
         if o and not (o.startswith('http://127.0.0.1') or o.startswith('http://localhost')):   # لا تقبل حفظ الإعدادات من مواقع أخرى
             self.head(403, 'text/plain'); return
         route = urllib.parse.urlsplit(self.path).path.strip('/')
+        if route == 'backup':   # نسخة محلية: كل حالة (بصورها) وكل مقطع ينحفظ بمجلد «نسخة مرصاد» يمّ البرنامج
+            n = int(self.headers.get('Content-Length', 0) or 0)
+            if n > 60 * 1024 * 1024: self.rfile.read(n); return self.jsend({'ok': False})
+            body = self.rfile.read(n); name = (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('name') or [''])[0]
+            if not re.fullmatch(r'[\w-]{1,80}\.(json|webm|mp4)', name): return self.jsend({'ok': False})
+            day = time.strftime('%Y-%m-%d'); d = os.path.join(HERE, 'نسخة مرصاد', day); os.makedirs(d, exist_ok=True)
+            tmp = os.path.join(d, name + '.tmp'); open(tmp, 'wb').write(body); os.replace(tmp, os.path.join(d, name))
+            return self.jsend({'ok': True, 'dir': os.path.join('نسخة مرصاد', day)})
         if route == 'hb':   # المستخدم وقّف مراقبة الكاميرا بإيده: الحارس ما يرجّعها
             self.rfile.read(int(self.headers.get('Content-Length', 0) or 0))
             return self.jsend({'ok': hb((urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('cam') or [''])[0], stop=True)})

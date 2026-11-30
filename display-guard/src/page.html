@@ -843,6 +843,7 @@ const CLIP = { buf: [], fps: 10, pre: 8, post: 4, keep: 70, last: 0, urls: {}, W
     await this.upload(e, blob);
   },
   async upload(e, blob){
+    if(onBridge() && !e.clipLocal) fetch('/backup?name=' + encodeURIComponent('clip_' + e.id + (blob.type.includes('mp4') ? '.mp4' : '.webm')), { method: 'POST', body: blob }).then(r => { if(r.ok){ e.clipLocal = 1; DB.put('events', e); } }).catch(() => {});
     const U = window.SB_URL, K = window.SB_KEY; if(!U || !K) return;
     const path = 'clips/' + e.id + (blob.type.includes('mp4') ? '.mp4' : '.webm');
     try{ const r = await fetch(`${U}/storage/v1/object/samples/${path}`, { method: 'POST', headers: { apikey: K, Authorization: 'Bearer ' + K, 'Content-Type': blob.type }, body: blob });
@@ -853,7 +854,15 @@ setInterval(() => CLIP.tick(), 1000 / CLIP.fps);
 function putEvent(e){ DB.put('events', e); refreshSoon(); cloudSync(e); }
 // كل حالة تنحفظ بالخادم (صورها وحالتها وقرارها) حتى لو الحاسبة انطفت أو انمسح المتصفح، وتنسحب كلها بعد أسبوع من أي مكان
 const SYNCED = {}, SYNC_T = {};
+// نسخة محلية بحاسبة المتابعة (مجلد «نسخة مرصاد» يمّ Mirsad.exe)، حتى لو الخادم ما وصل
+const LOCAL = {}, onBridge = () => /^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(location.origin);
+function localBackup(e){
+  if(!onBridge() || !e || !e.id || e.demo) return; const sig = syncSig(e); if(LOCAL[e.id] === sig) return; LOCAL[e.id] = sig;
+  const o = Object.assign({}, e, { zone_name: zoneOf(e.zone).name, cam_name: XCAM.label(), saved_at: new Date().toISOString() });
+  fetch('/backup?name=' + encodeURIComponent('case_' + e.id + '.json'), { method: 'POST', body: JSON.stringify(o) }).catch(() => { LOCAL[e.id] = ''; });
+}
 function cloudSync(e){
+  localBackup(e);
   if(!window.SB_URL || !e || !e.id || e.demo || e.kind === 'tamper' && e.status === 'info') return;
   const sig = syncSig(e); if(SYNCED[e.id] === sig || e.syncSig === sig) return;
   clearTimeout(SYNC_T[e.id]); SYNC_T[e.id] = setTimeout(() => sbSample(e).then(ok => { if(ok){ SYNCED[e.id] = sig; e.syncSig = sig; DB.put('events', e); } }, () => {}), 4000);
