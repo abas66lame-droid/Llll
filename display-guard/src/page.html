@@ -1516,7 +1516,7 @@ function header(){
   $('#hdr').innerHTML = `<div style="display:flex;align-items:center;gap:8px"><span style="width:34px;flex:none;display:inline-flex">${MIRSAD_ICON}</span><div><b>مِرصاد <span style="font-weight:600;opacity:.7;font-size:.8em">MIRSAD</span></b><small>${esc(S.cfg.site)}</small></div></div><span class="sp"></span>
     ${S.running ? (isDemo() ? '<span class="badge amber">وضع تجريبي</span>' : '<span class="badge green">المراقبة تعمل</span>') : '<span class="badge red">المراقبة متوقفة</span>'}
     ${isTest() ? `<span class="badge amber">وضع الاختبار: مهلة ${fmtGrace()}</span>` : ''}${isNight() ? '<span class="badge">مراقبة ليلية</span>' : ''}${c.incident ? `<span class="badge red">${c.incident} تنبيه مفتوح</span>` : ''}`;
-  const T = SIMPLE ? [['mon', '◉', 'المراقبة'], ['ev', '⚠', 'الحالات'], ['zones', '▦', 'العارضات']] : [['mon', '◉', 'المراقبة'], ['ev', '⚠', 'التنبيهات'], ['zones', '▦', 'العارضات'], ['sales', '🛒', 'المبيعات'], ['rep', '▤', 'التقارير'], ['set', '⚙', 'الإعدادات'], ['acc', '👤', 'الحسابات']].filter(([k]) => k === 'acc' || ({ zones: ACC.can('supervisor'), set: ACC.can('manager'), sales: ACC.can('supervisor'), rep: ACC.can('supervisor') }[k] ?? true));
+  const T = SIMPLE ? [['mon', '◉', 'المراقبة'], ['ev', '⚠', 'الحالات'], ['zones', '▦', 'العارضات']] : [['mon', '◉', 'المراقبة'], ['ev', '⚠', 'التنبيهات'], ['zones', '▦', 'العارضات'], ['rep', '📈', 'التقارير']]; // مبسّط بطلب الشركة: الإعدادات والمبيعات والحسابات مخفية (الإعدادات من رابط صغير بآخر التقارير)
   $('#nav').innerHTML = T.map(([k, i, n]) => `<button class="${S.tab === k ? 'on' : ''}" onclick="go('${k}')"><b>${i}</b>${n}${k === 'ev' && c.incident ? `<span class="cnt">${c.incident}</span>` : ''}</button>`).join('');
 }
 function go(t){ S.tab = t; window.scrollTo(0, 0); render(); }
@@ -1740,7 +1740,7 @@ async function sbSample(e){
   if(!r.ok) throw new Error('row ' + r.status); return true;
 }
 const teachBtns = (e, cls) => e.truth ? `<span class="xs mut">${e.truth === 'false' ? '✗ عُلّم خطأ' : '✓ عُلّم صحيح'}</span>`
-  : `<button class="${cls} ok" onclick="event.stopPropagation();teach('${e.id}',true)">✓ صحيح</button><button class="${cls}" onclick="event.stopPropagation();teachWhy('${e.id}',true)">✓ لكن…</button><button class="${cls} dan" onclick="event.stopPropagation();teachWhy('${e.id}',false)">✗ خطأ</button>`;
+  : `<button class="${cls} ok" onclick="event.stopPropagation();teach('${e.id}',true)">✓ صحيح</button><button class="${cls} dan" onclick="event.stopPropagation();teachWhy('${e.id}',false)">✗ خطأ</button>`;
 function openEv(id){ const e = S.events.find(x => x.id === id); S.evf = e && e.status === 'incident' ? 'incident' : 'all'; go('ev');
   setTimeout(() => { const c = document.getElementById('ev_' + id); if(c){ c.scrollIntoView({ block: 'center' }); c.classList.add('hl'); } }, 120); }
 function fullLive(){ const el = $('#live'); if(!el) return;
@@ -1785,18 +1785,10 @@ async function pickCamera(){
 }
 
 /* ----- التنبيهات ----- */
-function vEv(){
-  const F = [['open', 'مفتوحة'], ['incident', 'تنبيهات'], ['pending', 'ضمن المهلة'], ['rem', 'كل حالات الشيل'], ['info', 'إضافات وتبديل'], ['all', 'الكل']];
-  const f = { open: e => e.status === 'pending' || e.status === 'incident', incident: e => e.status === 'incident', pending: e => e.status === 'pending', rem: e => e.kind === 'removal' || e.kind === 'night', info: e => e.status === 'info', all: () => true }[S.evf];
-  const L = S.events.filter(f).slice(0, 120);
-  return `<h2>التنبيهات والأحداث</h2><div class="seg">${F.map(([k, n]) => `<button class="${S.evf === k ? 'on' : ''}" onclick="S.evf='${k}';render()">${n}</button>`).join('')}</div>
-    <div class="note sm">عند شيل منتج تبدأ مهلة ${fmtGrace()}. إذا رجع المنتج أو سُجّل بيعه تُغلق الحالة تلقائياً. وإذا انتهت المهلة بدون ذلك تصبح «اختفاء غير مبرر» ويصدر تنبيه.</div>
-    <div class="row" style="margin:8px 0"><button class="btn sm" onclick="exportCases()">📤 تصدير آخر الحالات بالصور (أرسله للمطوّر)</button></div>
-    <div class="row" style="margin:8px 0;gap:6px">
-      <button class="btn sm${TL.on ? ' pri' : ''}" onclick="tlToggle()">${TL.on ? '⏺ الحفظ التلقائي يعمل (كل 15 ث)' : '⏸ الحفظ التلقائي متوقف'}</button><span class="xs mut">${TL.up ? 'رُفعت ' + TL.up + ' صورة' : ''}${TL.upFail ? ' · فشل ' + TL.upFail : ''}</span>
-      ${TL.shots.length ? `<button class="btn sm" onclick="tlExport()">💾 تنزيل (${TL.shots.length} صورة)</button><button class="btn sm dan" onclick="tlClear()">مسح</button>` : ''}
-    </div>
-    ${L.length ? L.map(evCard).join('') : '<div class="card empty">لا توجد أحداث في هذا التصنيف.</div>'}`;
+function vEv(){ // كل التنبيهات بقائمة وحدة: نقص، إضافة، نقل، تبديل… الأحدث فوك، والمفتوحة أولاً
+  const open = e => e.status === 'pending' || e.status === 'incident';
+  const L = S.events.filter(e => !e.demo || isDemo()).slice(0, 150).sort((a, b) => (open(b) - open(a)) || b.t_start - a.t_start);
+  return `<h2>التنبيهات</h2>${L.length ? L.map(evCard).join('') : '<div class="card empty">ماكو تنبيهات بعد.</div>'}`;
 }
 // ملف صغير فيه آخر 30 حالة بصورها وأرقام القرار، لتحليل أخطاء التجربة الميدانية وتحويلها لاختبارات
 function exportCases(){
@@ -1968,7 +1960,7 @@ function evCard(e){
     <div><div class="row"><b>${esc(KIND[e.kind] || e.kind)}${e.name ? ': ' + esc(e.name) : ''} — ${esc(z.name)}</b><span class="tag ${s[1]}">${s[0]}${e.resolution ? ': ' + esc(RES[e.resolution] || e.resolution) : ''}</span></div>
     <div class="sm mut">${esc(z.section || '')} · ${tm(e.t_start)} (${ago(e.t_start)})${left !== null ? ' · تنتهي المهلة خلال ' + (left < 120 ? left + ' ث' : Math.round(left / 60) + ' د') : ''}</div>
     ${e.note ? `<div class="sm" style="margin-top:4px">${esc(e.note)}</div>` : ''}${aiLine(e)}<div class="row" style="margin-top:8px;gap:6px">${teachBtns(e, 'btn sm')}</div>${e.resolved_by ? `<div class="xs mut">عالجها: ${esc(e.resolved_by)}</div>` : ''}
-    ${e.status === 'incident' ? `<div class="row" style="margin-top:10px">${e.kind === 'tamper' || e.kind === 'conceal' ? '' : `<button class="btn sm ok" onclick="resForm('${e.id}','sold')">تم بيعه</button>`}<button class="btn sm" onclick="resForm('${e.id}','justified')">مبرر</button><button class="btn sm dan" onclick="resForm('${e.id}','theft')">سرقة مؤكدة</button><button class="btn sm" onclick="resForm('${e.id}','false')">خطأ في الكشف</button></div>` : ''}
+    ${''/* مبسّط: «✓ صحيح» على التنبيه = سرقة مؤكدة وتنسكر، «✗ خطأ» = خطأ بالكشف وتنسكر. أزرار البيع/المبرر انشالت بطلب الشركة */}
     ${e.status === 'pending' ? `<div class="row" style="margin-top:10px"><button class="btn sm ok" onclick="addSale('${e.zone}',1,'','يدوي');toast('سُجّل البيع')">تسجيل بيع لهذه العارضة</button><button class="btn sm" onclick="startCleaning('${e.zone}');toast('مُدّدت المهلة')">تنظيف/عرض (تمديد)</button></div>` : ''}</div></div>`;
 }
 function zoom(src){ openModal(`<img src="${src}" style="width:100%;border-radius:10px"><div style="height:8px"></div><button class="btn w" onclick="closeModal()">إغلاق</button>`, true); }
@@ -2054,17 +2046,26 @@ function report(days = 14){
   }
   return out;
 }
-function vRep(){
-  const D = report(), T = D.reduce((a, d) => { for(const k in d) if(k !== 'day') a[k] = (a[k] || 0) + d[k]; return a; }, {});
-  const since = now() - 14 * 86400, zm = {};
-  S.events.filter(e => (e.kind === 'removal' || e.kind === 'night') && e.t_start >= since).forEach(e => { const o = zm[e.zone] = zm[e.zone] || { total: 0, inc: 0, theft: 0 }; o.total++; if(e.status === 'incident' || e.status === 'resolved') o.inc++; if(e.resolution === 'theft') o.theft++; });
-  const Z = Object.entries(zm).sort((a, b) => b[1].inc - a[1].inc || b[1].total - a[1].total);
-  return `<h2>التقارير — آخر 14 يوماً</h2><div class="kpis">${[['حالات شيل', T.removals], ['رجعت خلال المهلة', T.returned], ['مُباعة', T.sold], ['تنبيهات', T.incidents], ['رجعت بعد التنبيه', T.late], ['سرقة مؤكدة', T.theft], ['خطأ في الكشف', T.false]].map(([l, n]) => `<div class="kpi"><div class="l">${l}</div><div class="v">${n || 0}</div></div>`).join('')}</div>
-    <div class="card"><h3>يومياً</h3><div class="tw"><table><tr><th>اليوم</th><th>شيل</th><th>رجع</th><th>مُباع</th><th>تنبيه</th><th>سرقة مؤكدة</th><th style="width:40%">التوزيع</th></tr>${D.slice().reverse().map(d => { const t = Math.max(1, d.removals);
-      return `<tr><td>${d.day}</td><td>${d.removals}</td><td>${d.returned}</td><td>${d.sold}</td><td>${d.incidents}</td><td>${d.theft}</td><td><div class="bar"><i style="width:${100 * d.returned / t}%;background:#38a169"></i><i style="width:${100 * d.sold / t}%;background:#2d5bb5"></i><i style="width:${100 * d.incidents / t}%;background:#c53030"></i></div></td></tr>`; }).join('')}</table></div>
-    <div class="xs mut" style="margin-top:6px">أخضر: رجع · أزرق: مُباع · أحمر: تنبيه</div></div>
-    <div class="card"><h3>العارضات الأكثر تنبيهات</h3><div class="tw"><table><tr><th>العارضة</th><th>القسم</th><th>تفاعلات (14 يوم)</th><th>حالات الشيل</th><th>تنبيهات</th><th>سرقة مؤكدة</th></tr>${Z.map(([id, o]) => { const z = zoneOf(id), I = LS.get('haris_inter', {}), it = Object.values(I).reduce((a, d) => a + (d[id] || 0), 0); return `<tr><td>${esc(z.name)}</td><td>${esc(z.section || '')}</td><td>${it}</td><td>${o.total}</td><td>${o.inc}</td><td>${o.theft}</td></tr>`; }).join('') || '<tr><td colspan="5" class="mut">لا توجد بيانات</td></tr>'}</table></div>
-    <div class="row" style="margin-top:10px"><button class="btn" onclick="exportCsv()">تنزيل سجل الأحداث (CSV)</button></div></div>${vStockRep(since)}`;
+function vRep(){ // نسبة الخطأ فقط: من التنبيهات اللي صنّفها الموظف، كم طلع «✗ خطأ»، يومياً لآخر 30 يوم بخط بياني
+  const day = t => new Date(t * 1000).toLocaleDateString('en-CA'), D = [];
+  for(let k = 29; k >= 0; k--){ const d = new Date(Date.now() - k * 864e5).toLocaleDateString('en-CA'); D.push({ d, n: 0, f: 0 }); }
+  const M = Object.fromEntries(D.map(o => [o.d, o]));
+  S.events.forEach(e => { const o = M[day(e.t_start)]; if(o && e.truth && !e.demo){ o.n++; if(e.truth === 'false') o.f++; } });
+  const P = D.map((o, i) => ({ i, d: o.d, n: o.n, r: o.n ? 100 * o.f / o.n : null })), V = P.filter(p => p.r !== null);
+  const tot = D.reduce((a, o) => [a[0] + o.n, a[1] + o.f], [0, 0]), last7 = D.slice(-7).reduce((a, o) => [a[0] + o.n, a[1] + o.f], [0, 0]), prev7 = D.slice(-14, -7).reduce((a, o) => [a[0] + o.n, a[1] + o.f], [0, 0]);
+  const pct = a => a[0] ? Math.round(100 * a[1] / a[0]) : null, now7 = pct(last7), was7 = pct(prev7);
+  const W = 640, H = 240, L = 34, R = 10, T = 12, B = 26, x = i => L + i * (W - L - R) / 29, y = r => T + (100 - r) * (H - T - B) / 100;
+  const path = V.map((p, k) => (k ? 'L' : 'M') + x(p.i).toFixed(1) + ' ' + y(p.r).toFixed(1)).join(' ');
+  const grid = [0, 25, 50, 75, 100].map(r => `<line x1="${L}" x2="${W - R}" y1="${y(r)}" y2="${y(r)}" stroke="var(--line)"/><text x="${L - 6}" y="${y(r) + 4}" text-anchor="end" font-size="11" fill="var(--mut)">${r}%</text>`).join('');
+  const ticks = [0, 7, 14, 21, 29].map(i => `<text x="${x(i)}" y="${H - 6}" text-anchor="middle" font-size="11" fill="var(--mut)">${D[i].d.slice(5).replace('-', '/')}</text>`).join('');
+  const dots = V.map(p => `<circle cx="${x(p.i)}" cy="${y(p.r)}" r="4" fill="#e53e3e"><title>${p.d}: ${Math.round(p.r)}% غلط من ${p.n}</title></circle>`).join('');
+  const trend = now7 === null ? 'ماكو تصنيفات هذا الأسبوع' : was7 === null ? 'أول أسبوع بيه تصنيفات' : now7 < was7 ? `⬇ نازلة من ${was7}% — النظام دا يتحسّن` : now7 > was7 ? `⬆ صاعدة من ${was7}% — كلّم المطوّر` : 'ثابتة عن الأسبوع الماضي';
+  return `<h2>التقارير</h2>
+  <div class="kpis" style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><div class="kpi"><div class="l">نسبة الخطأ هذا الأسبوع</div><div class="v" style="color:${now7 === null ? 'var(--mut)' : now7 <= 20 ? 'var(--ok)' : now7 <= 50 ? '#b7791f' : 'var(--da)'}">${now7 === null ? '—' : now7 + '%'}</div><div class="xs mut">${trend}</div></div>
+    <div class="kpi"><div class="l">آخر 30 يوم</div><div class="v">${pct(tot) === null ? '—' : pct(tot) + '%'}</div><div class="xs mut">${tot[1]} غلط من ${tot[0]} تنبيه مصنّف</div></div></div>
+  <div class="card"><h3>📈 نسبة الخطأ يومياً</h3>${V.length ? `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;direction:ltr">${grid}${ticks}<path d="${path}" fill="none" stroke="#e53e3e" stroke-width="2.5" stroke-linejoin="round"/>${dots}</svg>` : '<div class="empty sm">يطلع الخط بعد ما الموظفين يصنّفون التنبيهات بـ ✓ أو ✗</div>'}
+    <div class="xs mut">كل نقطة = يوم: من التنبيهات اللي صنّفها الموظف، كم بالمية طلع «✗ خطأ». كل ما ينزل الخط، النظام صار أدق.</div></div>
+  <div style="text-align:center;margin:18px 0"><a href="#" class="xs mut" onclick="go('set');return false">⚙ إعدادات متقدمة</a></div>`;
 }
 // رفوف البضاعة المتكررة: الالتقاطات مقابل المبيعات المسجّلة لنفس الرف. الفرق الكبير المستمر = بضاعة تخرج بلا بيع
 function vStockRep(since){
