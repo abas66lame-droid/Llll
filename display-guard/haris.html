@@ -46,6 +46,16 @@ h2{font-size:18px;margin:16px 0 6px}
 @keyframes apulse{from{background:#b91c1c}to{background:#e53e3e}}
 .lbl{position:absolute;inset:0;pointer-events:none;direction:ltr}
 .lbl span{position:absolute;transform:translateY(-110%);font-size:12px;font-weight:700;padding:1px 7px;border-radius:6px;color:#fff;white-space:nowrap;direction:rtl;box-shadow:0 1px 4px #0006}.lbl span.in{transform:translateY(4px)}
+.lg{position:fixed;inset:0;z-index:99;display:grid;place-items:center;padding:16px;background:radial-gradient(circle at 20% 10%,#1a4a8a 0,transparent 45%),radial-gradient(circle at 85% 90%,#0e6f7a 0,transparent 40%),#0a1f44}
+.lg .box{width:100%;max-width:370px;background:#fff;border-radius:18px;padding:26px 22px;box-shadow:0 20px 60px rgba(0,0,0,.35)}.lg .ic{width:58px;height:58px;margin:0 auto 6px;display:flex}.lg h2{text-align:center;margin:0}.lg p{text-align:center;color:var(--mut);margin:2px 0 16px;font-size:13px}
+.fld{position:relative;margin:8px 0}.fld span{position:absolute;inset-inline-start:11px;top:50%;transform:translateY(-50%);opacity:.55}.fld input,.fld select{padding-inline-start:36px;height:44px}
+.bigbtn{width:100%;height:46px;margin-top:10px;border:0;border-radius:11px;background:linear-gradient(135deg,#0e6f7a,#12336e);color:#fff;font-weight:700;font-size:15px;cursor:pointer}
+.amsg{min-height:18px;margin-top:8px;font-size:12.5px;text-align:center;color:#c0392b}
+.prof{display:flex;align-items:center;gap:12px;background:linear-gradient(135deg,#0f2742,#12336e);color:#fff;border-radius:var(--r);padding:16px;margin:12px 0}.prof .sm{opacity:.8}.prof .btn{margin-inline-start:auto;color:var(--tx)}
+.av{width:42px;height:42px;flex:none;border-radius:50%;display:grid;place-items:center;font-weight:700;color:#fff;font-size:17px}
+.rc{display:inline-block;padding:2px 9px;border-radius:20px;font-size:11.5px;font-weight:700}.r-staff{background:#eef1f5;color:#56657d}.r-supervisor{background:#e3f2f3;color:#0e6f7a}.r-manager{background:#fff4e0;color:#b7791f}.r-admin{background:#fde8e8;color:#b03030}
+.ugrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}.uc{border:1px solid var(--line);border-radius:12px;padding:11px;display:flex;flex-direction:column;gap:8px}.uc.off{opacity:.5}.uc .t{display:flex;gap:9px;align-items:center}
+.f2{display:grid;grid-template-columns:1fr 1fr;gap:0 8px}@media(max-width:560px){.f2{grid-template-columns:1fr}}
 .feed .it{display:flex;gap:10px;align-items:center;padding:7px 0;border-top:1px solid var(--line);cursor:pointer}.feed h3+.it{border-top:0}
 .feed img{width:64px;height:44px;object-fit:cover;border-radius:6px;flex:none;background:#eee}
 .card.hl{outline:3px solid var(--da);outline-offset:2px}
@@ -1686,31 +1696,40 @@ const ACC = {
   async patch(id, f){ await this.fresh(); await this.rest('mirsad_profiles?id=eq.' + id, { method: 'PATCH', body: JSON.stringify(f) }); await this.load(); render(); },
   out(){ this.ses = null; LS.set('haris_session', null); gate(); render(); }
 };
+const avColor = n => ['#0e6f7a', '#12336e', '#7a4b0e', '#6a1b9a', '#1f7a4b', '#a33'][[...String(n)].reduce((a, c) => a + c.charCodeAt(0), 0) % 6];
+const avatar = p => `<div class="av" style="background:${avColor(p.username)}">${esc((p.full_name || p.username || '?').trim()[0] || '?')}</div>`;
+const roleChip = r => `<span class="rc r-${r}">${ROLES[r] || r}</span>`;
+const fld = (id, ic, ph, t = 'text', ac = '') => `<div class="fld"><span>${ic}</span><input id="${id}" type="${t}" placeholder="${ph}" ${ac ? `autocomplete="${ac}"` : ''}></div>`;
 function gate(){ // شاشة الدخول: تظهر إذا الدخول مطلوب وما في جلسة
   let o = $('#login'); const need = ACC.on() && S.cfg.needLogin && !ACC.ses;
   if(!need){ if(o) o.remove(); return; }
-  if(!o){ o = document.createElement('div'); o.id = 'login'; o.style.cssText = 'position:fixed;inset:0;z-index:99;background:#0a1f44;display:grid;place-items:center;padding:16px'; document.body.appendChild(o); }
-  o.innerHTML = `<div class="card" style="max-width:340px;width:100%"><div style="display:flex;gap:8px;align-items:center"><span style="width:34px;display:inline-flex">${MIRSAD_ICON}</span><h2 style="margin:0">دخول مِرصاد</h2></div>
-    <input id="lu" placeholder="اسم المستخدم" autocomplete="username" style="width:100%;margin-top:10px"><input id="lp" type="password" placeholder="كلمة السر" autocomplete="current-password" style="width:100%;margin-top:6px">
-    <button class="btn" style="width:100%;margin-top:10px" onclick="doLogin()">دخول</button><div id="lm" class="sm" style="margin-top:6px;color:#c0392b"></div></div>`;
+  if(!o){ o = document.createElement('div'); o.id = 'login'; o.className = 'lg'; document.body.appendChild(o); }
+  o.innerHTML = `<div class="box"><div class="ic">${MIRSAD_ICON}</div><h2>مِرصاد</h2><p>${esc(S.cfg.site || 'حارس العارضات')} · سجّل دخولك</p>
+    ${fld('lu', '👤', 'اسم المستخدم', 'text', 'username')}${fld('lp', '🔒', 'كلمة السر', 'password', 'current-password')}
+    <button class="bigbtn" onclick="doLogin()">دخول</button><div id="lm" class="amsg"></div></div>`;
+  $('#lp').onkeydown = e => { if(e.key === 'Enter') doLogin(); };
 }
-async function doLogin(){ try{ $('#lm').textContent = '…'; await ACC.login($('#lu').value, $('#lp').value); gate(); render(); toast('هلا ' + ACC.who()); }catch(x){ $('#lm').textContent = /invalid/i.test(x.message) ? 'اسم المستخدم أو كلمة السر غلط' : x.message; } }
+async function doLogin(){ try{ $('#lm').style.color = 'var(--mut)'; $('#lm').textContent = 'لحظة…'; await ACC.login($('#lu').value, $('#lp').value); gate(); render(); toast('هلا ' + ACC.who()); }catch(x){ $('#lm').style.color = ''; $('#lm').textContent = /invalid/i.test(x.message) ? 'اسم المستخدم أو كلمة السر غلط' : x.message; } }
 function vAcc(){
   if(!ACC.on()) return '<h2>الحسابات</h2><div class="card sm">الحسابات تحتاج نسخة الشركة (mirsad.html) لأن بيها ربط الخادم.</div>';
-  if(!ACC.ses) return `<h2>الحسابات</h2><div class="card"><h3>أول مرة: سوّي حساب المدير العام</h3><div class="sm">قبلها شغّل ملف <code>sql/accounts.sql</code> بـ Supabase مرة وحدة. أول حساب يصير مدير عام.</div>
-    <input id="au" placeholder="اسم المستخدم (إنكليزي)"><input id="an" placeholder="الاسم الكامل"><input id="ap" type="password" placeholder="كلمة السر (6+)">
-    <button class="btn" onclick="accFirst()">سوّي الحساب</button> <button class="btn sm" onclick="S.cfg.needLogin=true;saveCfg();gate()">عندي حساب: دخول</button><div id="am" class="sm"></div></div>`;
+  if(!ACC.ses) return `<h2>الحسابات</h2><div class="card" style="max-width:440px"><h3>👑 أول مرة: حساب المدير العام</h3><div class="sm mut">قبلها شغّل <code>sql/accounts.sql</code> بـ Supabase مرة وحدة. أول حساب يصير مدير عام.</div>
+    ${fld('au', '👤', 'اسم المستخدم (إنكليزي)')}${fld('an', '🪪', 'الاسم الكامل')}${fld('ap', '🔒', 'كلمة السر (6 أو أكثر)', 'password')}
+    <button class="bigbtn" onclick="accFirst()">سوّي الحساب</button><button class="btn" style="width:100%;margin-top:8px" onclick="S.cfg.needLogin=true;saveCfg();gate()">عندي حساب: دخول</button><div id="am" class="amsg"></div></div>`;
   const me = ACC.ses.p, adm = me.role === 'admin';
   if(adm && !ACC.list.length && !ACC.err && !ACC._l){ ACC._l = 1; ACC.load().then(render); }
-  return `<h2>الحسابات</h2><div class="card">داخل باسم <b>${esc(ACC.who())}</b> (${ROLES[me.role]}${me.branch ? ' · ' + esc(me.branch) : ''}) <button class="btn sm" onclick="ACC.out()">خروج</button>
-    <label class="sm" style="display:block;margin-top:6px"><input type="checkbox" ${S.cfg.needLogin ? 'checked' : ''} ${adm ? '' : 'disabled'} onchange="S.cfg.needLogin=this.checked;saveCfg()"> الدخول إجباري على هذا الجهاز</label></div>
-  ${adm ? `<div class="card"><h3>➕ حساب جديد</h3><input id="au" placeholder="اسم المستخدم (إنكليزي)"><input id="an" placeholder="الاسم الكامل"><input id="ap" type="password" placeholder="كلمة السر (6+)">
-    <select id="ar">${Object.entries(ROLES).map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select><input id="ab" placeholder="الفرع">
-    <button class="btn" onclick="accNew()">إضافة</button><div id="am" class="sm"></div></div>
-  <div class="card"><h3>👥 الموظفين (${ACC.list.length})</h3>${ACC.err ? `<div class="sm" style="color:#c0392b">${esc(ACC.err)}</div>` : ''}
-    <table style="width:100%">${ACC.list.map(p => `<tr><td><b>${esc(p.full_name || p.username)}</b><div class="sm">${esc(p.username)}${p.branch ? ' · ' + esc(p.branch) : ''}</div></td>
-      <td><select ${p.id === me.id ? 'disabled' : ''} onchange="ACC.patch('${p.id}',{role:this.value})">${Object.entries(ROLES).map(([k, n]) => `<option value="${k}" ${p.role === k ? 'selected' : ''}>${n}</option>`).join('')}</select></td>
-      <td>${p.id === me.id ? '' : `<button class="btn sm" onclick="ACC.patch('${p.id}',{active:${!p.active}})">${p.active ? 'إيقاف' : 'تفعيل'}</button>`}</td></tr>`).join('')}</table></div>` : '<div class="card sm">إدارة الحسابات للمدير العام بس.</div>'}`;
+  const L = ACC.list, cnt = r => L.filter(p => p.role === r && p.active).length;
+  return `<h2>الحسابات</h2>
+  <div class="prof">${avatar(me)}<div><b style="font-size:16px">${esc(ACC.who())}</b><div class="sm">${ROLES[me.role]}${me.branch ? ' · ' + esc(me.branch) : ''} · @${esc(me.username)}</div></div><button class="btn sm" onclick="ACC.out()">خروج ↩</button></div>
+  ${adm ? `<div class="kpis" style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px">${Object.keys(ROLES).map(r => `<div class="kpi"><div class="v">${cnt(r)}</div><div class="l">${ROLES[r]}</div></div>`).join('')}</div>
+  <div class="card"><label class="sm" style="display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:auto" ${S.cfg.needLogin ? 'checked' : ''} onchange="S.cfg.needLogin=this.checked;saveCfg()"> 🔐 الدخول إجباري على هذا الجهاز</label></div>
+  <div class="card"><h3>➕ حساب جديد</h3><div class="f2">${fld('au', '👤', 'اسم المستخدم (إنكليزي)')}${fld('an', '🪪', 'الاسم الكامل')}${fld('ap', '🔒', 'كلمة السر (6 أو أكثر)', 'password')}
+    <div class="fld"><span>🎖️</span><select id="ar">${Object.entries(ROLES).map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select></div>${fld('ab', '🏬', 'الفرع')}</div>
+    <button class="bigbtn" onclick="accNew()">إضافة الحساب</button><div id="am" class="amsg"></div></div>
+  <div class="card"><h3>👥 الموظفين (${L.length})</h3>${ACC.err ? `<div class="amsg">${esc(ACC.err)}</div>` : ''}
+    <div class="ugrid">${L.map(p => `<div class="uc ${p.active ? '' : 'off'}"><div class="t">${avatar(p)}<div style="flex:1;min-width:0"><b>${esc(p.full_name || p.username)}</b><div class="xs mut">@${esc(p.username)}${p.branch ? ' · ' + esc(p.branch) : ''}</div></div>${roleChip(p.role)}</div>
+      ${p.id === me.id ? '<div class="xs mut">هذا حسابك</div>' : `<div style="display:flex;gap:6px"><select style="padding:5px 8px" onchange="ACC.patch('${p.id}',{role:this.value})">${Object.entries(ROLES).map(([k, n]) => `<option value="${k}" ${p.role === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
+      <button class="btn sm" onclick="ACC.patch('${p.id}',{active:${!p.active}})">${p.active ? '⏸ إيقاف' : '▶ تفعيل'}</button></div>`}</div>`).join('')}</div></div>`
+  : '<div class="card sm mut">إدارة الحسابات للمدير العام بس.</div>'}`;
 }
 async function accFirst(){ try{ await ACC.firstAdmin($('#au').value, $('#an').value, $('#ap').value); S.cfg.needLogin = true; saveCfg(); render(); toast('انسوّى حساب المدير العام'); }catch(x){ $('#am').textContent = x.message; } }
 async function accNew(){ try{ $('#am').textContent = '…'; await ACC.create($('#au').value, $('#an').value, $('#ap').value, $('#ar').value, $('#ab').value); await ACC.load(); render(); toast('انضاف الحساب'); }catch(x){ $('#am').textContent = /registered/i.test(x.message) ? 'اسم المستخدم مستعمل' : x.message; } }
