@@ -782,7 +782,7 @@ const ENG = {
     }
   }
 };
-function addEvent(e){ if(isDemo()) e.demo = true; if(CAM_ID) e.cam = CAM_ID; if(DBG_CUR && !e.dbg) e.dbg = DBG_CUR; S.events.unshift(e); if(S.running && CLIP.want(e)) CLIP.make(e); DB.put('events', e); if(S.events.length > 3000){ const old = S.events.pop(); DB.del('events', old.id); } refreshSoon(); JUDGE.ask(e); GEMINI.ask(e); }
+function addEvent(e){ if(isDemo()) e.demo = true; if(CAM_ID) e.cam = CAM_ID; if(DBG_CUR && !e.dbg) e.dbg = DBG_CUR; S.events.unshift(e); if(S.running && CLIP.want(e)) CLIP.make(e); DB.put('events', e); if(S.events.length > 3000){ const old = S.events.pop(); DB.del('events', old.id); } refreshSoon(); cloudSync(e); JUDGE.ask(e); GEMINI.ask(e); }
 // مقطع فيديو مع كل حدث (مثل Veesion): آخر 8 ثوانٍ في الذاكرة (4 صور/ث بعرض 320)، وعند الحدث تُضاف 4 ثوانٍ بعده ويُصنع ملف فيديو صغير
 // (طلب المستخدم: «ليش دقة الفيديو مو عالية؟») كان المقطع 320 بكسل و4 صور/ث من آخر صورة حلّلها المحرك (تتجدد كل ثانية فقط، فيبدو متقطعاً).
 // الآن: يلتقط مباشرة من الفيديو بقناته الخاصة (لا يلمس صورة المحرك frameCv) بعرض حتى 960 و8 صور/ث وجودة أعلى
@@ -841,7 +841,14 @@ const CLIP = { buf: [], fps: 10, pre: 8, post: 4, keep: 70, last: 0, urls: {}, W
   }
 };
 setInterval(() => CLIP.tick(), 1000 / CLIP.fps);
-function putEvent(e){ DB.put('events', e); refreshSoon(); }
+function putEvent(e){ DB.put('events', e); refreshSoon(); cloudSync(e); }
+// كل حالة تنحفظ بالخادم (صورها وحالتها وقرارها) حتى لو الحاسبة انطفت أو انمسح المتصفح، وتنسحب كلها بعد أسبوع من أي مكان
+const SYNCED = {}, SYNC_T = {};
+function cloudSync(e){
+  if(!window.SB_URL || !e || !e.id || e.demo || e.kind === 'tamper' && e.status === 'info') return;
+  const sig = [e.status, e.truth, e.resolution, e.clip && e.clip.path].join('|'); if(SYNCED[e.id] === sig) return;
+  clearTimeout(SYNC_T[e.id]); SYNC_T[e.id] = setTimeout(() => sbSample(e).then(ok => { if(ok) SYNCED[e.id] = sig; }, () => {}), 4000);
+}
 function trySale(e){
   const w = saleWin() * 60, s = S.sales.filter(s => s.zone === e.zone && s.remaining > 0 && s.t >= e.t_start - w).sort((a, b) => a.t - b.t)[0];
   if(!s) return false;
@@ -1678,7 +1685,7 @@ async function sbSample(e){
     if(!r.ok && r.status !== 400 && r.status !== 409) throw new Error('img ' + r.status); } // 400/409 = الصورة مرفوعة سابقاً
   const b = e.box || {}, d = e.dbg || {};
   const r = await fetch(`${U}/rest/v1/samples?on_conflict=id`, { method: 'POST', headers: { ...H, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' },
-    body: JSON.stringify([{ id, source: 'app', t: e.t_start, zone: zoneOf(e.zone).name, system_kind: e.kind, status: e.status, x: b.x, y: b.y, w: b.w, h: b.h, pol: d.pol ?? null, hand: d.hand ?? null, note: e.note || '', truth: e.truth }]) });
+    body: JSON.stringify([{ id, source: 'app', t: e.t_start, zone: (CAM_ID ? XCAM.label() + ' · ' : '') + zoneOf(e.zone).name, system_kind: e.kind, status: e.status, x: b.x, y: b.y, w: b.w, h: b.h, pol: d.pol ?? null, hand: d.hand ?? null, note: e.note || '', truth: e.truth }]) });
   if(!r.ok) throw new Error('row ' + r.status); return true;
 }
 const teachBtns = (e, cls) => e.truth ? `<span class="xs mut">${e.truth === 'false' ? '✗ عُلّم خطأ' : '✓ عُلّم صحيح'}</span>`
