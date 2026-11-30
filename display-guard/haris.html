@@ -2145,7 +2145,9 @@ async function sbSample(e){
     body: JSON.stringify([{ id, source: 'app', t: e.t_start, zone: (CAM_ID ? XCAM.label() + ' · ' : '') + zoneOf(e.zone).name, system_kind: e.kind, status: e.status, x: b.x, y: b.y, w: b.w, h: b.h, pol: d.pol ?? null, hand: d.hand ?? null, note: e.note || '', truth: e.truth }]) });
   if(!r.ok) throw new Error('row ' + r.status); return true;
 }
+// الموظف يقرر بس على التنبيه الأحمر (ما رجع). الباقي ينسكر وحده؛ عليه زر صغير اختياري «غلط؟» للتعلّم بدون إلزام
 const teachBtns = (e, cls) => e.truth ? `<span class="xs mut">${e.truth === 'false' ? '✗ عُلّم خطأ' : '✓ عُلّم صحيح'}</span>`
+  : e.status !== 'incident' ? `<button class="btn xs" style="opacity:.75" onclick="event.stopPropagation();teachWhy('${e.id}',false)">غلط؟</button>`
   : `<button class="${cls} ok" onclick="event.stopPropagation();teach('${e.id}',true)">✓ صحيح</button><button class="${cls} dan" onclick="event.stopPropagation();teachWhy('${e.id}',false)">✗ خطأ</button>`;
 function openEv(id){ const e = S.events.find(x => x.id === id); S.evf = e && e.status === 'incident' ? 'incident' : 'all'; go('ev');
   setTimeout(() => { const c = document.getElementById('ev_' + id); if(c){ c.scrollIntoView({ block: 'center' }); c.classList.add('hl'); } }, 120); }
@@ -2191,10 +2193,14 @@ async function pickCamera(){
 }
 
 /* ----- التنبيهات ----- */
-function vEv(){ // كل التنبيهات بقائمة وحدة: نقص، إضافة، نقل، تبديل… الأحدث فوك، والمفتوحة أولاً
-  const open = e => e.status === 'pending' || e.status === 'incident';
-  const L = S.events.filter(e => !e.demo || isDemo()).slice(0, 150).sort((a, b) => (open(b) - open(a)) || b.t_start - a.t_start);
-  return `<h2>التنبيهات</h2>${L.length ? L.map(evCard).join('') : '<div class="card empty">ماكو تنبيهات بعد.</div>'}`;
+function vEv(){ // قسمين: «تحتاج قرار» = التنبيهات الحمراء بس. والباقي سجل ينسكر وحده وما يحتاج شي من الموظف
+  const L = S.events.filter(e => !e.demo || isDemo()), need = L.filter(e => e.status === 'incident'), rest = L.filter(e => e.status !== 'incident').slice(0, 60);
+  const pend = rest.filter(e => e.status === 'pending').length;
+  return `<h2>التنبيهات</h2>
+  <div class="card" style="border-color:${need.length ? 'var(--da)' : 'var(--ok)'}"><b>${need.length ? '🔴 تحتاج قرار: ' + need.length : '✅ ماكو شي يحتاج قرار'}</b>
+    <div class="xs mut">بس التنبيهات الحمراء (قطعة انشالت وما رجعت) تحتاج «✓ صحيح» أو «✗ خطأ». الشيل اللي يرجع أو ينباع أو ينقل ينسكر وحده.${pend ? ' ' + pend + ' حالة بعدها ضمن المهلة.' : ''}</div></div>
+  ${need.map(evCard).join('')}
+  <details style="margin-top:10px"><summary class="sm" style="cursor:pointer;padding:8px 0">📋 السجل: ${rest.length} حدث انسكر وحده (ما يحتاج شي)</summary>${rest.map(evCard).join('')}</details>`;
 }
 // ملف صغير فيه آخر 30 حالة بصورها وأرقام القرار، لتحليل أخطاء التجربة الميدانية وتحويلها لاختبارات
 function exportCases(){
