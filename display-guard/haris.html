@@ -1615,7 +1615,23 @@ function countInteraction(zid){ const d = new Date().toLocaleDateString('en-CA')
   const keys = Object.keys(all).sort(); while(keys.length > 60) delete all[keys.shift()]; LS.set('haris_inter', all); }
 const interToday = zid => ((LS.get('haris_inter', {})[new Date().toLocaleDateString('en-CA')] || {})[zid] || 0);
 const zoneOf = id => id === '_cam' ? { name: 'الكاميرا', section: '' } : S.zones.find(z => z.id === id) || { name: 'منطقة محذوفة', section: '' };
+// ----- تنبيهات كل الكاميرات بكل تبويب: إنت فاتح كاميرا، وتوصلك إنذارات البقية مع زر يفتحها -----
+const XCAM = {
+  bc: 'BroadcastChannel' in window ? new BroadcastChannel('mirsad_alerts') : null, name: '', list: [],
+  label(){ return this.name || (CAM_ID ? 'كاميرا ' + CAM_ID : S.cfg.site); },
+  post(e){ if(this.bc) this.bc.postMessage({ cam: CAM_ID, camName: this.label(), zone: zoneOf(e.zone).name, kind: e.kind, note: e.note || '', t: now(), img: e.img_c || e.img_a || '' }); },
+  got(m){ if(m.cam === CAM_ID) return; this.list.unshift(m); this.list = this.list.slice(0, 15); beep(); toast('🔔 ' + m.camName + ': ' + (KIND[m.kind] || m.kind) + ' · ' + m.zone, 7000); this.bar(); },
+  open(cam){ const w = window.open(location.pathname + '#cam-' + cam, 'mirsad_cam_' + cam); if(w) w.focus(); },
+  bar(){
+    let b = $('#xcam'); if(!this.list.length){ if(b) b.remove(); return; }
+    if(!b){ b = document.createElement('div'); b.id = 'xcam'; b.style.cssText = 'position:sticky;top:0;z-index:50;background:#7a1010;color:#fff;padding:6px 10px;font-size:13px;display:flex;gap:8px;align-items:center;overflow-x:auto'; document.body.prepend(b); }
+    b.innerHTML = '<b style="white-space:nowrap">🔔 كاميرات ثانية:</b>' + this.list.slice(0, 5).map(m => `<button class="btn sm" style="white-space:nowrap" onclick="XCAM.open('${esc(m.cam)}')">${esc(m.camName)} · ${esc(m.zone)} · ${new Date(m.t * 1000).toLocaleTimeString('ar-IQ', { hour: '2-digit', minute: '2-digit' })}</button>`).join('') + '<span style="flex:1"></span><button class="btn sm" onclick="XCAM.list=[];XCAM.bar()">✕</button>';
+  }
+};
+if(XCAM.bc) XCAM.bc.onmessage = ev => XCAM.got(ev.data);
+if(CAM_ID) window.name = 'mirsad_cam_' + CAM_ID; // حتى زر «افتح» يرجع لنفس التبويب بدل ما يفتح نسخة ثانية تراقب نفس الكاميرا
 function alertEv(e){
+  XCAM.post(e);
   S.alertSeq++; beep(); S.beepAt = now();
   const lv = $('#live'); if(lv){ lv.classList.remove('flash'); void lv.offsetWidth; lv.classList.add('flash'); }
   const z = zoneOf(e.zone);
@@ -2102,7 +2118,7 @@ async function startBridge(id){
   const draw = () => { if(img.naturalWidth){ if(cv.width !== img.naturalWidth){ cv.width = img.naturalWidth; cv.height = img.naturalHeight; } x.drawImage(img, 0, 0); } };
   draw(); const tm = setInterval(draw, 80);
   // مراقبة صحة البث: إذا توقف الجسر عن استلام الصور من الـ NVR ننبّه مرة واحدة
-  let warned = false; const hc = setInterval(async () => { try{ const L = await (await fetch(bridgeUrl() + '/cameras', { cache: 'no-store' })).json(), c = (L.cameras || []).find(c => c.id === id);
+  let warned = false; const hc = setInterval(async () => { try{ const L = await (await fetch(bridgeUrl() + '/cameras', { cache: 'no-store' })).json(), c = (L.cameras || []).find(c => c.id === id); if(c) XCAM.name = c.name;
     if(c && !c.ok && !warned){ warned = true; toast('انقطع بث الكاميرا «' + c.name + '» من جهاز التسجيل. الجسر يعيد المحاولة تلقائياً.', 8000); } if(c && c.ok) warned = false; }catch(e){} }, 15000);
   const st = cv.captureStream(12);
   useStream(st, 'camera'); S.bridgeStop = () => { clearInterval(tm); clearInterval(hc); img.src = ''; }; S.bridgeCam = id;
