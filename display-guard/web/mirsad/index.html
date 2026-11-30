@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>مِرصاد</title>
+<style>
+:root{--bg:#0a1f44;--card:#fff;--tx:#16202c;--mut:#6a7686;--line:#e2e7ee}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:16px;font:15px/1.6 Tajawal,"Segoe UI",Tahoma,sans-serif;color:var(--tx);
+background:radial-gradient(circle at 20% 10%,#1a4a8a 0,transparent 45%),radial-gradient(circle at 85% 90%,#0e6f7a 0,transparent 40%),var(--bg)}
+.box{width:100%;max-width:370px;background:var(--card);border-radius:18px;padding:26px 22px;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+h1{text-align:center;margin:4px 0 0;font-size:22px}p{text-align:center;color:var(--mut);margin:2px 0 16px;font-size:13px}
+input{width:100%;height:44px;margin:6px 0;padding:0 12px;border:1px solid var(--line);border-radius:10px;font:inherit}
+button{width:100%;height:46px;margin-top:10px;border:0;border-radius:11px;background:linear-gradient(135deg,#0e6f7a,#12336e);color:#fff;font:700 15px inherit;cursor:pointer}
+#m{min-height:20px;margin-top:8px;text-align:center;font-size:13px;color:#c0392b}
+</style></head><body>
+<!-- بوابة مِرصاد على رابط برنامج الشركة: دخول بحساب برنامج الشركة، وبعدها تنزل نسخة مِرصاد (بيها المفاتيح) من خزنة خاصة بالخادم
+     لمن اسمه بقائمة mirsad_allow بس. هذا الملف ما بيه أي مفتاح سري (مفتاح Supabase المنشور نفسه الموجود بصفحة البرنامج). -->
+<div class="box" id="g"><h1>🛡️ مِرصاد</h1><p>ادخل بحسابك ببرنامج مراقبة أعمال الشركة</p>
+<input id="u" placeholder="اسم المستخدم" autocomplete="username"><input id="p" type="password" placeholder="كلمة السر" autocomplete="current-password">
+<button id="b">دخول</button><div id="m"></div></div>
+<script>
+(() => { // كل شي داخل دالة: نسخة مِرصاد تنكتب بنفس الصفحة، فما نخلي أسماء عامة تتعارض وياها
+const OPS_URL = 'https://lfkifdlvafoziznrlham.supabase.co', OPS_KEY = 'sb_publishable_tFkzJl4E4B99-vhpYXc3UQ_-Klvw4g7', KEEP = 'mirsad_gate_rt';
+const mail = u => { u = String(u || '').trim(); return /^[a-z0-9]{1,20}$/i.test(u) ? 'restamani1+' + u.toLowerCase() + '@gmail.com' : u; }; // نفس تحويل برنامج الشركة
+const $ = id => document.getElementById(id), say = t => $('m').textContent = t;
+async function auth(q, body){
+  const r = await fetch(OPS_URL + '/auth/v1/token?grant_type=' + q, { method: 'POST', headers: { apikey: OPS_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({})); if(!r.ok) throw new Error(/invalid/i.test(j.error_description || j.msg || '') ? 'اسم المستخدم أو كلمة السر غلط' : 'ما وصلت للخادم، جرّب مرة ثانية'); return j;
+}
+async function open_(j){
+  try{ localStorage.setItem(KEEP, j.refresh_token); }catch(_){}
+  say('لحظة…');
+  const r = await fetch(OPS_URL + '/storage/v1/object/authenticated/mirsad/mirsad.html?t=' + Date.now(), { headers: { apikey: OPS_KEY, Authorization: 'Bearer ' + j.access_token } });
+  if(!r.ok){ try{ localStorage.removeItem(KEEP); }catch(_){} throw new Error('حسابك ما عنده صلاحية مِرصاد. كلّم المدير'); }
+  const html = await r.text(); document.open(); document.write(html); document.close();
+}
+$('b').onclick = async () => { say('…'); try{ await open_(await auth('password', { email: mail($('u').value), password: $('p').value })); }catch(e){ say(e.message); } };
+$('p').onkeydown = e => { if(e.key === 'Enter') $('b').click(); };
+(async () => { let rt = null; try{ rt = localStorage.getItem(KEEP); }catch(_){} if(!rt) return; // دخول تلقائي يومي بنفس الجهاز
+  try{ await open_(await auth('refresh_token', { refresh_token: rt })); }catch(e){ say(''); } })();
+})();
+</script></body></html>

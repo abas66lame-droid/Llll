@@ -23,6 +23,7 @@ Read `display-guard/PROJECT_SUMMARY.md` first (history, algorithms, thresholds, 
   - `CHROME=/usr/bin/google-chrome python3 tests/run_bridge.py` (Hikvision bridge end-to-end; needs ffmpeg) and `python3 tests/test_bridge_setup.py` (setup wizard vs `tests/fake_nvr.py`: SADP discovery, ISAPI digest, channels, thumbnails)
   - `CHROME=/usr/bin/google-chrome python3 tests/tg_buttons.py` (two-way Telegram buttons vs a fake Telegram)
   - `CHROME=/usr/bin/google-chrome python3 tests/xcam_alerts.py` (alerts from other camera tabs show in every tab)
+  - `CHROME=/usr/bin/google-chrome python3 tests/web_gate.py` (login gate on the company-app link, fake Supabase)
   - `node tests/judge_server.js` (server judge with a fake Claude client) and `node tests/judge_client.js` (page reaction to verdicts, mocked endpoint) — no API cost
 - Camera needs HTTPS (or file:// / localhost).
 - Hikvision: `bridge/mirsad_bridge.py` (stdlib + ffmpeg) pulls NVR sub-streams and serves MJPEG on 127.0.0.1; the page's «📡 كاميرا هكفيجن» opens one camera per tab (`#cam-<id>`, zones stored per camera). `bridge/cameras.json` holds NVR credentials: git-ignored, never commit or paste it. `.github/workflows/mirsad-exe.yml` builds a one-file `Mirsad.exe` (bridge + Python + ffmpeg + public haris.html) that opens the /setup wizard.
