@@ -991,6 +991,7 @@ const ENG = {
     return c.toDataURL('image/jpeg', 0.75);
   },
   newRemoval(z, reg, c, night, sig, why){
+    if(ignoredAt(z.id, reg)) return;
     const box = { x: reg.x, y: reg.y, w: reg.w, h: reg.h }; // لا نُسقط شيلاً بسبب حدث قريب: تنبيه «نقل» سابق في نفس المكان كان يُخفي سرقة
     const t = now(), cu = S.cleaning[z.id] || 0;
     let deadline = t + grace() * 60; if(cu > t) deadline = Math.max(deadline, cu + 60);
@@ -1131,6 +1132,7 @@ const ENG = {
   newInfo(z, reg, kind, c, note){
     // إصلاح: تجاهل إذا كان هناك حدث حديث (5 ثواني) يتداخل >70% (يمنع التعداد المزدوج)
     const box = { x: reg.x, y: reg.y, w: reg.w, h: reg.h };
+    if(ignoredAt(z.id, box)) return;
     if(kind !== 'moved' && S.events.some(e => e.t_start > now() - 5 && e.kind === kind && DET.overlap(e.box, box) > 0.70)) return;
     // تشابه المكان قبل/بعد (MobileNet) لكل الأحداث، لا للشيل فقط: يدخل أرقام القرار ويتعلّم منه النموذج القادم
     if(DBG_CUR){ const b0 = embCrop(this.baseCv, box), a1 = b0 && embCrop(c, box); if(a1) DBG_CUR.emb = +embSim(b0, a1).toFixed(3); }
@@ -1505,6 +1507,16 @@ function modelFeats(e, d){
 function modelP(e, d){
   const M = window.HARIS_MODEL, f = modelFeats(e, d); if(!f) return null;
   let z = M.b; f.forEach((v, i) => z += M.w[i] * (v - M.mu[i]) / M.sd[i]); return 1 / (1 + Math.exp(-z));
+}
+// أماكن «مو منتج» (مروحة، إعلان يتحرك…): تغيّر داخلها ما يفتح حالة. تُعلَّم من «✗ خطأ ← مو منتج» مرتين بنفس المكان
+const ignoredAt = (zid, box) => { const z = zoneOf(zid); return !!(z && z.ign && box && z.ign.some(g => g.n >= 2 && DET.overlap(box, g) > 0.6)); };
+function markNotProd(e){
+  const z = S.zones.find(q => q.id === e.zone); if(!z || !e.box) return;
+  z.ign = z.ign || []; let g = z.ign.find(q => DET.overlap(e.box, q) > 0.5);
+  if(g){ const x0 = Math.min(g.x, e.box.x), y0 = Math.min(g.y, e.box.y); g.w = Math.max(g.x + g.w, e.box.x + e.box.w) - x0; g.h = Math.max(g.y + g.h, e.box.y + e.box.h) - y0; g.x = x0; g.y = y0; g.n++; }
+  else{ g = Object.assign({ n: 1 }, e.box); z.ign.push(g); if(z.ign.length > 12) z.ign.shift(); }
+  saveZones();
+  toast(g.n >= 2 ? 'تعلّم مِرصاد: هذا المكان بـ«' + z.name + '» مو منتج، راح يتجاهل حركته' : 'انحفظ. إذا تكرر بنفس المكان، النظام يتجاهله', 6000);
 }
 // ----- التعلّم الذاتي من تصنيف الموظفين («✓ صحيح / ✗ خطأ» و«سرقة مؤكدة») -----
 // 1) النموذج الخاص (HARIS_MODEL) يتحدّث فوراً بخطوة تعلّم صغيرة لكل تصنيف (انحدار لوجستي متصل)، ويُحفظ على الجهاز
@@ -1928,7 +1940,7 @@ function ackEv(id){ const e = S.events.find(x => x.id === id); if(e){ e.ack = tr
 const TRUTH = { weak: 'removal', removal: 'removal', night: 'removal', added: 'added', moved: 'moved', swap: 'swap' };
 // أسباب جاهزة بضغطة: «صحيح لكن…» و«خطأ لأن…» — تعلّمنا أكثر من ✓/✗ وحدها
 const WHY_OK = { box: 'المربع أكبر أو أصغر من القطعة', merged: 'دمج أكثر من قطعة', kind: 'النوع غلط (مثلاً نقل لا سرقة)' };
-const WHY_NO = { flip: 'قلب أو تحريك بسيط', light: 'ظل أو إضاءة', staff: 'يد موظف أو ترتيب', back: 'القطعة رجعت', kind: 'النوع غلط (صار شي بس مو هذا)', none: 'لم يحدث شيء' };
+const WHY_NO = { flip: 'قلب أو تحريك بسيط', light: 'ظل أو إضاءة', staff: 'يد موظف أو ترتيب', back: 'القطعة رجعت', kind: 'النوع غلط (صار شي بس مو هذا)', notprod: 'مو منتج (مروحة، إعلان، ستارة…)', none: 'لم يحدث شيء' };
 // «فاتني شيء»: حدث لم يرصده النظام = أثمن مثال تدريب (يُحفظ بصورة المرجع والصورة الآن)
 const MISSED = { removal: 'سرقة / شيل', returned: 'إرجاع', added: 'إضافة', moved: 'نقل أو تحريك', other: 'شيء آخر' };
 function missedForm(){
@@ -1958,6 +1970,7 @@ function teach(id, ok, why, kindFix){
   const e = S.events.find(x => x.id === id); if(!e) return;
   e.truth = ok ? (kindFix || TRUTH[e.kind] || e.kind) : 'false'; e.ack = true; LEARN.label(e, e.truth);
   if(kindFix && kindFix !== 'removal' && (e.status === 'pending' || e.status === 'incident')) resolveEv(id, 'false', 'النوع الصحيح: ' + KIND_FIX[kindFix], LS.get('haris_who') || '');
+  if(why === 'notprod') markNotProd(e);
   if(why){ e.why = why; e.note = ((e.note || '') + ' [تعليم: ' + ((ok ? WHY_OK : WHY_NO)[why] || why) + ']').trim(); }
   if(!ok && (e.status === 'pending' || e.status === 'incident')) resolveEv(id, 'false', '', LS.get('haris_who') || '');
   else putEvent(e);
@@ -2331,7 +2344,7 @@ function vSet(){
   const L = LEARN.st, cz = S.zones.filter(z => LEARN.cautious(z.id));
   return `<h2>الإعدادات</h2>
     <div class="card"><h3>🧠 التعلّم الذاتي</h3><div class="sm">كل «✓ صحيح / ✗ خطأ» يعلّم النظام فوراً على هذا الجهاز، ويُرفع للخادم لإعادة التدريب الأسبوعية.</div>
-      <div class="sm" style="margin-top:6px">تعلّم من <b>${L.n}</b> تصنيف${window.HARIS_MODEL ? '' : ' (النموذج الخاص غير موجود بهذه النسخة: تُحفظ التصنيفات للتدريب القادم)'}. عارضات خُففت حساسيتها: <b>${cz.length ? cz.map(z => esc(z.name)).join('، ') : 'لا يوجد'}</b></div>
+      <div class="sm" style="margin-top:6px">تعلّم من <b>${L.n}</b> تصنيف${window.HARIS_MODEL ? '' : ' (النموذج الخاص غير موجود بهذه النسخة: تُحفظ التصنيفات للتدريب القادم)'}. أماكن «مو منتج» يتجاهلها: <b>${S.zones.reduce((a, z) => a + (z.ign || []).filter(g => g.n >= 2).length, 0)}</b> ${S.zones.some(z => (z.ign || []).length) && ACC.can('manager') ? '<button class="btn sm" onclick="if(confirm(\'ترجع المراقبة على كل الأماكن المتجاهلة؟\')){S.zones.forEach(z=>z.ign=[]);saveZones();render()}">مسحها</button>' : ''}<br>عارضات خُففت حساسيتها: <b>${cz.length ? cz.map(z => esc(z.name)).join('، ') : 'لا يوجد'}</b></div>
       ${ACC.on() && ACC.role() === 'admin' ? '<button class="btn sm" style="margin-top:8px" onclick="LEARN.reset()">تصفير التعلّم (للمالك بس)</button>' : ''}</div>
     <div class="card"><h3>عام</h3>${f('site', 'اسم الفرع')}<div class="f2">${f('open', 'بداية الدوام', 'time')}${f('close', 'نهاية الدوام', 'time')}</div>
       <div class="f2">${f('grace', 'مهلة رجوع المنتج (دقيقة)', 'number', 'min="1"')}${f('cleaning', 'مدة التنظيف/العرض (دقيقة)', 'number', 'min="1"')}</div>
