@@ -1204,16 +1204,54 @@ function alertEv(e){
   const z = zoneOf(e.zone);
   const txt = `${e.kind === 'conceal' ? '👁 اشتباه إخفاء: ' + e.note : e.kind === 'tamper' ? '🚫 عبث بالكاميرا: ' + e.note : '⚠️ ' + (e.kind === 'night' ? 'تنبيه ليلي' : 'اختفاء غير مبرر')}${e.name ? ' — ' + e.name : ''}\nالفرع: ${S.cfg.site}\nالعارضة: ${z.name}${z.section ? ' (' + z.section + ')' : ''}\nالوقت: ${new Date(e.t_start * 1000).toLocaleString('ar-IQ')}\n${e.kind === 'conceal' ? 'راجع الصور وتسجيل الكاميرات.' : e.kind === 'tamper' ? 'راجع العارضات القريبة من الكاميرا.' : 'منتج اختفى ولم يُسجَّل بيعه ولم يرجع خلال المهلة.'}`;
   toast(e.kind === 'conceal' ? '👁 اشتباه إخفاء عند ' + z.name : e.kind === 'tamper' ? '🚫 عبث بالكاميرا: ' + e.note : '⚠️ تنبيه جديد: ' + z.name, 6000);
-  notifyAll(txt + (e.who ? '\nرُصد ' + e.who + ' عند العارضة قبل الشيل.' : '') + (e.ai ? '\n🤖 Claude: ' + e.ai.summary : ''), e.img_p || e.img_c);
+  notifyAll(txt + (e.who ? '\nرُصد ' + e.who + ' عند العارضة قبل الشيل.' : '') + (e.ai ? '\n🤖 Claude: ' + e.ai.summary : ''), e.img_p || e.img_c, ['removal', 'night', 'weak', 'conceal'].includes(e.kind) ? e.id : null);
 }
-function notifyAll(text, img){
+// ----- تليكرام باتجاهين: موبايل المدير يرد على التنبيه بزر -----
+// تبويب واحد بس (القائد) يسحب الردود من تليكرام، ويوزعها على كل تبويبات الكاميرات، وصاحب الحالة يطبّقها
+const TG = {
+  bc: 'BroadcastChannel' in window ? new BroadcastChannel('mirsad_tg') : null, me: rid(), busy: false,
+  api(m, body){ return fetch(`https://api.telegram.org/bot${S.cfg.tgToken}/${m}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }).then(r => r.json()); },
+  leader(){ const L = LS.get('mirsad_tg_lead', null), t = Date.now(); if(!L || L.id === this.me || t - L.t > 40000){ LS.set('mirsad_tg_lead', { id: this.me, t }); return true; } return false; },
+  async poll(){
+    if(this.busy || !S.cfg.tgToken || !S.cfg.tgChat || !this.leader()) return; this.busy = true;
+    try{
+      const j = await this.api('getUpdates', { offset: LS.get('mirsad_tg_off', 0), timeout: 20, allowed_updates: ['callback_query'] });
+      for(const u of (j.result || [])){
+        LS.set('mirsad_tg_off', u.update_id + 1); const q = u.callback_query; if(!q || !q.message) continue;
+        if(String(q.message.chat.id) !== String(S.cfg.tgChat)){ this.api('answerCallbackQuery', { callback_query_id: q.id, text: 'غير مسموح' }); continue; }
+        const [act, id] = String(q.data || '').split(':'), who = 'تليكرام: ' + [q.from.first_name, q.from.last_name].filter(Boolean).join(' ');
+        const m = { act, id, who, qid: q.id, chat: q.message.chat.id, mid: q.message.message_id };
+        this.api('answerCallbackQuery', { callback_query_id: q.id, text: 'وصل ✓' });
+        if(!this.apply(m) && this.bc) this.bc.postMessage(m);
+      }
+    }catch(_){ } this.busy = false;
+  },
+  apply(m){ // يرجع true إذا الحالة عند هذا التبويب
+    const e = S.events.find(x => x.id === m.id); if(!e) return false;
+    const L = { ok: '🚨 سرقة مؤكدة', no: '✅ خطأ، ماكو سرقة', bl: '🙈 المنتج موجود بس شي قدامه', sd: '💰 انباعت' };
+    if(e.status === 'resolved' || e.status === 'returned' || e.status === 'sold' || e.truth){ this.done(m, 'هاي الحالة انحسمت قبل: ' + (e.resolved_by || 'بالنظام')); return true; }
+    LS.set('haris_who', m.who);
+    if(m.act === 'ok'){ resolveEv(m.id, 'theft', '', m.who); }
+    else if(m.act === 'sd'){ resolveEv(m.id, 'sold', '', m.who); }
+    else if(m.act === 'no' || m.act === 'bl'){ teach(m.id, false, m.act === 'bl' ? 'blocked' : undefined); e.resolved_by = m.who; putEvent(e); }
+    else return true;
+    this.done(m, L[m.act] + ' — ' + m.who + ' · ' + zoneOf(e.zone).name);
+    toast('📱 ' + m.who + ': ' + L[m.act], 6000); render(); return true;
+  },
+  done(m, txt){ this.api('editMessageReplyMarkup', { chat_id: m.chat, message_id: m.mid, reply_markup: { inline_keyboard: [] } }); this.api('sendMessage', { chat_id: m.chat, text: txt, reply_to_message_id: m.mid }); }
+};
+if(TG.bc) TG.bc.onmessage = ev => TG.apply(ev.data);
+setInterval(() => TG.poll(), 4000);
+function notifyAll(text, img, evId){
   if(S.cfg.notify && 'Notification' in window && Notification.permission === 'granted'){ try{ new Notification('مِرصاد', { body: text }); }catch(e){} }
-  tgSend(text, img);
+  tgSend(text, img, evId);
 }
-async function tgSend(text, dataUrl){
+async function tgSend(text, dataUrl, evId){
   const t = S.cfg.tgToken, c = S.cfg.tgChat; if(!t || !c) return false;
   try{
     const fd = new FormData(); fd.append('chat_id', c);
+    // أزرار للمدير على موبايله: يقرر من تليكرام، والكمبيوتر يطبّق القرار ويتعلّم منه (TG.poll)
+    if(evId) fd.append('reply_markup', JSON.stringify({ inline_keyboard: [[{ text: '🚨 سرقة مؤكدة', callback_data: 'ok:' + evId }, { text: '✅ خطأ، ماكو سرقة', callback_data: 'no:' + evId }], [{ text: '🙈 المنتج موجود بس شي قدامه', callback_data: 'bl:' + evId }, { text: '💰 انباعت', callback_data: 'sd:' + evId }]] }));
     if(dataUrl){ fd.append('caption', text.slice(0, 1000)); fd.append('photo', await (await fetch(dataUrl)).blob(), 'alert.jpg');
       await fetch(`https://api.telegram.org/bot${t}/sendPhoto`, { method: 'POST', body: fd, mode: 'no-cors' }); }
     else { fd.append('text', text); await fetch(`https://api.telegram.org/bot${t}/sendMessage`, { method: 'POST', body: fd, mode: 'no-cors' }); }
