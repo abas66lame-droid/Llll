@@ -742,11 +742,14 @@ function useStream(st, kind){
 }
 function startDemo(){ stopSource(true); S.snap = null; S.src = 'demo'; S.demo = new DemoSource(); S.demo.ensureZones(); startLoop(); render(); }
 function stopSource(silent){
+  if(!silent && CAM_ID && S.bridgeStop) fetch(bridgeUrl() + '/hb?cam=' + encodeURIComponent(CAM_ID), { method: 'POST' }).catch(() => {}); // إيقاف بإيدك = الحارس ما يرجّعها
   if(S.bridgeStop){ S.bridgeStop(); S.bridgeStop = null; }
   if(S.stream){ S.stream.getTracks().forEach(t => t.stop()); S.stream = null; }
   S.src = null; S.demo = null; S.running = false; ENG.reset();
   if(!silent) render();
 }
+// نبضة للحارس بالجسر: طول ما الكاميرا تراقب، الجسر يعرف التبويب حي. لو انسد أو علّك يفتحه من جديد
+setInterval(() => { if(CAM_ID && S.running && S.bridgeStop) fetch(bridgeUrl() + '/hb?cam=' + encodeURIComponent(CAM_ID), { cache: 'no-store' }).catch(() => {}); }, 20000);
 function sourceLost(){
   beep(); toast('⚠️ انقطعت الكاميرا؛ المراقبة متوقفة', 6000);
   notifyAll('⚠️ توقفت المراقبة في ' + S.cfg.site + ': انقطعت الكاميرا (فُصلت أو أُغلقت أو أُطفئ الجهاز).');

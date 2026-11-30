@@ -379,6 +379,9 @@ class H(BaseHTTPRequestHandler):
         if o and not (o.startswith('http://127.0.0.1') or o.startswith('http://localhost')):   # لا تقبل حفظ الإعدادات من مواقع أخرى
             self.head(403, 'text/plain'); return
         route = urllib.parse.urlsplit(self.path).path.strip('/')
+        if route == 'hb':   # المستخدم وقّف مراقبة الكاميرا بإيده: الحارس ما يرجّعها
+            self.rfile.read(int(self.headers.get('Content-Length', 0) or 0))
+            return self.jsend({'ok': hb((urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('cam') or [''])[0], stop=True)})
         if route == 'autostart':   # اختصار في مجلد «بدء التشغيل» بويندوز: يفتح مِرصاد وحده كل صباح
             self.rfile.read(int(self.headers.get('Content-Length', 0) or 0))
             ok = False
@@ -436,6 +439,8 @@ class H(BaseHTTPRequestHandler):
 
     def do_GET(self):
         sp = urllib.parse.urlsplit(self.path); path = sp.path.strip('/'); qs = urllib.parse.parse_qs(sp.query)
+        if path == 'hb':   # نبضة تبويب كاميرا (الإيقاف بطلب POST من نفس الحاسبة بس)
+            return self.jsend({'ok': hb((qs.get('cam') or [''])[0])})
         if path == 'discover':
             d = discover()
             if not d: d = scan_subnet()   # خطة ب
@@ -522,6 +527,48 @@ def find_private():
     except Exception: return False
 
 
+# ----- الحارس: مِرصاد ما يتوقف -----
+# كل تبويب كاميرا يرسل «نبضة» كل 20 ثانية. إذا تبويب انسد أو علّك (ما وصلت نبضته 3 دقايق) الجسر يفتحه من جديد،
+# وقائمة الكاميرات المفتوحة تنحفظ بملف، فبعد إعادة تشغيل الحاسبة ينفتحن كلهن وحدهن. وويندوز ما ينام طول ما البرنامج شغّال.
+WATCH, WATCH_LOCK, T0 = {}, threading.Lock(), time.time()
+def tabs_path(): return os.path.join(HERE, 'tabs.json')
+def tabs_load():
+    try: return [c for c in json.load(open(tabs_path(), encoding='utf-8')) if isinstance(c, str)]
+    except Exception: return []
+def tabs_save(L):
+    try: json.dump(sorted(set(L)), open(tabs_path(), 'w', encoding='utf-8'))
+    except Exception: pass
+def hb(cam, stop=False):
+    if cam not in CAMS: return False
+    with WATCH_LOCK:
+        L = tabs_load()
+        if stop:
+            WATCH.pop(cam, None)
+            if cam in L: L.remove(cam); tabs_save(L)
+        else:
+            WATCH[cam] = time.time()
+            if cam not in L: L.append(cam); tabs_save(L)
+    return True
+def open_cam(port, cam): webbrowser.open('http://127.0.0.1:%d/app#cam-%s' % (port, cam))
+def watchdog(port, grace=int(os.environ.get('MIRSAD_WD_GRACE', 200))):
+    tick, start = int(os.environ.get('MIRSAD_WD_TICK', 30)), int(os.environ.get('MIRSAD_WD_START', 120))
+    while True:
+        time.sleep(tick)
+        if time.time() - T0 < start: continue   # وقت يفتح المتصفح والتبويبات بعد التشغيل
+        for cam in tabs_load():
+            with WATCH_LOCK: last = WATCH.get(cam, 0)
+            if cam in CAMS and time.time() - last > grace:
+                print('الحارس: تبويب الكاميرا %s متوقف، أفتحه من جديد' % cam, flush=True)
+                with WATCH_LOCK: WATCH[cam] = time.time()   # مهلة قبل المحاولة الجاية
+                open_cam(port, cam)
+def keep_awake():
+    if os.name != 'nt': return
+    try:
+        import ctypes   # ES_CONTINUOUS | ES_SYSTEM_REQUIRED: الحاسبة ما تنام (الشاشة تكدر تنطفي عادي)
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x00000001)
+    except Exception: pass
+
+
 def main():
     global CFG_PATH, HERE
     if BUNDLE: HERE = os.path.dirname(os.path.abspath(sys.executable)); CFG_PATH = os.path.join(HERE, 'cameras.json')
@@ -539,8 +586,13 @@ def main():
     for c in CAMS.values():
         print('  %-10s %s' % (c.id, c.status()['source']), flush=True)
     srv = ThreadingHTTPServer((host, port), H)
-    if BUNDLE or '--open' in sys.argv:   # ملف exe: يفتح المتصفح وحده
-        threading.Timer(1.5, lambda: webbrowser.open('http://127.0.0.1:%d/%s' % (port, 'app' if CAMS else 'setup'))).start()
+    keep_awake(); threading.Thread(target=watchdog, args=(port,), daemon=True).start()
+    if BUNDLE or '--open' in sys.argv:   # ملف exe: يفتح المتصفح وحده — وكل كاميرا كانت مفتوحة قبل الإطفاء ترجع تنفتح
+        prev = [c for c in tabs_load() if c in CAMS]
+        if prev:
+            for i, c in enumerate(prev): threading.Timer(1.5 + 2 * i, open_cam, (port, c)).start()
+        else:
+            threading.Timer(1.5, lambda: webbrowser.open('http://127.0.0.1:%d/%s' % (port, 'app' if CAMS else 'setup'))).start()
     srv.serve_forever()
 
 
