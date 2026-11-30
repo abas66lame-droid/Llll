@@ -1927,7 +1927,7 @@ function ackEv(id){ const e = S.events.find(x => x.id === id); if(e){ e.ack = tr
 const TRUTH = { weak: 'removal', removal: 'removal', night: 'removal', added: 'added', moved: 'moved', swap: 'swap' };
 // أسباب جاهزة بضغطة: «صحيح لكن…» و«خطأ لأن…» — تعلّمنا أكثر من ✓/✗ وحدها
 const WHY_OK = { box: 'المربع أكبر أو أصغر من القطعة', merged: 'دمج أكثر من قطعة', kind: 'النوع غلط (مثلاً نقل لا سرقة)' };
-const WHY_NO = { flip: 'قلب أو تحريك بسيط', light: 'ظل أو إضاءة', staff: 'يد موظف أو ترتيب', back: 'القطعة رجعت', none: 'لم يحدث شيء' };
+const WHY_NO = { flip: 'قلب أو تحريك بسيط', light: 'ظل أو إضاءة', staff: 'يد موظف أو ترتيب', back: 'القطعة رجعت', kind: 'النوع غلط (صار شي بس مو هذا)', none: 'لم يحدث شيء' };
 // «فاتني شيء»: حدث لم يرصده النظام = أثمن مثال تدريب (يُحفظ بصورة المرجع والصورة الآن)
 const MISSED = { removal: 'سرقة / شيل', returned: 'إرجاع', added: 'إضافة', moved: 'نقل أو تحريك', other: 'شيء آخر' };
 function missedForm(){
@@ -1945,7 +1945,7 @@ function missedSave(what){
 }
 function teachWhy(id, ok){
   const L = ok ? WHY_OK : WHY_NO;
-  openModal(`<h3 style="margin:0 0 10px">${ok ? '✓ صحيح، لكن…' : '✗ خطأ، لأن…'}</h3>` + Object.entries(L).map(([k, v]) => `<button class="btn w" style="margin-bottom:6px" onclick="closeModal();${ok && k === 'kind' ? `teachKind('${id}')` : `teach('${id}',${ok},'${k}')`}">${v}</button>`).join('')
+  openModal(`<h3 style="margin:0 0 10px">${ok ? '✓ صحيح، لكن…' : '✗ خطأ، لأن…'}</h3>` + Object.entries(L).map(([k, v]) => `<button class="btn w" style="margin-bottom:6px" onclick="closeModal();${k === 'kind' ? `teachKind('${id}')` : `teach('${id}',${ok},'${k}')`}">${v}</button>`).join('')
     + `<button class="btn w ${ok ? 'ok' : 'dan'}" onclick="closeModal();teach('${id}',${ok})">${ok ? 'صحيح تماماً' : 'سبب آخر'}</button>`, true);
 }
 // «النوع غلط»: نسأل عن النوع الصحيح، فلا يُسجَّل «سرقة صحيحة» ما كان نقلاً
