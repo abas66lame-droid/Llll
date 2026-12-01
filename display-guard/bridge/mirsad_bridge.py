@@ -381,6 +381,43 @@ async function save(){ const b=new URLSearchParams(); document.querySelectorAll(
             .replace('__SAVED__', saved).replace('__NVRS__', nvrs).replace('__NVRS_SHOW__', 'flex' if nv else 'none')).encode()
 
 
+# ----- ذكاء اصطناعي مفتوح المصدر على نفس الحاسبة (Ollama): يحكم على كل حالة محلياً، مجاناً وبدون ما تطلع الصور -----
+# يشتغل إذا Ollama منصّب وبيه نموذج يفهم الصور (مثل qwen2.5vl أو gemma3 أو llava أو moondream). بدونه: الصفحة ترجع لـ Claude.
+LOCAL_SYSTEM = """You review events from a camera watching product displays in an electronics store in Iraq.
+A cheap detector noticed a change. From the frames, decide what really happened to the products.
+Verdicts: taken (an item is gone and not visible elsewhere), moved (same item elsewhere or only shifted/rotated),
+returned (scene after matches before), added (new item, nothing missing), rearranged (tidied, nothing missing),
+concealed (a person put an item into a pocket, bag or clothing), no_change (lighting, reflection, shake, a person passing),
+unclear (cannot tell). Taking an item can reveal another behind it; judge from the frames, not the detector's guess.
+Reply ONLY with JSON: {"verdict": one of the verdicts, "item": short Arabic item name or "", "summary": one short Arabic sentence for a supervisor,
+"confidence": number 0..1 (probability your verdict is right), "risk": "low"|"medium"|"high"}."""
+LOCAL_VERDICTS = ['taken', 'moved', 'returned', 'added', 'rearranged', 'concealed', 'no_change', 'unclear']
+VISION_HINTS = ('vl', 'llava', 'moondream', 'gemma3', 'minicpm-v', 'llama3.2-vision', 'granite3.2-vision', 'bakllava')
+def ollama_url(): return (CFG.get('ollama') or 'http://127.0.0.1:11434').rstrip('/')
+def local_model():
+    """النموذج المطلوب بالإعدادات، وإلا أول نموذج «يشوف صور» منصّب."""
+    try: tags = [m.get('name', '') for m in json.load(urllib.request.urlopen(ollama_url() + '/api/tags', timeout=2)).get('models', [])]
+    except Exception: return None, []
+    want = CFG.get('local_model') or 'qwen2.5vl:7b'
+    if want in tags: return want, tags
+    v = [t for t in tags if any(h in t.lower() for h in VISION_HINTS)]
+    return (v[0] if v else None), tags
+def local_judge(body):
+    model, _ = local_model()
+    if not model: return None
+    ctx = body.get('ctx') or {}; ims = (body.get('images') or [])[:4]
+    labels = {'before': 'scene before the change (box marks the place)', 'after': 'scene after', 'compare': 'close-up: right = before, left = after', 'hand': 'moment a hand/person was at the display', 'dest': 'where the item may have moved'}
+    txt = 'Detector guess: %s. Zone: %s. Hand seen: %s. Note: %s\nImages in order: %s' % (ctx.get('guess', ''), ctx.get('zone', ''), ctx.get('hand', ''), str(ctx.get('note', ''))[:300], '; '.join('%d) %s' % (i + 1, labels.get(im.get('label'), im.get('label'))) for i, im in enumerate(ims)))
+    req = {'model': model, 'stream': False, 'format': 'json', 'options': {'temperature': 0},
+           'messages': [{'role': 'system', 'content': LOCAL_SYSTEM}, {'role': 'user', 'content': txt, 'images': [im.get('data', '') for im in ims]}]}
+    r = urllib.request.Request(ollama_url() + '/api/chat', data=json.dumps(req).encode(), headers={'Content-Type': 'application/json'})
+    out = json.load(urllib.request.urlopen(r, timeout=180)); c = (out.get('message') or {}).get('content') or '{}'
+    m = re.search(r'\{.*\}', c, re.S); v = json.loads(m.group(0)) if m else {}
+    clean = lambda t, n: re.sub(r'\s+', ' ', str(t or ''))[:n]
+    return {'verdict': v.get('verdict') if v.get('verdict') in LOCAL_VERDICTS else 'unclear', 'item': clean(v.get('item'), 60), 'summary': clean(v.get('summary'), 300),
+            'confidence': max(0.0, min(1.0, float(v.get('confidence') or 0))), 'risk': v.get('risk') if v.get('risk') in ('low', 'medium', 'high') else 'medium', 'model': 'local:' + model}
+
+
 def cases_summary(days=1, limit=400):
     root = os.path.join(HERE, 'نسخة مرصاد'); out = []
     if not os.path.isdir(root): return out
@@ -467,6 +504,12 @@ class H(BaseHTTPRequestHandler):
         if o and not (o.startswith('http://127.0.0.1') or o.startswith('http://localhost')):   # لا تقبل حفظ الإعدادات من مواقع أخرى
             self.head(403, 'text/plain'); return
         route = urllib.parse.urlsplit(self.path).path.strip('/')
+        if route == 'ai/judge':   # حكم محلي بنموذج مفتوح المصدر (نفس شكل طلب وجواب حكم Claude)
+            n = int(self.headers.get('Content-Length', 0) or 0)
+            if n > 8 * 1024 * 1024: self.rfile.read(n); return self.jsend({'error': 'كبير'}, 413)
+            try: v = local_judge(json.loads(self.rfile.read(n) or b'{}'))
+            except Exception as e: return self.jsend({'error': 'الحكم المحلي فشل: %s' % type(e).__name__}, 502)
+            return self.jsend(v) if v else self.jsend({'error': 'ماكو نموذج محلي'}, 503)
         if route == 'addip':   # جهاز على شبكة ثانية: نضيف للحاسبة عنوان بنفس شبكته على نفس الكارت (بدون كيبل). ويندوز يسأل موافقة المدير
             q = urllib.parse.parse_qs(self.rfile.read(int(self.headers.get('Content-Length', 0) or 0)).decode('utf-8'))
             ip = (q.get('ip') or [''])[0]
@@ -587,6 +630,8 @@ class H(BaseHTTPRequestHandler):
                 if os.path.exists(fp):
                     self.head(200, 'text/html; charset=utf-8'); self.wfile.write(open(fp, 'rb').read()); return
             self.head(404, 'text/plain; charset=utf-8'); self.wfile.write('ضع mirsad.html بجانب الجسر'.encode()); return
+        if path == 'ai/status':
+            m, tags = local_model(); return self.jsend({'ok': bool(m), 'model': m or '', 'installed': tags[:20]})
         if path == 'cases':   # كل حالات كل الكاميرات (من النسخة المحلية): للجدار والتقرير اليومي
             days = max(1, min(31, int((qs.get('days') or ['1'])[0] or 1) if (qs.get('days') or ['1'])[0].isdigit() else 1))
             return self.jsend({'cases': cases_summary(days)})
@@ -656,7 +701,7 @@ def find_private():
 # ----- الحارس: مِرصاد ما يتوقف -----
 # كل تبويب كاميرا يرسل «نبضة» كل 20 ثانية. إذا تبويب انسد أو علّك (ما وصلت نبضته 3 دقايق) الجسر يفتحه من جديد،
 # وقائمة الكاميرات المفتوحة تنحفظ بملف، فبعد إعادة تشغيل الحاسبة ينفتحن كلهن وحدهن. وويندوز ما ينام طول ما البرنامج شغّال.
-WATCH, WATCH_LOCK, T0, ALERT = {}, threading.Lock(), time.time(), {}
+WATCH, WATCH_LOCK, T0, ALERT, CFG = {}, threading.Lock(), time.time(), {}, {}
 def tabs_path(): return os.path.join(HERE, 'tabs.json')
 def tabs_load():
     try: return [c for c in json.load(open(tabs_path(), encoding='utf-8')) if isinstance(c, str)]
@@ -707,7 +752,7 @@ def main():
     if os.path.exists(CFG_PATH): cfg = json.load(open(CFG_PATH, encoding='utf-8-sig'))
     if FFMPEG == 'ffmpeg' and not shutil.which('ffmpeg'):
         print('تنبيه: ffmpeg غير موجود. نزّله من ffmpeg.org وأضفه للـ PATH.', flush=True)
-    load_cams(cfg)
+    load_cams(cfg); CFG.update(cfg)
     try: find_private()
     except Exception: pass
     host, port = cfg.get('listen', '127.0.0.1'), int(cfg.get('port', 8765))

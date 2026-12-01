@@ -1332,14 +1332,27 @@ function resolveEv(id, res, note, who){
    المفتاح على الخادم فقط؛ الجهاز يحمل «رمز ربط» يحدده المشرف. */
 const AIV = { taken: 'أُخذت', moved: 'نُقلت', returned: 'رجعت', added: 'أُضيفت', rearranged: 'رُتّبت', concealed: 'إخفاء', no_change: 'لا تغيير حقيقي', unclear: 'غير واضح' };
 const judgeUrl = () => S.cfg.judgeUrl || (location.protocol === 'https:' && !/claude|anthropic/.test(location.host) ? location.origin + '/api/judge' : '');
+// ----- ذكاء مفتوح المصدر على الحاسبة (عبر الجسر و Ollama): الطبقة الثانية بين المحرك السريع و Claude -----
+// كل حالة تنسأل للنموذج المحلي أول (مجاني، والصور ما تطلع). إذا واثق (≥ 80%) نعتمده؛ إذا لا، وClaude متوفر، نسأل Claude.
+const LOCALAI = { ok: false, model: '',
+  async check(){ if(typeof onBridge !== 'function' || !onBridge()) return; try{ const j = await (await fetch('/ai/status', { cache: 'no-store' })).json(); this.ok = !!j.ok; this.model = j.model || ''; }catch(_){ this.ok = false; } },
+  async judge(body){ const r = await fetch('/ai/judge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); const j = await r.json().catch(() => ({})); return r.ok && j.verdict ? j : null; }
+};
+setTimeout(() => LOCALAI.check(), 1500); setInterval(() => LOCALAI.check(), 300000);
+// تعلّم ذاتي من حكم الذكاء الواثق (≥ 85%) على حالات ما صنّفها موظف: خطوة تعلّم أصغر (نص)، وما تأثّر على حساسية العارضات (هذي للبشر بس)
+function autoLearn(e, j){
+  if(e.truth || e.aiLabel || !j || j.confidence < 0.85 || !['removal', 'weak', 'night'].includes(e.kind)) return;
+  const y = ['taken', 'concealed'].includes(j.verdict) ? 'removal' : ['no_change', 'returned', 'rearranged', 'moved'].includes(j.verdict) && (!j.local || j.confidence >= 0.95) ? 'false' : null;
+  if(!y) return; e.aiLabel = y; LEARN.label(e, y, 'ai'); putEvent(e);
+}
 const JUDGE = { busy: 0, queue: [],
   post(body){ return fetch(judgeUrl(), { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-guard-key': S.cfg.judgeKey }, body: JSON.stringify(body) }); },
   ready(){ return S.cfg.judge && !isDemo() && judgeUrl() && S.cfg.judgeKey; },
   left(){ const d = new Date().toLocaleDateString('en-CA'), u = LS.get('haris_judge', {}); return (+S.cfg.judgeMax || 400) - (u.d === d ? u.n : 0); },
   count(){ const d = new Date().toLocaleDateString('en-CA'), u = LS.get('haris_judge', {}); LS.set('haris_judge', { d, n: (u.d === d ? u.n : 0) + 1 }); },
   ask(e){
-    if(!this.ready() || !['removal', 'night', 'moved', 'added', 'swap', 'major', 'conceal'].includes(e.kind) || e.ai || e.aiPending) return;
-    if(this.left() <= 0){ e.aiErr = 'انتهى الحد اليومي للحكم الذكي'; return; }
+    if(!(this.ready() || LOCALAI.ok) || !['removal', 'night', 'moved', 'added', 'swap', 'major', 'conceal'].includes(e.kind) || e.ai || e.aiPending) return;
+    if(!LOCALAI.ok && this.left() <= 0){ e.aiErr = 'انتهى الحد اليومي للحكم الذكي'; return; }
     e.aiPending = true; this.queue.push(e); this.pump();
   },
   pump(){ while(this.busy < 2 && this.queue.length){ const e = this.queue.shift(); this.busy++; this.send(e, 0).finally(() => { this.busy--; this.pump(); }); } },
@@ -1348,10 +1361,12 @@ const JUDGE = { busy: 0, queue: [],
     if(e.kind === 'conceal'){ if(e.img_b) im.push({ label: 'before', data: b64(e.img_b) }); if(e.img_a) im.push({ label: 'hand', data: b64(e.img_a) }); }
     else { for(const [label, d] of [['compare', e.img_c], ['before', e.img_b], ['hand', e.img_p], [e.kind === 'moved' ? 'dest' : 'after', e.img_a]]) if(d) im.push({ label, data: b64(d) }); }
     const z = zoneOf(e.zone), body = { model: S.cfg.judgeModel, images: im.slice(0, 4), ctx: { zone: z.name, mode: z.mode || '', guess: KIND[e.kind] || e.kind, hand: /يد/.test(e.note || '') || !!e.img_p, note: e.note || '', noSales: !!S.cfg.noSales } };
+    if(LOCALAI.ok && !tries){ try{ const lj = await LOCALAI.judge(body); if(lj && (lj.confidence >= 0.8 || !this.ready() || this.left() <= 0)){ lj.local = true; this.apply(e, lj); autoLearn(e, lj); return; } if(lj) e.aiLocal = lj; }catch(_){} }
+    if(!this.ready()){ e.aiPending = false; putEvent(e); return; }
     try{
       const r = await this.post(body);
       const j = await r.json().catch(() => ({}));
-      if(r.ok && j.verdict){ this.count(); this.apply(e, j); return; }
+      if(r.ok && j.verdict){ this.count(); this.apply(e, j); autoLearn(e, j); return; }
       if((r.status === 429 || r.status >= 500) && tries < 1){ await new Promise(ok => setTimeout(ok, 20000)); return this.send(e, tries + 1); }
       e.aiErr = j.error || ('خطأ ' + r.status);
     }catch(err){ if(tries < 1){ await new Promise(ok => setTimeout(ok, 20000)); return this.send(e, tries + 1); } e.aiErr = 'تعذّر الاتصال بالحكم الذكي'; }
@@ -1384,7 +1399,8 @@ const JUDGE = { busy: 0, queue: [],
     e.aiPending = false; e.ai = { verdict: v.verdict, item: v.item, summary: v.summary, confidence: v.confidence, risk: v.risk, model: v.model, t: now() };
     if(v.item && !e.name) e.name = v.item;
     const strong = v.confidence >= 0.7, clear = ['moved', 'returned', 'added', 'rearranged', 'no_change'].includes(v.verdict), took = v.verdict === 'taken' || v.verdict === 'concealed';
-    if(strong && clear && (e.status === 'pending' || (e.kind === 'conceal' && e.status === 'incident'))){
+    // النموذج المحلي (مفتوح المصدر) أضعف من Claude: يكدر يصعّد حالة لسرقة، بس ما يسكّر حالة. الإغلاق يبقى للمهلة والموظف وClaude
+    if(strong && clear && !v.local && (e.status === 'pending' || (e.kind === 'conceal' && e.status === 'incident'))){
       // المحرك ظنّه شيلاً، وClaude واثق أنه ليس كذلك: نغلقه مع السبب
       if(v.verdict === 'moved' || v.verdict === 'rearranged'){ e.status = 'moved'; }
       else if(v.verdict === 'returned'){ e.status = 'returned'; }
@@ -1401,7 +1417,7 @@ const JUDGE = { busy: 0, queue: [],
     try{ const r = await this.post({ ping: true }); const j = await r.json().catch(() => ({}));
       return r.ok && j.ok ? 'متصل ✓' : (j.error || 'خطأ ' + r.status); }catch(e){ return 'تعذّر الاتصال: ' + (e.message || e); } }
 };
-const aiLine = e => e.ai ? `<div class="ai ${e.ai.verdict === 'taken' || e.ai.verdict === 'concealed' ? 'bad' : ''}">🤖 <b>Claude:</b> ${esc(e.ai.summary)} <span class="xs mut">(${AIV[e.ai.verdict] || e.ai.verdict} · ثقة ${Math.round(e.ai.confidence * 100)}%)</span></div>`
+const aiLine = e => e.ai ? `<div class="ai ${e.ai.verdict === 'taken' || e.ai.verdict === 'concealed' ? 'bad' : ''}">🤖 <b>${/^local:/.test(e.ai.model || '') ? 'الذكاء المحلي' : 'Claude'}:</b> ${esc(e.ai.summary)} <span class="xs mut">(${AIV[e.ai.verdict] || e.ai.verdict} · ثقة ${Math.round(e.ai.confidence * 100)}%)</span></div>`
   : e.aiPending ? '<div class="xs mut" style="margin-top:4px">🤖 Claude يحلل الصور…</div>' : e.aiErr ? `<div class="xs mut" style="margin-top:4px">🤖 ${esc(e.aiErr)}</div>` : ''
   + (e.gem ? `<div class="ai">🔍 <b>Gemini:</b> ${esc(e.gem)}</div>` : e.gemPending ? '<div class="xs mut" style="margin-top:4px">🔍 Gemini يحدد المنتج…</div>' : '');
 
@@ -1624,27 +1640,47 @@ function rebaseNow(zid){
 // 1) النموذج الخاص (HARIS_MODEL) يتحدّث فوراً بخطوة تعلّم صغيرة لكل تصنيف (انحدار لوجستي متصل)، ويُحفظ على الجهاز
 // 2) لكل عارضة: 3 إنذارات خاطئة أو أكثر خلال 14 يوماً، وأكثر من ثلاثة أضعاف المؤكدة ← «حذرة» (حساسية عادية بدل الدقيقة)
 // كل تصنيف يُرفع أيضاً للخادم (sbSample) لإعادة التدريب الكاملة الأسبوعية
+setInterval(() => { try{ const r = LEARN.refit(false); if(r && r.took) toast('🧠 مِرصاد تعلّم من ' + r.n + ' حالة وصار أدق (' + Math.round(r.before * 100) + '% ← ' + Math.round(r.after * 100) + '%)', 8000); }catch(_){} }, 600000);
 const LEARN = {
   st: LS.get('haris_learn', { zones: {}, n: 0, model: null }),
   save(){ LS.set('haris_learn', this.st); },
   init(){ const M = window.HARIS_MODEL, m = this.st.model; if(M && m && m.w && m.w.length === M.w.length) window.HARIS_MODEL = Object.assign({}, M, { w: m.w.slice(), b: m.b }); },
   prune(z){ const lim = now() - 14 * 86400; z.fp = z.fp.filter(t => t > lim); z.tp = z.tp.filter(t => t > lim); },
   cautious(zid){ const z = this.st.zones[zid]; if(!z) return false; this.prune(z); return z.fp.length >= 3 && z.fp.length >= 3 * z.tp.length; },
-  label(e, truth){
+  label(e, truth, src){
     if(!['removal', 'weak', 'night', 'added', 'swap', 'moved'].includes(e.kind) || !truth) return;
     const was = this.cautious(e.zone), z = this.st.zones[e.zone] = this.st.zones[e.zone] || { fp: [], tp: [] };
-    if(truth === 'false' && e.why !== 'blocked') z.fp.push(now()); else if(truth === 'removal') z.tp.push(now());
+    if(src !== 'ai'){ if(truth === 'false' && e.why !== 'blocked') z.fp.push(now()); else if(truth === 'removal') z.tp.push(now()); }
     const M = window.HARIS_MODEL, f = modelFeats(e, e.dbg), y = truth === 'false' ? 0 : truth === 'removal' ? 1 : null;
     if(M && f && y !== null && ['removal', 'weak', 'night'].includes(e.kind)){
       M.w = M.w.slice(); let zz = M.b; f.forEach((v, i) => zz += M.w[i] * (v - M.mu[i]) / M.sd[i]);
-      const g = y - 1 / (1 + Math.exp(-zz)), lr = 0.08;
+      const g = y - 1 / (1 + Math.exp(-zz)), lr = src === 'ai' ? 0.04 : 0.08;
       f.forEach((v, i) => { M.w[i] += Math.max(-0.2, Math.min(0.2, lr * g * (v - M.mu[i]) / M.sd[i])); }); M.b += Math.max(-0.2, Math.min(0.2, lr * g));
-      this.st.model = { w: M.w.slice(), b: M.b }; this.st.n++;
+      this.st.model = { w: M.w.slice(), b: M.b }; this.st.n++; if(src === 'ai') this.st.nAi = (this.st.nAi || 0) + 1;
     }
     this.save();
     const now_ = this.cautious(e.zone);
     if(now_ && !was) toast('تعلّم مِرصاد: إنذارات «' + zoneOf(e.zone).name + '» كثير منها خطأ، فخُففت حساسيتها تلقائياً', 6000);
     if(!now_ && was) toast('تعلّم مِرصاد: رجعت حساسية «' + zoneOf(e.zone).name + '» طبيعية بعد تأكيد سرقات فيها', 6000);
+  },
+  // إعادة تدريب كاملة يومية على كل الحالات المصنّفة بالجهاز (موظف + ذكاء واثق): انحدار لوجستي مربوط بالنموذج الأصلي (ما يبعد عنه كثير)،
+  // والنموذج الجديد ينعتمد بس إذا صار أدق من الحالي على نفس الحالات. هيچ يتطوّر وحده بدون ما يخرب.
+  refit(force){
+    const M = window.HARIS_MODEL; if(!M) return null;
+    if(!force && now() - (this.st.lastFit || 0) < 86400) return null;
+    const D = S.events.filter(e => ['removal', 'weak', 'night'].includes(e.kind) && (e.truth === 'removal' || e.truth === 'false' || e.aiLabel)).map(e => {
+      const f = modelFeats(e, e.dbg), y = (e.truth || e.aiLabel) === 'removal' ? 1 : 0; return f ? { x: f.map((v, i) => (v - M.mu[i]) / M.sd[i]), y, w: e.truth ? 1 : 0.5 } : null; }).filter(Boolean);
+    this.st.lastFit = now(); this.save();
+    if(D.length < 30 || !D.some(d => d.y) || !D.some(d => !d.y)) return { n: D.length, skipped: true };
+    const base = this.base || (this.base = { w: M.w.slice(), b: M.b }), acc = (w, b) => D.reduce((a, d) => a + d.w * (((1 / (1 + Math.exp(-(b + d.x.reduce((s, v, i) => s + v * w[i], 0))))) >= 0.5) === !!d.y ? 1 : 0), 0) / D.reduce((a, d) => a + d.w, 0);
+    let w = M.w.slice(), b = M.b; const lam = 0.05, lr = 0.1;
+    for(let it = 0; it < 300; it++){ const gw = w.map(() => 0); let gb = 0;
+      for(const d of D){ const p = 1 / (1 + Math.exp(-(b + d.x.reduce((s, v, i) => s + v * w[i], 0)))), g = d.w * (p - d.y); d.x.forEach((v, i) => gw[i] += g * v); gb += g; }
+      w = w.map((v, i) => v - lr * (gw[i] / D.length + lam * (v - base.w[i]))); b -= lr * (gb / D.length + lam * (b - base.b)); }
+    const before = acc(M.w, M.b), after = acc(w, b), take = after >= before + 0.01;
+    if(take){ M.w = w; M.b = b; this.st.model = { w: w.slice(), b }; }
+    this.st.fits = (this.st.fits || []).concat([{ t: now(), n: D.length, before: +before.toFixed(3), after: +after.toFixed(3), took: take }]).slice(-20); this.save();
+    return { n: D.length, before, after, took: take };
   },
   reset(){ if(!(ACC.on() && ACC.role() === 'admin')) return toast('التصفير للمالك بس'); if(!confirm('أكيد تصفّر كل اللي تعلّمه النظام؟ ما يرجع')) return; this.st = { zones: {}, n: 0, model: null }; this.save(); toast('صُفّر التعلّم الذاتي، يُعاد النموذج الأصلي عند إعادة فتح الصفحة'); render(); }
 };
@@ -2502,6 +2538,9 @@ function vRep(){ // نسبة الخطأ فقط: من التنبيهات اللي
     <div class="kpi"><div class="l">آخر 30 يوم</div><div class="v">${pct(tot) === null ? '—' : pct(tot) + '%'}</div><div class="xs mut">${tot[1]} غلط من ${tot[0]} تنبيه مصنّف</div></div></div>
   <div class="card"><h3>📈 نسبة الخطأ يومياً</h3>${V.length ? `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;direction:ltr">${grid}${ticks}<path d="${path}" fill="none" stroke="#e53e3e" stroke-width="2.5" stroke-linejoin="round"/>${dots}</svg>` : '<div class="empty sm">يطلع الخط بعد ما الموظفين يصنّفون التنبيهات بـ ✓ أو ✗</div>'}
     <div class="xs mut">كل نقطة = يوم: من التنبيهات اللي صنّفها الموظف، كم بالمية طلع «✗ خطأ». كل ما ينزل الخط، النظام صار أدق.</div></div>
+  <div class="card sm"><b>🧠 التعلّم الذاتي</b><div class="xs mut" style="margin-top:4px">تعلّم من ${LEARN.st.n || 0} قرار (منها ${LEARN.st.nAi || 0} من حكم الذكاء الواثق).
+    ${(LEARN.st.fits || []).length ? 'آخر تدريب يومي: ' + (() => { const f = LEARN.st.fits[LEARN.st.fits.length - 1]; return f.n + ' حالة، ' + (f.took ? 'صار أدق ' + Math.round(f.before * 100) + '% ← ' + Math.round(f.after * 100) + '%' : 'ما تحسّن فبقى النموذج القديم'); })() : 'التدريب اليومي يبدي بعد 30 حالة مصنّفة.'}<br>
+    🤖 الذكاء المحلي (مفتوح المصدر): ${LOCALAI.ok ? 'شغّال · ' + esc(LOCALAI.model) : 'مو منصّب على هاي الحاسبة (يشتغل Claude بداله)'}</div></div>
 `;
 }
 // رفوف البضاعة المتكررة: الالتقاطات مقابل المبيعات المسجّلة لنفس الرف. الفرق الكبير المستمر = بضاعة تخرج بلا بيع
