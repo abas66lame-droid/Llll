@@ -550,7 +550,7 @@ const S = {
   lastTick: 0, lastMs: 0, frames: 0, moving: {}, diag: {}, camState: 'ok', alertSeq: 0, drawing: null, snap: null, adminOk: false
 };
 // ----- نسخة مقفولة (طلب الشركة): الموظف ما يغيّر أي إعداد ولا يطفي الحساسية العالية. التغيير بس عن طريق المطوّر (بالكود أو COMPANY_CFG بنسخة الشركة) -----
-const LOCKED = true, LOCK_CFG = { test: false, debug: false, ai: true, judge: true, night: true }; // «دقة عالية» تبقى على قيمتها (والسقفية تلقائياً عالية) بس مفتاحها انشال
+const LOCKED = true, LOCK_CFG = { test: false, debug: false, ai: true, judge: true, night: false }; // «دقة عالية» تبقى على قيمتها (والسقفية تلقائياً عالية) بس مفتاحها انشال
 Object.assign(S.cfg, LOCK_CFG, window.COMPANY_CFG || {});
 const saveCfg = () => LS.set('haris_cfg', S.cfg), saveZones = () => LS.set(ZKEY, S.zones), saveCleaning = () => LS.set('haris_cleaning', S.cleaning);
 const isDemo = () => S.src === 'demo';
