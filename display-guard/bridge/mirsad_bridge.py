@@ -37,7 +37,7 @@ def discover(timeout=3.0, port=37020, group='239.255.255.250'):
         g = lambda tag: (x.findtext('.//' + tag) or '').strip()
         ip = g('IPv4Address') or addr[0]
         if not ip or ip in found: continue
-        found[ip] = {'ip': ip, 'model': g('DeviceType') or g('DeviceDescription'), 'sn': g('DeviceSN'), 'http': int(g('HttpPort') or 80),
+        found[ip] = {'other_net': not same_net(ip), 'ip': ip, 'model': g('DeviceType') or g('DeviceDescription'), 'sn': g('DeviceSN'), 'http': int(g('HttpPort') or 80),
                      'channels': int(g('DigitalChannelNum') or 0) + int(g('AnalogChannelNum') or 0) or None, 'active': g('Activated') != 'false'}
     s.close(); return list(found.values())
 
@@ -124,11 +124,42 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 SOI, EOI = b'\xff\xd8', b'\xff\xd9'
 
 
+# ----- عدة أجهزة تسجيل بعناوين مختلفة: كل جهاز محفوظ بعنوانه وحسابه، وكل كاميرا تعرف جهازها -----
+def nvr_key(host, http=80): return host if int(http or 80) == 80 else '%s:%d' % (host, int(http))
+def migrate(cfg):
+    """إعدادات قديمة (جهاز واحد): ننقلها لقائمة الأجهزة بدون ما تتغيّر أسماء الكاميرات أو عارضاتها."""
+    n = cfg.get('nvr') or {}; N = cfg.setdefault('nvrs', {})
+    if n.get('host'):
+        k = nvr_key(n['host'], n.get('http_port', 80)); N.setdefault(k, n)
+        for c in cfg.get('cameras', []):
+            if c.get('channel') and not c.get('rtsp') and not c.get('file') and not c.get('nvr'): c['nvr'] = k
+    return cfg
+def cam_id(cfg, key, ch):
+    """الجهاز الأول يبقى c<قناة> (مثل قبل). الأجهزة الثانية: n<آخر رقمين من العنوان>-<قناة>، حتى قناة 1 بجهازين ما تتصادم."""
+    owner = {c['id']: c.get('nvr') for c in cfg.get('cameras', [])}
+    first = next((c.get('nvr') for c in cfg.get('cameras', []) if c.get('nvr')), key)
+    if key == first and owner.get('c%d' % ch) in (None, key): return 'c%d' % ch
+    host, _, port = key.partition(':'); o = host.split('.')
+    return 'n%s-%s%s-%d' % (o[-2] if len(o) > 1 else '0', o[-1], ('p' + port) if port else '', ch)
+def local_ips():
+    out = set()
+    try:
+        u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.connect(('10.255.255.255', 1)); out.add(u.getsockname()[0]); u.close()
+    except OSError: pass
+    try: out.update(ip for ip in socket.gethostbyname_ex(socket.gethostname())[2] if not ip.startswith('127.'))
+    except OSError: pass
+    return out
+def same_net(ip):
+    """هل الحاسبة عندها عنوان بنفس شبكة الجهاز (/24)؟ إذا لا، نقترح نضيف عنوان ثاني لنفس كارت الشبكة (بدون كيبل)."""
+    if ip.startswith('127.') or ip == 'localhost': return True
+    return any(l.rsplit('.', 1)[0] == ip.rsplit('.', 1)[0] for l in local_ips())
+
+
 def rtsp_url(cfg, cam):
     """رابط البث: إما مكتوب كاملاً في الكاميرا، أو يُبنى من بيانات الـ NVR ورقم القناة (101 رئيسي / 102 خفيف)."""
     if cam.get('rtsp'):
         return cam['rtsp']
-    n = cfg.get('nvr') or {}
+    n = (cfg.get('nvrs') or {}).get(cam.get('nvr') or '') or cfg.get('nvr') or {}
     user, pw = urllib.parse.quote(n.get('user', ''), safe=''), urllib.parse.quote(n.get('password', ''), safe='')
     stream = cam.get('stream', 2)  # 2 = البث الخفيف (sub-stream): يكفي للتحليل ولا يثقّل الـ NVR
     return 'rtsp://%s:%s@%s:%d/Streaming/Channels/%d%02d' % (user, pw, n['host'], int(n.get('rtsp_port', 554)), int(cam['channel']), int(stream))
@@ -227,6 +258,7 @@ CFG_PATH = os.path.join(HERE, 'cameras.json')
 
 
 def load_cams(cfg):
+    migrate(cfg)
     for c in CAMS.values(): c.stop()
     CAMS.clear()
     for cam in cfg.get('cameras', []):
@@ -270,7 +302,10 @@ def setup_page(msg=''):
     except Exception: pass
     n = cfg.get('nvr') or {}
     esc = lambda v: str(v).replace('&', '&amp;').replace('<', '&lt;').replace('"', '&quot;')
-    saved = json.dumps([{'channel': c.get('channel'), 'name': c.get('name')} for c in cfg.get('cameras', []) if c.get('channel')], ensure_ascii=False)
+    migrate(cfg); ck = nvr_key(n.get('host', ''), n.get('http_port', 80)) if n.get('host') else ''
+    saved = json.dumps([{'channel': c.get('channel'), 'name': c.get('name')} for c in cfg.get('cameras', []) if c.get('channel') and c.get('nvr') == ck], ensure_ascii=False)
+    nv = cfg.get('nvrs') or {}
+    nvrs = '<br>'.join('📼 <span dir="ltr">%s</span> · %d كاميرا' % (esc(k), sum(1 for c in cfg.get('cameras', []) if c.get('nvr') == k)) for k in nv)
     html = """<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>مِرصاد · ربط الكاميرات</title>
 <style>
 :root{--bg:#050d1f;--panel:#0b1a36;--panel2:#10244a;--line:#1d3563;--ink:#eaf2ff;--mut:#8fa6c8;--cyan:#35c8ff;--good:#45d39a;--bad:#ff7a7a;--gold:#d9b46a}
@@ -310,6 +345,8 @@ a{color:var(--cyan)}
 <button type="button" onclick="load()">اعرض الكاميرات</button><div id="m2"></div></div>
 <div class="card"><h2>اختيار الكاميرات</h2><p class="sub">اضغط على صورة الكاميرا حتى تختارها، وغيّر اسمها إذا تحب.</p><div id="cams" class="grid"></div>
 <div class="row" style="align-items:end"><label style="max-width:180px">قناة غير ظاهرة؟<input id="addch" type="number" min="1" placeholder="رقم القناة"></label><button type="button" class="b2" style="max-width:220px" onclick="addCh()">+ أضف القناة</button></div><div id="m3"></div></div>
+<div class="card" id="nvrs" style="display:__NVRS_SHOW__"><h2>أجهزة التسجيل المربوطة</h2><div class="small">__NVRS__</div>
+<button type="button" class="b2" onclick="another()">➕ أضف جهاز تسجيل ثاني</button></div>
 <div class="small"><a href="/cameras">جدار الكاميرات</a> · <a href="/app">فتح مِرصاد</a></div></main>
 <div class="bar"><div><span style="display:flex;flex-direction:column;gap:2px"><span id="cnt" class="small">ما اخترت كاميرا بعد</span><label style="flex-direction:row;align-items:center;gap:6px;font-size:13px"><input type="checkbox" id="auto" checked style="width:16px;height:16px;padding:0"> شغّل مِرصاد وحده مع تشغيل الكمبيوتر</label></span><button type="button" onclick="save()">✅ حفظ وبدء المراقبة</button></div></div>
 <script>
@@ -319,23 +356,29 @@ function cnt(){ const n=document.querySelectorAll('[data-ch]:checked').length; $
 function note(el,t,bad){ $(el).innerHTML=t?'<div class="msg'+(bad?' err':'')+'">'+t+'</div>':''; }
 async function find(){ $('devs').innerHTML='<span class="small">يبحث… (3 ثواني)</span>';
   try{ const r=await (await fetch('/discover')).json(); const L=r.devices||[];
-    $('devs').innerHTML=L.length?L.map(d=>'<button type="button" class="b2 dev" onclick="$(\\'host\\').value=\\''+d.ip+'\\';window.HTTP='+(d.http||80)+';st(2)"><span>📼 '+(d.model||'جهاز هكفيجن')+'</span><small dir="ltr">'+d.ip+(d.channels?' · '+d.channels+' ch':'')+'</small></button>').join(''):'<span class="small">ما لكيت أجهزة. اكتب العنوان يدوياً (قسم الـIT يعرفه).</span>';
+    $('devs').innerHTML=L.length?L.map(d=>'<button type="button" class="b2 dev" onclick="pick(\\''+d.ip+'\\','+(d.http||80)+','+(d.other_net?1:0)+')"><span>📼 '+(d.model||'جهاز هكفيجن')+(d.other_net?' <small style="color:var(--gold)">· شبكة ثانية</small>':'')+'</span><small dir="ltr">'+d.ip+(d.channels?' · '+d.channels+' ch':'')+'</small></button>').join(''):'<span class="small">ما لكيت أجهزة. اكتب العنوان يدوياً (قسم الـIT يعرفه).</span>';
     if(L.length===1){ $('host').value=L[0].ip; window.HTTP=L[0].http||80; st(2); } }catch(e){ $('devs').innerHTML='<span class="small">تعذّر البحث. اكتب العنوان يدوياً.</span>'; } }
+function pick(ip,http,other){ $('host').value=ip; window.HTTP=http; st(2);
+  note('m2', other ? '⚠️ هذا الجهاز على شبكة ثانية ('+ip.split('.').slice(0,3).join('.')+'.x). الحاسبة تكدر توصله بدون كيبل: <button type="button" class="b2" style="margin-top:6px" onclick="addip(\\''+ip+'\\')">🔗 خلّي الحاسبة توصل لهاي الشبكة</button><div class="small">ويندوز راح يسأل موافقة المدير (نعم).</div>' : ''); }
+async function addip(ip){ note('m2','يضيف عنوان للحاسبة بنفس شبكة الجهاز… وافق على رسالة ويندوز');
+  try{ const r=await (await fetch('/addip',{method:'POST',body:new URLSearchParams({ip})})).json(); note('m2', r.ok?'✅ صارت الحاسبة توصل للجهاز (عنوانها الجديد '+r.mine+'). كمّل بالمستخدم وكلمة السر.':'❌ '+r.error, !r.ok); }catch(e){ note('m2','❌ ما ضبط',1); } }
+function another(){ $('host').value=''; $('user').value=''; $('pw').value=''; $('cams').innerHTML=''; note('m2',''); st(1); window.scrollTo(0,0); $('host').focus(); }
 async function load(){ note('m2','يتصل بجهاز التسجيل…'); const b=new URLSearchParams({host:$('host').value,user:$('user').value,password:$('pw').value}); if(window.HTTP) b.append('http',window.HTTP);
   try{ const r=await (await fetch('/channels',{method:'POST',body:b})).json(); if(r.error) return note('m2','❌ '+r.error,1);
     const C=r.channels||[]; if(!C.length){ note('m2','⚠️ وصلت للجهاز بس ما رجّع قائمة الكاميرات (صلاحيات المستخدم). أضفها برقمها من الأسفل.',1); $('cams').innerHTML=''; SAVED.forEach(c=>$('cams').insertAdjacentHTML('beforeend',camCard(c.channel,c.name,true))); return; }
-    note('m2','✅ لكيت '+C.length+' كاميرا'); st(3); const on=new Set(SAVED.map(c=>c.channel)), nm={}; SAVED.forEach(c=>nm[c.channel]=c.name);
+    note('m2','✅ لكيت '+C.length+' كاميرا'); st(3); const SV=r.saved||[]; SAVED.length=0; SV.forEach(c=>SAVED.push(c)); const on=new Set(SAVED.map(c=>c.channel)), nm={}; SAVED.forEach(c=>nm[c.channel]=c.name);
     $('cams').innerHTML=C.map(c=>camCard(c.channel,nm[c.channel]||c.name,on.has(c.channel))).join(''); SAVED.filter(c=>!C.some(x=>x.channel===c.channel)).forEach(c=>$('cams').insertAdjacentHTML('beforeend',camCard(c.channel,c.name,true))); cnt();
   }catch(e){ note('m2','❌ تعذّر الاتصال بالجسر',1); } }
 function camCard(ch,name,on){ return '<label class="cam'+(on?' on':'')+'"><img loading="lazy" src="/thumb?ch='+ch+'&t='+Date.now()+'" alt=""><span class="chip">قناة '+ch+'</span><span class="tick"></span><input type="checkbox" data-ch="'+ch+'"'+(on?' checked':'')+' onchange="this.closest(&quot;.cam&quot;).classList.toggle(&quot;on&quot;,this.checked);cnt()"><span class="ov"><input type="text" data-nm="'+ch+'" value="'+String(name).replace(/"/g,'&quot;')+'" onclick="event.preventDefault();event.stopPropagation();this.focus()"></span></label>'; }
 function addCh(){ const ch=parseInt($('addch').value); if(!ch) return; if(document.querySelector('[data-ch="'+ch+'"]')) return note('m3','القناة '+ch+' موجودة بالقائمة'); $('cams').insertAdjacentHTML('beforeend',camCard(ch,'كاميرا '+ch,true)); $('addch').value=''; note('m3',''); cnt(); }
 async function save(){ const b=new URLSearchParams(); document.querySelectorAll('[data-ch]').forEach(x=>{ if(x.checked){ b.append('ch',x.dataset.ch); b.append('name',document.querySelector('[data-nm="'+x.dataset.ch+'"]').value); } });
   if(!b.getAll('ch').length) return note('m3','أشّر على كاميرا وحدة على الأقل',1);
-  await fetch('/setup',{method:'POST',body:b}); if($('auto')&&$('auto').checked) fetch('/autostart',{method:'POST',body:'on=1'}); note('m3','✅ تم. تنفتح الكاميرا وتبدي المراقبة بعد ثواني…'); setTimeout(()=>location.href='/app#cam-c'+b.getAll('ch')[0],4000); }
+  b.append('json','1'); const r=await (await fetch('/setup',{method:'POST',body:b})).json(); if($('auto')&&$('auto').checked) fetch('/autostart',{method:'POST',body:'on=1'});
+  note('m3','✅ تم: '+r.total+' كاميرا من '+r.nvrs+' جهاز تسجيل. تنفتح الكاميرا وتبدي المراقبة بعد ثواني… (لجهاز ثاني: ارجع لهاي الصفحة واضغط «أضف جهاز تسجيل ثاني»)'); setTimeout(()=>location.href='/app#cam-'+r.first,4000); }
 </script></body></html>"""
     return (html.replace('__MSG__', '<div class="msg">%s</div>' % esc(msg) if msg else '').replace('__HOST__', esc(n.get('host', '')))
             .replace('__USER__', esc(n.get('user', ''))).replace('__PWH__', 'محفوظة (اتركها فارغة إذا لم تتغير)' if n.get('password') else '')
-            .replace('__SAVED__', saved)).encode()
+            .replace('__SAVED__', saved).replace('__NVRS__', nvrs).replace('__NVRS_SHOW__', 'flex' if nv else 'none')).encode()
 
 
 def wall_page():
@@ -384,6 +427,23 @@ class H(BaseHTTPRequestHandler):
         if o and not (o.startswith('http://127.0.0.1') or o.startswith('http://localhost')):   # لا تقبل حفظ الإعدادات من مواقع أخرى
             self.head(403, 'text/plain'); return
         route = urllib.parse.urlsplit(self.path).path.strip('/')
+        if route == 'addip':   # جهاز على شبكة ثانية: نضيف للحاسبة عنوان بنفس شبكته على نفس الكارت (بدون كيبل). ويندوز يسأل موافقة المدير
+            q = urllib.parse.parse_qs(self.rfile.read(int(self.headers.get('Content-Length', 0) or 0)).decode('utf-8'))
+            ip = (q.get('ip') or [''])[0]
+            if not re.fullmatch(r'(\d{1,3}\.){3}\d{1,3}', ip) or os.name != 'nt': return self.jsend({'ok': False, 'error': 'هذا يشتغل على ويندوز بس'})
+            net = ip.rsplit('.', 1)[0]; mine = None
+            for last in (250, 249, 248, 247, 246, 245):
+                cand = '%s.%d' % (net, last)
+                if cand == ip: continue
+                r = subprocess.run(['ping', '-n', '1', '-w', '400', cand], capture_output=True)
+                if r.returncode != 0: mine = cand; break   # ما يرد = فارغ
+            if not mine: return self.jsend({'ok': False, 'error': 'ما لكيت عنوان فارغ بهاي الشبكة'})
+            ps = ("$i=(Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object RouteMetric | Select-Object -First 1).ifIndex;"
+                  "if(-not $i){$i=(Get-NetAdapter | Where-Object Status -eq 'Up' | Select-Object -First 1).ifIndex};"
+                  "New-NetIPAddress -InterfaceIndex $i -IPAddress %s -PrefixLength 24 -SkipAsSource $true" % mine)
+            subprocess.run(['powershell', '-NoProfile', '-Command', "Start-Process powershell -Verb RunAs -WindowStyle Hidden -Wait -ArgumentList '-NoProfile','-Command',\"%s\"" % ps.replace('"', '`"')], capture_output=True)
+            ok = subprocess.run(['ping', '-n', '1', '-w', '800', ip], capture_output=True).returncode == 0
+            return self.jsend({'ok': ok, 'mine': mine, 'error': '' if ok else 'انضاف العنوان بس الجهاز بعده ما يرد. تأكد إنه على نفس السويچ'})
         if route == 'backup':   # نسخة محلية: كل حالة (بصورها) وكل مقطع ينحفظ بمجلد «نسخة مرصاد» يمّ البرنامج
             n = int(self.headers.get('Content-Length', 0) or 0)
             if n > 60 * 1024 * 1024: self.rfile.read(n); return self.jsend({'ok': False})
@@ -421,24 +481,32 @@ class H(BaseHTTPRequestHandler):
                 return self.jsend({'error': 'المستخدم أو كلمة السر غلط' if e.code == 401 else 'رفض الجهاز الطلب (%d)' % e.code})
             except Exception:
                 return self.jsend({'error': 'ما وصلت لجهاز التسجيل: تأكد من العنوان'})
-            old['nvr'] = {'host': host, 'rtsp_port': on.get('rtsp_port', 554), 'http_port': http, 'user': user, 'password': pw}
+            migrate(old); k = nvr_key(host, http)
+            old['nvr'] = {'host': host, 'rtsp_port': (old['nvrs'].get(k) or on).get('rtsp_port', 554), 'http_port': http, 'user': user, 'password': pw}
+            old['nvrs'][k] = old['nvr']
             old.setdefault('cameras', [])
             json.dump(old, open(CFG_PATH, 'w', encoding='utf-8'), ensure_ascii=False, indent=2)
-            return self.jsend({'channels': chs})
+            saved = [{'channel': c['channel'], 'name': c.get('name')} for c in old['cameras'] if c.get('nvr') == k]
+            return self.jsend({'channels': chs, 'saved': saved})
         if route != 'setup':
             self.head(404, 'text/plain'); return
         q = urllib.parse.parse_qs(self.rfile.read(int(self.headers.get('Content-Length', 0) or 0)).decode('utf-8'), keep_blank_values=True)
         old = {}
         try: old = json.load(open(CFG_PATH, encoding='utf-8-sig'))
         except Exception: pass
+        migrate(old)
         pw = (q.get('password') or [''])[0] or (old.get('nvr') or {}).get('password', '')
-        cams = [{'id': 'c%d' % int(ch), 'name': nm.strip() or 'كاميرا %d' % int(ch), 'channel': int(ch)} for nm, ch in zip(q.get('name', []), q.get('ch', [])) if ch.strip().isdigit()]
         cfg = {k: v for k, v in old.items() if k not in ('nvr', 'cameras')}
         on = old.get('nvr') or {}
         cfg['nvr'] = {'host': (q.get('host') or [on.get('host', '')])[0].strip(), 'rtsp_port': on.get('rtsp_port', 554), 'http_port': on.get('http_port', 80), 'user': (q.get('user') or [on.get('user', '')])[0].strip(), 'password': pw}
-        cfg['cameras'] = cams
+        k = nvr_key(cfg['nvr']['host'], cfg['nvr']['http_port']); cfg.setdefault('nvrs', {})[k] = cfg['nvr']
+        keep = [c for c in old.get('cameras', []) if c.get('nvr') != k]   # كاميرات الأجهزة الثانية تبقى مثل ما هي
+        base = dict(cfg, cameras=old.get('cameras', []))
+        cams = [{'id': cam_id(base, k, int(ch)), 'name': nm.strip() or 'كاميرا %d' % int(ch), 'channel': int(ch), 'nvr': k} for nm, ch in zip(q.get('name', []), q.get('ch', [])) if ch.strip().isdigit()]
+        cfg['cameras'] = keep + cams
         json.dump(cfg, open(CFG_PATH, 'w', encoding='utf-8'), ensure_ascii=False, indent=2)
         load_cams(cfg)
+        if 'json' in q: return self.jsend({'ok': True, 'first': cams[0]['id'] if cams else '', 'total': len(cfg['cameras']), 'nvrs': len(cfg['nvrs'])})
         self.head(200, 'text/html; charset=utf-8'); self.wfile.write(setup_page('✅ تم الحفظ. انتظر 10 ثواني ثم افتح «حالة الكاميرات» أو «فتح مِرصاد».'))
 
     def creds(self):

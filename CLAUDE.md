@@ -21,6 +21,7 @@ Read `display-guard/PROJECT_SUMMARY.md` first (history, algorithms, thresholds, 
   - `python3 tests/make_videos.py` (once; needs numpy, pillow; output in `tests/out/`, git-ignored)
   - `CHROME=/usr/bin/google-chrome python3 tests/run_scenarios.py` (Python playwright; ~20 min, real time)
   - `CHROME=/usr/bin/google-chrome python3 tests/run_bridge.py` (Hikvision bridge end-to-end; needs ffmpeg) and `python3 tests/test_bridge_setup.py` (setup wizard vs `tests/fake_nvr.py`: SADP discovery, ISAPI digest, channels, thumbnails)
+  - `CHROME=/usr/bin/google-chrome python3 tests/test_multi_nvr.py` (several recorders with different addresses on one PC; old camera ids kept, per-camera RTSP)
   - `python3 tests/test_watchdog.py` (bridge watchdog: reopens frozen/closed camera tabs, survives restart, manual stop respected)
   - `CHROME=/usr/bin/google-chrome python3 tests/test_wall_colors.py` (camera wall frames: green/yellow/red; «✓ صحيح» closes the alarm → green)
   - `CHROME=/usr/bin/google-chrome python3 tests/test_video_file.py` («🎞 تجربة بفيديو»: an mp4 plays as a live camera and a take is detected)
