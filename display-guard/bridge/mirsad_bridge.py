@@ -562,7 +562,8 @@ class H(BaseHTTPRequestHandler):
         sp = urllib.parse.urlsplit(self.path); path = sp.path.strip('/'); qs = urllib.parse.parse_qs(sp.query)
         if path == 'hb':   # نبضة تبويب كاميرا (الإيقاف بطلب POST من نفس الحاسبة بس)
             n = lambda k: int(((qs.get(k) or ['0'])[0] or '0')[:4]) if ((qs.get(k) or ['0'])[0] or '0').isdigit() else 0
-            return self.jsend({'ok': hb((qs.get('cam') or [''])[0], st=(qs.get('st') or [''])[0], inc=n('inc'), pend=n('pend'))})
+            sq = (qs.get('seq') or ['0'])[0]
+            return self.jsend({'ok': hb((qs.get('cam') or [''])[0], st=(qs.get('st') or [''])[0], inc=n('inc'), pend=n('pend'), seq=int(sq) if sq.isdigit() else 0)})
         if path == 'discover':
             d = discover()
             if not d: d = scan_subnet()   # خطة ب
@@ -663,9 +664,10 @@ def tabs_load():
 def tabs_save(L):
     try: json.dump(sorted(set(L)), open(tabs_path(), 'w', encoding='utf-8'))
     except Exception: pass
-def hb(cam, stop=False, st=None, inc=0, pend=0):
+def hb(cam, stop=False, st=None, inc=0, pend=0, seq=0):
     if cam not in CAMS: return False
-    if st in ('green', 'yellow', 'red') and not stop: ALERT[cam] = {'st': st, 'inc': inc, 'pend': pend, 't': time.time()}
+    old = ALERT.get(cam)   # نبضة قديمة توصل متأخرة ما تمسح لون أحدث منها
+    if st in ('green', 'yellow', 'red') and not stop and not (seq and old and old.get('seq', 0) > seq): ALERT[cam] = {'st': st, 'inc': inc, 'pend': pend, 't': time.time(), 'seq': seq}
     if stop: ALERT.pop(cam, None)
     with WATCH_LOCK:
         L = tabs_load()

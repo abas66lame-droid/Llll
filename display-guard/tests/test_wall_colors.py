@@ -20,9 +20,14 @@ async def main():
             cls = lambda: wall.evaluate("document.getElementById('c_t').className")
             await wall.wait_for_timeout(4000); res['green'] = await cls()
             await app.evaluate("() => { const e = { id: 'w1', zone: S.zones[0].id, kind: 'removal', status: 'incident', t_start: now(), box: { x: .2, y: .2, w: .1, h: .1 } }; S.events.unshift(e); putEvent(e); }")
-            await wall.wait_for_timeout(5000); res['red'] = await cls()
+            for _ in range(20):   # اللون يوصل خلال ثواني (نبضة كل 1.5 ث + تحديث الجدار كل 2.5 ث)
+                await wall.wait_for_timeout(500); res['red'] = await cls()
+                if 'a-red' in res['red']: break
             await wall.wait_for_timeout(5500); res['wall_case'] = 'تنبيه مفتوح' in await wall.inner_text('#cs')
-            await app.evaluate("teach('w1', true)"); await wall.wait_for_timeout(5000); res['after_ok'] = await cls()
+            await app.evaluate("teach('w1', true)")
+            for _ in range(20):
+                await wall.wait_for_timeout(500); res['after_ok'] = await cls()
+                if 'a-green' in res['after_ok']: break
             res['resolved'] = await app.evaluate("S.events.find(e => e.id === 'w1').resolution")
             await app.wait_for_timeout(1500); import glob; f = glob.glob(os.path.join(d, 'نسخة مرصاد', '*', 'case_w1.json'))
             res['backup'] = bool(f) and json.load(open(f[0], encoding='utf-8'))['resolution'] == 'theft'

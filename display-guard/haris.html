@@ -765,7 +765,7 @@ function stopSource(silent){
 }
 // نبضة للحارس بالجسر: طول ما الكاميرا تراقب، الجسر يعرف التبويب حي. لو انسد أو علّك يفتحه من جديد
 function camState(){ const c = counts(); return c.incident ? 'red' : c.pending ? 'yellow' : 'green'; }
-function sendHb(){ if(CAM_ID && S.running && S.bridgeStop){ const c = counts(); fetch(bridgeUrl() + '/hb?cam=' + encodeURIComponent(CAM_ID) + '&st=' + camState() + '&inc=' + c.incident + '&pend=' + c.pending, { cache: 'no-store' }).catch(() => {}); } }
+function sendHb(){ if(CAM_ID && S.running && S.bridgeStop){ const c = counts(); fetch(bridgeUrl() + '/hb?cam=' + encodeURIComponent(CAM_ID) + '&st=' + camState() + '&inc=' + c.incident + '&pend=' + c.pending + '&seq=' + Date.now(), { cache: 'no-store' }).catch(() => {}); } }
 setInterval(sendHb, 20000); let hbLast = '';
 setInterval(() => { if(!(CAM_ID && S.bridgeStop)) return; const k = S.running ? camState() : ''; if(k !== hbLast){ hbLast = k; sendHb(); } }, 1500); // تغيّر اللون يوصل للجدار خلال ثواني
 function sourceLost(){
