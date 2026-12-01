@@ -392,15 +392,20 @@ unclear (cannot tell). Taking an item can reveal another behind it; judge from t
 Reply ONLY with JSON: {"verdict": one of the verdicts, "item": short Arabic item name or "", "summary": one short Arabic sentence for a supervisor,
 "confidence": number 0..1 (probability your verdict is right), "risk": "low"|"medium"|"high"}."""
 LOCAL_VERDICTS = ['taken', 'moved', 'returned', 'added', 'rearranged', 'concealed', 'no_change', 'unclear']
-VISION_HINTS = ('vl', 'llava', 'moondream', 'gemma3', 'minicpm-v', 'llama3.2-vision', 'granite3.2-vision', 'bakllava')
+VISION_HINTS = ('vl', 'qwen3.5', 'qwen3.6', 'gemma4', 'gemma3', 'llava', 'moondream', 'minicpm-v', 'llama3.2-vision', 'granite3.2-vision', 'bakllava')
+# ترتيب التفضيل حسب البحث العميق (2026): الأقوى اللي يدخل بكرت 12–16 جيجا أول
+PREFER = ('qwen3.5:9b', 'qwen3.5', 'gemma4:12b', 'gemma4', 'qwen3-vl:8b', 'qwen3-vl', 'gemma4:e4b', 'qwen2.5vl:7b', 'qwen2.5vl')
 def ollama_url(): return (CFG.get('ollama') or 'http://127.0.0.1:11434').rstrip('/')
 def local_model():
     """النموذج المطلوب بالإعدادات، وإلا أول نموذج «يشوف صور» منصّب."""
     try: tags = [m.get('name', '') for m in json.load(urllib.request.urlopen(ollama_url() + '/api/tags', timeout=2)).get('models', [])]
     except Exception: return None, []
-    want = CFG.get('local_model') or 'qwen2.5vl:7b'
-    if want in tags: return want, tags
+    want = CFG.get('local_model')
+    if want and want in tags: return want, tags
     v = [t for t in tags if any(h in t.lower() for h in VISION_HINTS)]
+    for p in PREFER:
+        hit = [t for t in v if t.lower() == p or t.lower().startswith(p + ':') or (':' not in p and p in t.lower())]
+        if hit: return hit[0], tags
     return (v[0] if v else None), tags
 def local_judge(body):
     model, _ = local_model()
@@ -408,7 +413,8 @@ def local_judge(body):
     ctx = body.get('ctx') or {}; ims = (body.get('images') or [])[:4]
     labels = {'before': 'scene before the change (box marks the place)', 'after': 'scene after', 'compare': 'close-up: right = before, left = after', 'hand': 'moment a hand/person was at the display', 'dest': 'where the item may have moved'}
     txt = 'Detector guess: %s. Zone: %s. Hand seen: %s. Note: %s\nImages in order: %s' % (ctx.get('guess', ''), ctx.get('zone', ''), ctx.get('hand', ''), str(ctx.get('note', ''))[:300], '; '.join('%d) %s' % (i + 1, labels.get(im.get('label'), im.get('label'))) for i, im in enumerate(ims)))
-    req = {'model': model, 'stream': False, 'format': 'json', 'options': {'temperature': 0},
+    schema = {'type': 'object', 'required': ['verdict', 'item', 'summary', 'confidence', 'risk'], 'properties': {'verdict': {'type': 'string', 'enum': LOCAL_VERDICTS}, 'item': {'type': 'string'}, 'summary': {'type': 'string'}, 'confidence': {'type': 'number'}, 'risk': {'type': 'string', 'enum': ['low', 'medium', 'high']}}}
+    req = {'model': model, 'stream': False, 'think': False, 'format': schema, 'options': {'temperature': 0},   # بدون «تفكير»: أسرع بكثير
            'messages': [{'role': 'system', 'content': LOCAL_SYSTEM}, {'role': 'user', 'content': txt, 'images': [im.get('data', '') for im in ims]}]}
     r = urllib.request.Request(ollama_url() + '/api/chat', data=json.dumps(req).encode(), headers={'Content-Type': 'application/json'})
     out = json.load(urllib.request.urlopen(r, timeout=180)); c = (out.get('message') or {}).get('content') or '{}'

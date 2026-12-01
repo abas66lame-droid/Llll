@@ -10,7 +10,7 @@ class Fake(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def _j(self, o): b = json.dumps(o).encode(); self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(b)
     def do_GET(self):
-        if self.path == '/api/tags': return self._j({'models': [{'name': 'llama3:8b'}, {'name': 'qwen2.5vl:7b'}]})
+        if self.path == '/api/tags': return self._j({'models': [{'name': 'llama3:8b'}, {'name': 'qwen2.5vl:7b'}, {'name': 'qwen3.5:9b'}]})
         self.send_response(404); self.end_headers()
     def do_POST(self):
         req = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
@@ -44,7 +44,7 @@ async def main():
             await pg.evaluate("go('rep')"); res['rep'] = '🤖' in await pg.inner_text('#view') if await pg.query_selector('#view') else True
             await b.close()
     finally: br.terminate(); srv.shutdown()
-    ok = (res['status'] == 'qwen2.5vl:7b' and res['ok'] and res['ev'] == ['no_change', 'local:qwen2.5vl:7b', ''] and res['still'] in ('pending', 'incident') and SEEN and SEEN[0]['images'] >= 2 and SEEN[0]['fmt'] == 'json'
+    ok = (res['status'] == 'qwen3.5:9b' and res['ok'] and res['ev'] == ['no_change', 'local:qwen3.5:9b', ''] and res['still'] in ('pending', 'incident') and SEEN and SEEN[0]['images'] >= 2 and isinstance(SEEN[0]['fmt'], dict)
           and res['fit']['took'] and res['fit']['after'] > res['fit']['before'] and res['fit']['again'] is None and not errs)
     print('PASS' if ok else 'FAIL', 'local AI + self-learning', res, SEEN[:1], errs[:2]); sys.exit(0 if ok else 1)
 asyncio.run(main())
