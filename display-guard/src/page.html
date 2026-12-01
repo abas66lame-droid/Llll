@@ -1325,6 +1325,26 @@ const TG = {
 };
 if(TG.bc) TG.bc.onmessage = ev => TG.apply(ev.data);
 setInterval(() => TG.poll(), 4000);
+// ----- تقرير يومي على تليكرام عند وقت السكر: كل الكاميرات (من الجسر)، تبويب واحد بس يرسله -----
+async function dailyReport(force){
+  if(!S.cfg.tgToken || !S.cfg.tgChat) return false;
+  const d = new Date(), key = d.toLocaleDateString('en-CA'), [h, m] = String(S.cfg.close || '23:00').split(':').map(Number);
+  if(!force && (d.getHours() * 60 + d.getMinutes() < h * 60 + m || LS.get('mirsad_report_day', '') === key)) return false;
+  if(!force && !TG.leader()) return false;
+  let L = null; if(onBridge()) try{ L = (await (await fetch('/cases?days=1', { cache: 'no-store' })).json()).cases; }catch(_){}
+  if(!L){ const t0 = new Date(); t0.setHours(0, 0, 0, 0); L = S.events.filter(e => e.t_start >= t0 / 1000 && !e.demo).map(e => ({ kind: e.kind, status: e.status, truth: e.truth, cam_name: XCAM.label() })); }
+  const rem = L.filter(c => ['removal', 'night', 'weak'].includes(c.kind)), inc = rem.filter(c => c.status === 'incident' || c.status === 'resolved' || c.truth);
+  const theft = L.filter(c => c.resolution === 'theft' || c.truth === 'removal' && c.status === 'resolved').length, lab = L.filter(c => c.truth), wrong = lab.filter(c => c.truth === 'false').length;
+  const open = L.filter(c => c.status === 'incident').length, back = rem.filter(c => ['returned', 'sold', 'moved'].includes(c.status)).length;
+  const byCam = {}; L.filter(c => c.status === 'incident' || c.resolution === 'theft').forEach(c => byCam[c.cam_name] = (byCam[c.cam_name] || 0) + 1);
+  const top = Object.entries(byCam).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([n, k]) => '• ' + n + ': ' + k).join('\n');
+  const txt = '📊 تقرير مِرصاد اليومي — ' + S.cfg.site + ' — ' + key + '\n\n' +
+    '🔴 تنبيهات (ما رجعت): ' + inc.length + '\n🚨 سرقة مؤكدة: ' + theft + '\n🟢 شيل ورجع أو انباع (انسكر وحده): ' + back + '\n' +
+    (lab.length ? '📉 نسبة الخطأ: ' + Math.round(100 * wrong / lab.length) + '% (' + wrong + ' من ' + lab.length + ' مصنّف)\n' : '📉 نسبة الخطأ: ما أكو تصنيفات اليوم\n') +
+    (open ? '⚠️ بعدها مفتوحة بدون قرار: ' + open + '\n' : '') + (top ? '\nأكثر الكاميرات تنبيهات:\n' + top : '');
+  const ok = await tgSend(txt); if(ok && !force) LS.set('mirsad_report_day', key); return ok;
+}
+setInterval(() => dailyReport(false), 60000);
 function notifyAll(text, img, evId){
   if(S.cfg.notify && 'Notification' in window && Notification.permission === 'granted'){ try{ new Notification('مِرصاد', { body: text }); }catch(e){} }
   tgSend(text, img, evId);
@@ -2126,7 +2146,7 @@ function vSet(){
       <div class="row" style="justify-content:space-between;margin-bottom:8px"><div><b class="sm">إشعارات الكمبيوتر</b><div class="xs mut">تظهر حتى لو كانت الصفحة خلف نوافذ أخرى.</div></div><button class="sw ${c.notify ? 'on' : ''}" id="c_notify" onclick="this.classList.toggle('on');if(this.classList.contains('on')&&'Notification' in window)Notification.requestPermission()"></button></div>
       <p class="sm mut">تيليجرام: أنشئ بوتاً عبر @BotFather وانسخ التوكن، وأضفه لمجموعة المشرفين، ثم ضع رقم المجموعة (chat_id).</p>
       <div class="f2">${f('tgToken', 'توكن البوت')}${f('tgChat', 'رقم المحادثة (chat_id)')}</div>
-      <button class="btn sm" onclick="readSet();tgSend('✅ رسالة اختبار من مِرصاد — '+S.cfg.site).then(ok=>toast(ok?'أُرسلت رسالة الاختبار؛ تحقق من تيليجرام':'تعذّر الإرسال'))">إرسال رسالة اختبار</button></div>
+      <button class="btn sm" onclick="readSet();tgSend('✅ رسالة اختبار من مِرصاد — '+S.cfg.site).then(ok=>toast(ok?'أُرسلت رسالة الاختبار؛ تحقق من تيليجرام':'تعذّر الإرسال'))">إرسال رسالة اختبار</button> <button class="btn sm" onclick="readSet();dailyReport(true).then(ok=>toast(ok?'📊 انرسل التقرير اليومي':'ضبّط تليكرام أول'))">📊 أرسل تقرير اليوم هسه</button><div class="xs mut">التقرير اليومي ينرسل وحده بوقت السكر (${esc(S.cfg.close)})</div></div>
     <div class="card"><h3>نسخ احتياطي</h3><p class="sm mut" style="margin-top:0">البيانات محفوظة في هذا المتصفح على هذا الكمبيوتر. احفظ نسخة من الإعدادات والمناطق، أو انقلها لكمبيوتر آخر.</p>
       <div class="row"><button class="btn sm" onclick="download('haris-settings.json',JSON.stringify({cfg:S.cfg,zones:S.zones},null,2),'application/json')">تصدير الإعدادات والمناطق</button>
       <label class="btn sm">استيراد<input type="file" accept=".json" style="display:none" onchange="importSettings(this.files[0])"></label>

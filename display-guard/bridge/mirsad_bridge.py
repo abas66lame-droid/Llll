@@ -381,6 +381,20 @@ async function save(){ const b=new URLSearchParams(); document.querySelectorAll(
             .replace('__SAVED__', saved).replace('__NVRS__', nvrs).replace('__NVRS_SHOW__', 'flex' if nv else 'none')).encode()
 
 
+def cases_summary(days=1, limit=400):
+    root = os.path.join(HERE, 'نسخة مرصاد'); out = []
+    if not os.path.isdir(root): return out
+    for day in sorted(os.listdir(root), reverse=True)[:days]:
+        d = os.path.join(root, day)
+        if not os.path.isdir(d): continue
+        for fn in os.listdir(d):
+            if not (fn.startswith('case_') and fn.endswith('.json')): continue
+            try: e = json.load(open(os.path.join(d, fn), encoding='utf-8'))
+            except Exception: continue
+            out.append({k: e.get(k) for k in ('id', 'cam', 'cam_name', 'zone_name', 'kind', 'status', 'truth', 'resolution', 'resolved_by', 't_start', 'note')} | {'img': e.get('img_c') or e.get('img_a') or ''})
+    out.sort(key=lambda c: -(c.get('t_start') or 0)); return out[:limit]
+
+
 def wall_page():
     css, logo = SETUP_CSS, SETUP_LOGO
     return ("""<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>مِرصاد · جدار الكاميرات</title>""" + css + """
@@ -390,7 +404,8 @@ def wall_page():
 @keyframes blink{50%{border-color:#7f1d1d}}.lg{display:flex;gap:12px;flex-wrap:wrap;font-size:12.5px;margin:6px 0}.lg i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-inline-end:4px;vertical-align:-1px}</style></head><body><main>
 <div class="hd">""" + logo + """<div class="t"><b>جدار الكاميرات</b><span id="sum">…</span></div></div>
 <div class="lg"><span><i style="background:#22c55e"></i>تراقب، كل شي تمام</span><span><i style="background:#f5c518"></i>حالة شيل ضمن المهلة</span><span><i style="background:#ef4444"></i>تنبيه مفتوح</span><span><i style="background:#5b6577"></i>مو مفتوحة بمِرصاد</span></div>
-<div id="wall" class="grid"></div><div class="small"><a href="/setup">إضافة أو تعديل الكاميرات</a> · <a href="/app">فتح مِرصاد</a></div></main>
+<div id="wall" class="grid"></div>
+<div class="card" style="margin-top:6px"><h2>🔔 حالات كل الكاميرات (اليوم)</h2><div id="cs" class="small">…</div></div><div class="small"><a href="/setup">إضافة أو تعديل الكاميرات</a> · <a href="/app">فتح مِرصاد</a></div></main>
 <script>
 const W=document.getElementById('wall');
 async function tick(){ let L=[]; try{ L=(await (await fetch('/cameras.json',{cache:'no-store'})).json()).cameras||[]; }catch(e){}
@@ -401,7 +416,13 @@ async function tick(){ let L=[]; try{ L=(await (await fetch('/cameras.json',{cac
     const s=el.querySelector('.st'); s.className='st '+(c.ok?'ok':'no'); s.textContent=c.ok?'● يعمل':'● متوقف';
     const a=c.alert||{st:'off'}; el.className='cam a-'+a.st;
     el.querySelector('small').textContent=(a.st==='red'?'🔴 '+a.inc+' تنبيه مفتوح · ':a.st==='yellow'?'🟡 '+a.pend+' ضمن المهلة · ':a.st==='green'?'🟢 تراقب · ':'⚪ مو مفتوحة بمِرصاد · ')+(c.ok?(c.fps+' صورة/ث'):(c.hint||c.error||'يتصل…')); }); }
-tick(); setInterval(tick,2500);
+const KN={removal:'نقص',night:'نقص ليلي',weak:'نقص غير مؤكد',added:'إضافة',moved:'نقل',swap:'تبديل',tamper:'عبث بالكاميرا',conceal:'اشتباه إخفاء',blocked:'محجوب'};
+const SN={incident:['🔴','تنبيه مفتوح'],pending:['🟡','ضمن المهلة'],returned:['🟢','رجعت'],sold:['🟢','انباعت'],moved:['🟢','انتقلت'],resolved:['⚪','انحسمت'],info:['⚪','معلومة']};
+const E=t=>String(t||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function cases(){ let L=[]; try{ L=(await (await fetch('/cases?days=1',{cache:'no-store'})).json()).cases||[]; }catch(e){}
+  const o={incident:0,pending:1}; L.sort((a,b)=>((o[a.status]??2)-(o[b.status]??2))||b.t_start-a.t_start);
+  document.getElementById('cs').innerHTML=L.length?L.slice(0,60).map(c=>{ const s=SN[c.status]||['⚪',c.status]; return '<a href="/app#cam-'+E(c.cam)+'" target="mirsad_cam_'+E(c.cam)+'" style="display:flex;gap:10px;align-items:center;padding:6px 0;border-top:1px solid var(--line);color:var(--ink);text-decoration:none">'+(c.img?'<img src="'+c.img+'" style="width:96px;height:54px;object-fit:cover;border-radius:8px;flex:none">':'')+'<span style="flex:1"><b>'+s[0]+' '+E(KN[c.kind]||c.kind)+' · '+E(c.cam_name)+'</b><br><small>'+E(c.zone_name)+' · '+new Date(c.t_start*1000).toLocaleTimeString('ar-IQ',{hour:'2-digit',minute:'2-digit'})+' · '+s[1]+(c.truth?(c.truth==='false'?' · ✗ خطأ':' · ✓ صحيح'):'')+(c.resolved_by?' · '+E(c.resolved_by):'')+'</small></span></a>'; }).join(''):'ماكو حالات اليوم بعد.'; }
+tick(); setInterval(tick,2500); cases(); setInterval(cases,5000);
 </script></body></html>""").encode()
 
 
@@ -546,6 +567,9 @@ class H(BaseHTTPRequestHandler):
                 if os.path.exists(fp):
                     self.head(200, 'text/html; charset=utf-8'); self.wfile.write(open(fp, 'rb').read()); return
             self.head(404, 'text/plain; charset=utf-8'); self.wfile.write('ضع mirsad.html بجانب الجسر'.encode()); return
+        if path == 'cases':   # كل حالات كل الكاميرات (من النسخة المحلية): للجدار والتقرير اليومي
+            days = max(1, min(31, int((qs.get('days') or ['1'])[0] or 1) if (qs.get('days') or ['1'])[0].isdigit() else 1))
+            return self.jsend({'cases': cases_summary(days)})
         if path == 'cameras' and 'text/html' in (self.headers.get('Accept') or ''):
             self.head(200, 'text/html; charset=utf-8'); self.wfile.write(wall_page()); return
         if path in ('', 'cameras', 'cameras.json'):

@@ -21,6 +21,7 @@ async def main():
             await wall.wait_for_timeout(4000); res['green'] = await cls()
             await app.evaluate("() => { const e = { id: 'w1', zone: S.zones[0].id, kind: 'removal', status: 'incident', t_start: now(), box: { x: .2, y: .2, w: .1, h: .1 } }; S.events.unshift(e); putEvent(e); }")
             await wall.wait_for_timeout(5000); res['red'] = await cls()
+            await wall.wait_for_timeout(5500); res['wall_case'] = 'تنبيه مفتوح' in await wall.inner_text('#cs')
             await app.evaluate("teach('w1', true)"); await wall.wait_for_timeout(5000); res['after_ok'] = await cls()
             res['resolved'] = await app.evaluate("S.events.find(e => e.id === 'w1').resolution")
             await app.wait_for_timeout(1500); import glob; f = glob.glob(os.path.join(d, 'نسخة مرصاد', '*', 'case_w1.json'))
@@ -28,6 +29,6 @@ async def main():
             r = await app.evaluate("fetch('/backup?name=' + encodeURIComponent('../evil.json'), { method: 'POST', body: 'x' }).then(r => r.json())"); res['safe_name'] = not r['ok']
             await b.close()
     finally: br.terminate()
-    ok = 'a-green' in res['green'] and 'a-red' in res['red'] and 'a-green' in res['after_ok'] and res['resolved'] == 'theft' and res['backup'] and res['safe_name'] and not errs
+    ok = 'a-green' in res['green'] and 'a-red' in res['red'] and 'a-green' in res['after_ok'] and res['resolved'] == 'theft' and res['backup'] and res['safe_name'] and res['wall_case'] and not errs
     print('PASS' if ok else 'FAIL', 'wall colors', res, errs[:2]); sys.exit(0 if ok else 1)
 asyncio.run(main())

@@ -28,7 +28,9 @@ async def main():
         st = await pg.evaluate("S.events.filter(e => ['a1','a2'].includes(e.id)).map(e => [e.id, e.status, e.resolution || '', e.resolved_by || '', e.truth || ''])")
         res['a1'] = [s for s in st if s[0] == 'a1'][0]; res['a2'] = [s for s in st if s[0] == 'a2'][0]
         res['edited'] = any(m == 'editMessageReplyMarkup' for m, _ in sent)
+        await pg.evaluate("dailyReport(true)"); await pg.wait_for_timeout(1500)
+        rep = [bd for m, bd in sent if m == 'sendMessage' and 'تقرير' in bd]; res['report'] = bool(rep) and 'سرقة مؤكدة: 1' in rep[0]
         await b.close()
-    ok = res['buttons'] and res['a1'][1:] == ['resolved', 'theft', 'تليكرام: المدير', 'removal'] and res['a2'][1] == 'incident' and res['edited'] and not errs
+    ok = res['buttons'] and res['a1'][1:] == ['resolved', 'theft', 'تليكرام: المدير', 'removal'] and res['a2'][1] == 'incident' and res['edited'] and res['report'] and not errs
     print('PASS' if ok else 'FAIL', 'telegram buttons', res, errs); sys.exit(0 if ok else 1)
 asyncio.run(main())
