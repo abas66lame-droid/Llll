@@ -550,6 +550,9 @@ const S = {
   events: [], sales: [], tab: 'mon', evf: 'open', src: null, stream: null, running: false, demo: null,
   lastTick: 0, lastMs: 0, frames: 0, moving: {}, diag: {}, camState: 'ok', alertSeq: 0, drawing: null, snap: null, adminOk: false
 };
+// ----- نسخة مقفولة (طلب الشركة): الموظف ما يغيّر أي إعداد ولا يطفي الحساسية العالية. التغيير بس عن طريق المطوّر (بالكود أو COMPANY_CFG بنسخة الشركة) -----
+const LOCKED = true, LOCK_CFG = { test: false, debug: false, ai: true, judge: true, night: true }; // «دقة عالية» تبقى على قيمتها (والسقفية تلقائياً عالية) بس مفتاحها انشال
+Object.assign(S.cfg, LOCK_CFG, window.COMPANY_CFG || {});
 const saveCfg = () => LS.set('haris_cfg', S.cfg), saveZones = () => LS.set(ZKEY, S.zones), saveCleaning = () => LS.set('haris_cleaning', S.cleaning);
 const isDemo = () => S.src === 'demo';
 const FAST = /[?&]fast/.test(location.search);
@@ -1946,13 +1949,13 @@ function header(){
   const T = SIMPLE ? [['mon', '◉', 'المراقبة'], ['ev', '⚠', 'الحالات'], ['zones', '▦', 'العارضات']] : [['mon', '◉', 'المراقبة'], ['ev', '⚠', 'التنبيهات'], ['zones', '▦', 'العارضات'], ['rep', '📈', 'التقارير']]; // مبسّط بطلب الشركة: الإعدادات والمبيعات والحسابات مخفية (الإعدادات من رابط صغير بآخر التقارير)
   $('#nav').innerHTML = T.map(([k, i, n]) => `<button class="${S.tab === k ? 'on' : ''}" onclick="go('${k}')"><b>${i}</b>${n}${k === 'ev' && c.incident ? `<span class="cnt">${c.incident}</span>` : ''}</button>`).join('');
 }
-function go(t){ S.tab = t; window.scrollTo(0, 0); render(); }
+function go(t){ if(LOCKED && t === 'set') t = 'rep'; S.tab = t; window.scrollTo(0, 0); render(); }
 function render(){
   header();
   const v = $('#view');
   if(S.tab === 'mon') v.innerHTML = vMon(), mountMon();
   else if(S.tab === 'ev') v.innerHTML = vEv();
-  else if(S.tab === 'zones'){ v.innerHTML = vZones(); if(!SIMPLE) mountZones(); }
+  else if(S.tab === 'zones'){ v.innerHTML = vZones(); if(!SIMPLE && !LOCKED) mountZones(); }
   else if(S.tab === 'sales') v.innerHTML = vSales();
   else if(S.tab === 'rep') v.innerHTML = vRep();
   else if(S.tab === 'set') v.innerHTML = vSet();
@@ -1966,30 +1969,30 @@ function vMon(){
     <div class="src" style="margin-top:12px">
       <button class="on" onclick="startCamera(null,'environment')"><b>📷 تشغيل الكاميرا</b><span class="sm mut">على الموبايل تُفتح الكاميرا الخلفية، وعلى الكمبيوتر كاميرا الويب. وجّهها نحو العارضة وثبّتها.</span></button>
       <button onclick="pickBridge()"><b>📡 كاميرا هكفيجن</b><span class="sm mut">عبر «جسر مِرصاد» على كمبيوتر المحل: يسحب البث من جهاز التسجيل (NVR). كل كاميرا بتبويب خاص.</span></button>
-      <button onclick="pickVideoFile()"><b>🎞 تجربة بفيديو</b><span class="sm mut">بدون كاميرا: اختار مقطع مسجّل (من جهاز التسجيل على فلاشة، أو من الهاتف) ومِرصاد يراقبه كأنه كاميرا حية.</span></button>
-      <button onclick="startDemo()"><b>🧪 تجربة بدون كاميرا</b><span class="sm mut">كاميرا افتراضية تُحاكي زبوناً يمر، وعرضاً لزبون، وبيعاً، وتنظيفاً، واختفاءً بدون بيع.</span></button>
+      ${LOCKED && onBridge() ? '' : `<button onclick="pickVideoFile()"><b>🎞 تجربة بفيديو</b><span class="sm mut">بدون كاميرا: اختار مقطع مسجّل (من جهاز التسجيل على فلاشة، أو من الهاتف) ومِرصاد يراقبه كأنه كاميرا حية.</span></button>
+      <button onclick="startDemo()"><b>🧪 تجربة بدون كاميرا</b><span class="sm mut">كاميرا افتراضية تُحاكي زبوناً يمر، وعرضاً لزبون، وبيعاً، وتنظيفاً، واختفاءً بدون بيع.</span></button>`}
     </div>
-    <div class="row" style="margin-top:8px"><button class="btn sm" onclick="pickCamera()">اختيار كاميرا أخرى (كاميرا USB موصولة بالكمبيوتر)</button></div>
+    <div class="row" style="margin-top:8px" ${LOCKED && onBridge() ? "hidden" : ""}><button class="btn sm" onclick="pickCamera()">اختيار كاميرا أخرى (كاميرا USB موصولة بالكمبيوتر)</button></div>
     <div class="card"><h3>قبل أن تبدأ</h3><ul class="sm" style="margin:0;padding-inline-start:18px">
       <li><b>ثبّت الكاميرا</b> على حامل أو اسندها على شيء ثابت؛ أي حركة للكاميرا تربك المقارنة.</li>
       <li>اجعل العارضة واضحة وتملأ جزءاً كبيراً من الصورة، بإضاءة المحل المعتادة.</li><li><b>لا تضع أشياء قريبة جداً من العدسة</b> (مثل علبة على طرف الصورة)؛ تجعل الكاميرا تغيّر التركيز باستمرار.</li>
       <li>إذا كانت الكاميرا موبايلاً: صِله بالشاحن، واترك الصفحة مفتوحة والشاشة تعمل.</li>
       <li>لمس الشاشة أو تحريك الموبايل لا يُحسب شيلاً: يتوقف الحكم لحظات ثم تُعاد معايرة الصورة تلقائياً.</li></ul></div>`;
   const c = counts();
-  return `    <div class="row" style="margin:12px 0 8px"><b>${S.src === 'camera' ? 'الكاميرا' : 'كاميرا تجريبية'}</b><span class="xs mut" id="mstat"></span><span class="xs" id="aistat"></span><span class="sp"></span>${S.src === 'camera' ? '<button class="btn sm" onclick="flipCam()">تبديل الكاميرا</button>' : ''}<button class="btn sm dan" onclick="confirmBox('إيقاف المراقبة؟', () => stopSource())">إيقاف</button></div>
-    <div class="row" style="margin:-2px 0 8px"><button class="btn sm ${S.drawMode ? 'pri' : ''}" onclick="toggleDraw()">${S.drawMode ? '✓ إنهاء الرسم' : '✏️ رسم عارضة على الصورة'}</button>${S.drawMode ? '<span class="xs mut">الصورة مجمّدة للرسم. اسحب بإصبعك مربعاً حول العارضة ثم سمّها؛ بعدها تُعاد معايرة الصورة تلقائياً.</span>' : ''}</div>
+  return `    <div class="row" style="margin:12px 0 8px"><b>${S.src === 'camera' ? 'الكاميرا' : 'كاميرا تجريبية'}</b><span class="xs mut" id="mstat"></span><span class="xs" id="aistat"></span><span class="sp"></span>${S.src === 'camera' ? '<button class="btn sm" onclick="flipCam()">تبديل الكاميرا</button>' : ''}<button class="btn sm dan" onclick="confirmBox('إيقاف المراقبة؟', () => stopSource())" ${LOCKED ? 'hidden' : ''}>إيقاف</button></div>
+    <div class="row" style="margin:-2px 0 8px" ${LOCKED ? 'hidden' : ''}><button class="btn sm ${S.drawMode ? 'pri' : ''}" onclick="toggleDraw()">${S.drawMode ? '✓ إنهاء الرسم' : '✏️ رسم عارضة على الصورة'}</button>${S.drawMode ? '<span class="xs mut">الصورة مجمّدة للرسم. اسحب بإصبعك مربعاً حول العارضة ثم سمّها؛ بعدها تُعاد معايرة الصورة تلقائياً.</span>' : ''}</div>
     <div class="row" style="margin:-2px 0 6px;gap:6px">
       <button class="btn sm" onclick="missedForm()" title="حدث شيء ولم يلاحظه النظام">🚩 فاتني شيء</button>
-      <button class="btn sm" onclick="standSave()" title="احفظ بصمة العارضة الحالية">📸 حفظ بصمة</button>
-      <button class="btn sm" onclick="standDetect()" title="تعرّف على العارضة الحالية">🔍 تعرّف</button>
-      ${STAND.list().length ? `<button class="btn sm" onclick="standList()" title="العارضات المحفوظة">📋 (${STAND.list().length})</button>` : ''}
+      ${LOCKED ? '' : `<button class="btn sm" onclick="standSave()" title="احفظ بصمة العارضة الحالية">📸 حفظ بصمة</button>
+      <button class="btn sm" onclick="standDetect()" title="تعرّف على العارضة الحالية">🔍 تعرّف</button>`}
+      ${!LOCKED && STAND.list().length ? `<button class="btn sm" onclick="standList()" title="العارضات المحفوظة">📋 (${STAND.list().length})</button>` : ''}
     </div>
     <div class="live" id="live"><div id="abar"></div><div class="lvw"><canvas class="v" id="liveCv"></canvas><svg id="ov" viewBox="0 0 100 100" preserveAspectRatio="none"></svg><div class="lbl" id="lbl"></div>${S.drawMode ? '<canvas id="drawCv" style="position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair"></canvas>' : ''}</div>${S.drawMode ? '' : '<button class="fsb" onclick="fullLive()" title="ملء الشاشة">⛶</button>'}</div>
     ${SIMPLE ? '<div class="counts" id="counts"></div>' : ''}<div class="chips" id="chips"></div>
     ${S.zones.length && Math.max(...S.zones.map(z => z.w)) < 0.55 ? `<div class="note wa" style="margin-top:8px">📏 العارضة صغيرة في الصورة: كل علبة صارت بضع نقاط فيضعف الكشف. <b>قرّب الموبايل</b> حتى تملأ العارضة أغلب عرض الصورة، ثم احذف العارضة وارسمها من جديد.</div>` : ''}
     <div class="card feed" id="feed"></div>
-    ${!S.zones.length && !S.drawMode ? `<div class="note wa" style="margin-top:10px">المراقبة تشتغل على <b>كل الصورة</b> بدون رسم. إذا تريد تركّز على عارضة معيّنة، اضغط «✏️ رسم عارضة».</div>` : ''}
-    ${!isDemo() ? `<div class="card" style="padding:10px 14px"><div class="row" style="justify-content:space-between"><div><b class="sm">وضع الاختبار السريع</b><div class="xs mut">${isTest() ? 'مفعّل: المهلة ' + fmtGrace() + '، والتحليل كل ثانية. أطفئه قبل التشغيل الفعلي.' : 'للتجربة فقط: مهلة قصيرة جداً وتحليل كل ثانية.'}</div></div>
+    ${!LOCKED && !S.zones.length && !S.drawMode ? `<div class="note wa" style="margin-top:10px">المراقبة تشتغل على <b>كل الصورة</b> بدون رسم. إذا تريد تركّز على عارضة معيّنة، اضغط «✏️ رسم عارضة».</div>` : ''}
+    ${!isDemo() && !LOCKED ? `<div class="card" style="padding:10px 14px"><div class="row" style="justify-content:space-between"><div><b class="sm">وضع الاختبار السريع</b><div class="xs mut">${isTest() ? 'مفعّل: المهلة ' + fmtGrace() + '، والتحليل كل ثانية. أطفئه قبل التشغيل الفعلي.' : 'للتجربة فقط: مهلة قصيرة جداً وتحليل كل ثانية.'}</div></div>
       <div class="row">${isTest() ? `<select style="width:auto" onchange="S.cfg.testSec=+this.value;saveCfg();render()">${[5, 10, 15, 30].map(s => `<option value="${s}" ${+S.cfg.testSec === s ? 'selected' : ''}>${s} ثانية</option>`).join('')}</select>` : ''}<button class="sw ${isTest() ? 'on' : ''}" onclick="S.cfg.test=!S.cfg.test;saveCfg();render()"></button></div></div>
       <div class="row" style="justify-content:space-between;margin-top:10px"><div><b class="sm">دقة عالية للقطع الصغيرة</b><div class="xs mut">علكة، شاحن، إكسسوارات صغيرة. ارسم المربع ضيقاً حول مكانها.</div></div><button class="sw ${S.cfg.fine ? 'on' : ''}" onclick="S.cfg.fine=!S.cfg.fine;saveCfg();render()"></button></div>
       <div class="row" style="justify-content:space-between;margin-top:10px"><div><b class="sm">إظهار ما يراه النظام</b><div class="xs mut">يلوّن المربعات الصغيرة التي تغيّرت داخل العارضة ويعرض حالة كل عارضة.</div></div><button class="sw ${S.cfg.debug ? 'on' : ''}" onclick="S.cfg.debug=!S.cfg.debug;saveCfg();render()"></button></div>
@@ -2036,7 +2039,7 @@ function mountDraw(){
     if(r.w > 0.03 && r.h > 0.03 && SIMPLE){ // رسم مباشر بلا نموذج: العارضة تُحفظ فوراً وتبدأ مراقبتها
       S.zones = S.zones.filter(z => !z.auto); S.zones.push(Object.assign({ id: rid(), name: 'عارضة ' + (S.zones.length + 1), section: '' }, r)); saveZones(); S.drawMode = false; S.freeze = null; S.touchAt = now(); render(); toast('تم حفظ العارضة، والمراقبة تعمل عليها الآن'); }
     else if(r.w > 0.03 && r.h > 0.03){ window._afterZone = () => { S.drawMode = false; S.freeze = null; S.touchAt = now(); render(); }; zoneForm(null, r); }
-    else if(SIMPLE){ const z = S.zones.find(z => r.x >= z.x && r.x <= z.x + z.w && r.y >= z.y && r.y <= z.y + z.h); if(z) confirmBox('حذف هذه العارضة؟', () => { S.zones = S.zones.filter(x => x.id !== z.id); saveZones(); render(); }); }
+    else if(SIMPLE && !LOCKED){ const z = S.zones.find(z => r.x >= z.x && r.x <= z.x + z.w && r.y >= z.y && r.y <= z.y + z.h); if(z) confirmBox('حذف هذه العارضة؟', () => { S.zones = S.zones.filter(x => x.id !== z.id); saveZones(); render(); }); }
     else { const z = S.zones.find(z => r.x >= z.x && r.x <= z.x + z.w && r.y >= z.y && r.y <= z.y + z.h); if(z) zoneForm(z.id); } };
 }
 function updMon(){
@@ -2063,7 +2066,7 @@ function updMon(){
     const pe = ev.filter(e => e.status === 'pending').sort((a, b) => a.deadline - b.deadline)[0], left = pe ? Math.max(0, Math.ceil(pe.deadline - t)) : 0;
     const dg = S.diag[z.id] || {}, dtx = { ok: '<b style="color:var(--ok)">تراقب ✓</b>' + (S.cfg.debug && dg.changed ? ' (تغيّر ' + Math.round(dg.changed * 100) + '%)' : ''), motion: '<b style="color:var(--wa)">تنتظر: حركة</b>', hand: '<b style="color:var(--inf)">تنتظر: يد</b>', person: '<b style="color:var(--inf)">تنتظر: شخص</b>', camera: '<b style="color:var(--da)">الكاميرا تتحرك</b>', confirm: '<b style="color:var(--wa)">تغيّر كبير… جارٍ التأكد</b>', touch: '<b style="color:var(--inf)">لمس الشاشة… انتظار</b>', settle: '<b style="color:var(--inf)">جارٍ التثبيت…</b>', blind: '<b style="color:var(--da)">الكاميرا مغطاة أو مظلمة</b>' }[dg.state] || '<span class="mut">بانتظار الصورة…</span>';
     return `<span class="chip ${inc ? 'i' : pen ? 'p' : cl ? 'c' : ''}">${esc(z.name)} · ${dtx}${inc ? ` · <b style="color:var(--da)">${inc} تنبيه</b>` : ''}${pen ? ` · ${pen} ضمن المهلة (${left < 120 ? left + ' ث' : Math.ceil(left / 60) + ' د'})` : ''}${cl ? ' · تنظيف جارٍ' : ''}${interToday(z.id) ? ' · ' + interToday(z.id) + ' تفاعل اليوم' : ''}
-      <button class="btn sm" onclick="startCleaning('${z.id}');toast('لن تُعدّ «${esc(z.name)}» حالة اختفاء لمدة ${cleanMin()} دقيقة')">تنظيف/عرض</button></span>`; }).join('');
+      ${LOCKED ? '' : `<button class="btn sm" onclick="startCleaning('${z.id}');toast('لن تُعدّ «${esc(z.name)}» حالة اختفاء لمدة ${cleanMin()} دقيقة')">تنظيف/عرض</button>`}</span>`; }).join('');
 }
 /* ----- التنبيهات على شاشة المراقبة نفسها ----- */
 const ALERT_T = e => e.kind === 'tamper' ? '🚫 عبث بالكاميرا' : e.kind === 'conceal' ? '👁 اشتباه إخفاء' : e.kind === 'night' ? '🌙 نقص بعد الدوام' : '⚠️ اختفاء بلا بيع';
@@ -2394,7 +2397,7 @@ function evCard(e){
     <div class="sm mut">${esc(z.section || '')} · ${tm(e.t_start)} (${ago(e.t_start)})${left !== null ? ' · تنتهي المهلة خلال ' + (left < 120 ? left + ' ث' : Math.round(left / 60) + ' د') : ''}</div>
     ${e.note ? `<div class="sm" style="margin-top:4px">${esc(e.note)}</div>` : ''}${aiLine(e)}<div class="row" style="margin-top:8px;gap:6px">${teachBtns(e, 'btn sm')}</div>${e.resolved_by ? `<div class="xs mut">عالجها: ${esc(e.resolved_by)}</div>` : ''}
     ${''/* مبسّط: «✓ صحيح» على التنبيه = سرقة مؤكدة وتنسكر، «✗ خطأ» = خطأ بالكشف وتنسكر. أزرار البيع/المبرر انشالت بطلب الشركة */}
-    ${e.status === 'pending' ? `<div class="row" style="margin-top:10px"><button class="btn sm ok" onclick="addSale('${e.zone}',1,'','يدوي');toast('سُجّل البيع')">تسجيل بيع لهذه العارضة</button><button class="btn sm" onclick="startCleaning('${e.zone}');toast('مُدّدت المهلة')">تنظيف/عرض (تمديد)</button></div>` : ''}</div></div>`;
+    ${e.status === 'pending' && !LOCKED ? `<div class="row" style="margin-top:10px"><button class="btn sm ok" onclick="addSale('${e.zone}',1,'','يدوي');toast('سُجّل البيع')">تسجيل بيع لهذه العارضة</button><button class="btn sm" onclick="startCleaning('${e.zone}');toast('مُدّدت المهلة')">تنظيف/عرض (تمديد)</button></div>` : ''}</div></div>`;
 }
 function zoom(src){ openModal(`<img src="${src}" style="width:100%;border-radius:10px"><div style="height:8px"></div><button class="btn w" onclick="closeModal()">إغلاق</button>`, true); }
 function resForm(id, res){
@@ -2406,6 +2409,8 @@ function pinGate(fn){ openModal(`<h2>رمز الإدارة</h2><input id="pg" ty
 
 /* ----- المناطق ----- */
 function vZones(){
+  if(LOCKED) return `<h2>العارضات</h2><div class="note sm">المراقبة تشتغل وحدها. أي تغيير بالعارضات يصير عن طريق المطوّر.</div>
+    <div class="card">${S.zones.length ? S.zones.map(z => { const d = S.diag[z.id] || {}; return `<div class="li"><b class="sp">${esc(z.name)}</b><span class="sm mut">${d.state === 'ok' ? '✓ تراقب' : S.running ? 'تنتظر' : 'متوقفة'}</span></div>`; }).join('') : '<div class="empty">المراقبة على الصورة كاملة</div>'}</div>`;
   // الوضع المبسّط: قائمة العارضات مع الحذف فقط (الرسم من شاشة المراقبة)
   if(SIMPLE) return `<h2>العارضات</h2><div class="note sm">ترسم العارضة من «المراقبة» بزر «✏️ رسم عارضة». هنا تحذفها.</div>
     <div class="card">${S.zones.map(z => `<div class="li"><b class="sp">${esc(z.name)}</b><button class="btn sm" onclick="rebaseNow('${z.id}')">📸 اعتمد الشكل الحالي</button><button class="btn sm dan" onclick="confirmBox('حذف «${esc(z.name)}»؟',()=>{S.zones=S.zones.filter(x=>x.id!=='${z.id}');saveZones();render()})">حذف</button></div>`).join('') || '<div class="empty">لا توجد عارضات. ارسمها من «المراقبة».</div>'}</div>
@@ -2498,7 +2503,7 @@ function vRep(){ // نسبة الخطأ فقط: من التنبيهات اللي
     <div class="kpi"><div class="l">آخر 30 يوم</div><div class="v">${pct(tot) === null ? '—' : pct(tot) + '%'}</div><div class="xs mut">${tot[1]} غلط من ${tot[0]} تنبيه مصنّف</div></div></div>
   <div class="card"><h3>📈 نسبة الخطأ يومياً</h3>${V.length ? `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;direction:ltr">${grid}${ticks}<path d="${path}" fill="none" stroke="#e53e3e" stroke-width="2.5" stroke-linejoin="round"/>${dots}</svg>` : '<div class="empty sm">يطلع الخط بعد ما الموظفين يصنّفون التنبيهات بـ ✓ أو ✗</div>'}
     <div class="xs mut">كل نقطة = يوم: من التنبيهات اللي صنّفها الموظف، كم بالمية طلع «✗ خطأ». كل ما ينزل الخط، النظام صار أدق.</div></div>
-  <div style="text-align:center;margin:18px 0"><a href="#" class="xs mut" onclick="go('set');return false">⚙ إعدادات متقدمة</a></div>`;
+`;
 }
 // رفوف البضاعة المتكررة: الالتقاطات مقابل المبيعات المسجّلة لنفس الرف. الفرق الكبير المستمر = بضاعة تخرج بلا بيع
 function vStockRep(since){

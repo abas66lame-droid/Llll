@@ -400,10 +400,17 @@ def wall_page():
     return ("""<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>مِرصاد · جدار الكاميرات</title>""" + css + """
 <style>.st{position:absolute;top:8px;left:8px;font-size:12px;border-radius:99px;padding:1px 9px;font-weight:700}.ok{background:var(--good);color:#06142e}.no{background:var(--bad);color:#2a0606}
 .ft{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px;background:var(--panel)}.ft b{font-size:14px}.ft small{color:var(--mut)} #wall .cam{background:var(--panel);align-self:start} #wall a.b2{white-space:nowrap;flex:none} #wall img[data-bad]{visibility:hidden}
+.sv,#fs{padding:4px 12px;font-size:13px}.sv.on{background:var(--cyan);color:#06142e}
+#split{display:grid;gap:6px;background:#000;padding:6px;border-radius:12px}#split .t{position:relative;border:4px solid #5b6577;border-radius:8px;overflow:hidden;background:#000;aspect-ratio:16/9}
+#split .t img{width:100%;height:100%;object-fit:contain;display:block}#split .t b{position:absolute;bottom:6px;right:8px;background:#000a;color:#fff;font-size:13px;border-radius:6px;padding:1px 8px}
+#split .t.a-green{border-color:#22c55e}#split .t.a-yellow{border-color:#f5c518}#split .t.a-red{border-color:#ef4444;animation:blink 1s infinite}
+#split:fullscreen{padding:4px;align-content:center}
 #wall .cam{border:4px solid #5b6577;transition:border-color .3s}#wall .cam.a-green{border-color:#22c55e}#wall .cam.a-yellow{border-color:#f5c518}#wall .cam.a-red{border-color:#ef4444;animation:blink 1s infinite}
 @keyframes blink{50%{border-color:#7f1d1d}}.lg{display:flex;gap:12px;flex-wrap:wrap;font-size:12.5px;margin:6px 0}.lg i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-inline-end:4px;vertical-align:-1px}</style></head><body><main>
 <div class="hd">""" + logo + """<div class="t"><b>جدار الكاميرات</b><span id="sum">…</span></div></div>
 <div class="lg"><span><i style="background:#22c55e"></i>تراقب، كل شي تمام</span><span><i style="background:#f5c518"></i>حالة شيل ضمن المهلة</span><span><i style="background:#ef4444"></i>تنبيه مفتوح</span><span><i style="background:#5b6577"></i>مو مفتوحة بمِرصاد</span></div>
+<div class="lg" style="gap:8px"><b style="margin-inline-end:6px">📺 شاشة مقسّمة:</b><button type="button" class="b2 sv" data-n="0">صور</button><button type="button" class="b2 sv" data-n="1">1</button><button type="button" class="b2 sv" data-n="4">4</button><button type="button" class="b2 sv" data-n="9">9</button><button type="button" class="b2 sv" data-n="16">16</button><button type="button" class="b2" id="fs">⛶ ملء الشاشة</button><span id="pg" class="small"></span></div>
+<div id="split" style="display:none"></div>
 <div id="wall" class="grid"></div>
 <div class="card" style="margin-top:6px"><h2>🔔 حالات كل الكاميرات (اليوم)</h2><div id="cs" class="small">…</div></div><div class="small"><a href="/setup">إضافة أو تعديل الكاميرات</a> · <a href="/app">فتح مِرصاد</a></div></main>
 <script>
@@ -422,7 +429,19 @@ const E=t=>String(t||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;
 async function cases(){ let L=[]; try{ L=(await (await fetch('/cases?days=1',{cache:'no-store'})).json()).cases||[]; }catch(e){}
   const o={incident:0,pending:1}; L.sort((a,b)=>((o[a.status]??2)-(o[b.status]??2))||b.t_start-a.t_start);
   document.getElementById('cs').innerHTML=L.length?L.slice(0,60).map(c=>{ const s=SN[c.status]||['⚪',c.status]; return '<a href="/app#cam-'+E(c.cam)+'" target="mirsad_cam_'+E(c.cam)+'" style="display:flex;gap:10px;align-items:center;padding:6px 0;border-top:1px solid var(--line);color:var(--ink);text-decoration:none">'+(c.img?'<img src="'+c.img+'" style="width:96px;height:54px;object-fit:cover;border-radius:8px;flex:none">':'')+'<span style="flex:1"><b>'+s[0]+' '+E(KN[c.kind]||c.kind)+' · '+E(c.cam_name)+'</b><br><small>'+E(c.zone_name)+' · '+new Date(c.t_start*1000).toLocaleTimeString('ar-IQ',{hour:'2-digit',minute:'2-digit'})+' · '+s[1]+(c.truth?(c.truth==='false'?' · ✗ خطأ':' · ✓ صحيح'):'')+(c.resolved_by?' · '+E(c.resolved_by):'')+'</small></span></a>'; }).join(''):'ماكو حالات اليوم بعد.'; }
-tick(); setInterval(tick,2500); cases(); setInterval(cases,5000);
+// شاشة مقسّمة: بث حي (MJPEG) لكل كاميرا، 1/4/9/16 بالصفحة، وإذا الكاميرات أكثر تتقلّب الصفحات وحدها كل 20 ثانية. التنبيه الأحمر ينعرض أول
+let SPL=+(localStorage.getItem('mirsad_split')||0), page=0, CAMS=[];
+function layout(){ document.querySelectorAll('.sv').forEach(b=>b.classList.toggle('on',+b.dataset.n===SPL)); const sp=document.getElementById('split'), w=document.getElementById('wall');
+  sp.style.display=SPL?'grid':'none'; w.style.display=SPL?'none':''; if(!SPL){ sp.innerHTML=''; return; }
+  const cols=Math.sqrt(SPL), o={red:0,yellow:1,green:2,off:3}, L=CAMS.slice().sort((a,b)=>(o[(a.alert||{}).st]??3)-(o[(b.alert||{}).st]??3)), pages=Math.max(1,Math.ceil(L.length/SPL)); page%=pages;
+  const show=L.slice(page*SPL,page*SPL+SPL); sp.style.gridTemplateColumns='repeat('+cols+',1fr)'; document.getElementById('pg').textContent=pages>1?('صفحة '+(page+1)+' من '+pages):'';
+  const want=show.map(c=>c.id).join(','); if(sp.dataset.ids!==want){ sp.dataset.ids=want; sp.innerHTML=show.map(c=>'<a class="t" id="t_'+c.id+'" href="/app#cam-'+c.id+'" target="mirsad_cam_'+c.id+'"><img src="/cam/'+c.id+'.mjpg"><b></b></a>').join(''); }
+  show.forEach(c=>{ const t=document.getElementById('t_'+c.id); if(!t) return; const a=c.alert||{st:'off'}; t.className='t a-'+a.st; t.querySelector('b').textContent=(a.st==='red'?'🔴 ':a.st==='yellow'?'🟡 ':'')+c.name; }); }
+document.querySelectorAll('.sv').forEach(b=>b.onclick=()=>{ SPL=+b.dataset.n; try{localStorage.setItem('mirsad_split',SPL);}catch(e){} page=0; layout(); });
+document.getElementById('fs').onclick=()=>{ const sp=document.getElementById('split'); (SPL?sp:document.documentElement).requestFullscreen&&(SPL?sp:document.documentElement).requestFullscreen(); };
+setInterval(()=>{ if(SPL && !CAMS.some(c=>(c.alert||{}).st==='red')){ page++; layout(); } },20000);
+const tick0=tick; tick=async()=>{ try{ CAMS=(await (await fetch('/cameras.json',{cache:'no-store'})).json()).cameras||[]; }catch(e){} if(SPL){ const ok=CAMS.filter(c=>c.ok).length; document.getElementById('sum').textContent=CAMS.length?(ok+' من '+CAMS.length+' كاميرا تعمل'):''; layout(); } else await tick0(); };
+layout(); tick(); setInterval(tick,2500); cases(); setInterval(cases,5000);
 </script></body></html>""").encode()
 
 
