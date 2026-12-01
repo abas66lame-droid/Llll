@@ -437,6 +437,11 @@ def field7():
     seq = [f(items) for _ in range(24)]; cur = take(seq, f, items, items[0])[:]
     seq = seq[:-2] + [f(cur, (250, 260 + (k % 6) * 4)) for k in range(64)] + [f(cur, (250, 380)), f(cur, (250, SH - 5))] + [f(cur) for _ in range(220)]
     write_y4m('lingerclip.y4m', seq)
+    # 5) (فيديوهات حقيقية theft2 / normal3) «شخص واقف من أول صورة عند فتح الكاميرا، ولما مشى نبّه بنقص»: المرجع الأول أُخذ والشخص يغطي العلبة
+    #    — يُفترض: لا شيل ولا إضافة (ما خلف الشخص لم يُرَ أصلاً)
+    rng = np.random.default_rng(95); f = lambda it, h=None, pr=None: noisy(rng, ws(it, h, pr), 3)
+    seq = [f(B_, None, 220) for _ in range(44)] + [f(B_, None, 120), f(B_, None, 40)] + [f(B_) for _ in range(150)]
+    write_y4m('personstart.y4m', seq)
 
 
 if __name__ == '__main__':

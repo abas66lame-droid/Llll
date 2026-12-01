@@ -673,14 +673,19 @@ async function loadPose(){
   MP.poseLoading = false; refreshSoon();
 }
 // يرجع مربعات الأيادي والأشخاص (نسب 0..1) في الصورة
-function mpPeople(c){
-  if(MP.state !== 'ready') return [];
-  const t0 = performance.now(), out = [], W = c.width, H = c.height;
+// الأشخاص فقط وبلا آثار جانبية (يُستعمل أيضاً لفحص الصورة المرجعية نفسها بعد اكتمال تحميل الكاشف)
+function mpPersons(c){
+  const out = [], W = c.width, H = c.height; if(MP.state !== 'ready') return out;
   try{
     const r = MP.obj.detect(c);
     for(const d of r.detections || []){ const k = d.categories && d.categories[0], b = d.boundingBox; if(!k || !b || k.categoryName !== 'person') continue;
       out.push({ kind: 'شخص', x: b.originX / W, y: b.originY / H, w: b.width / W, h: b.height / H }); }
   }catch(e){}
+  return out;
+}
+function mpPeople(c){
+  if(MP.state !== 'ready') return [];
+  const t0 = performance.now(), out = mpPersons(c);
   if(MP.hand){
     try{
       const r = MP.hand.recognize ? MP.hand.recognize(c) : MP.hand.detect(c);
@@ -817,15 +822,30 @@ function loop(){
 const ENG = {
   base: null, prev: null, baseCv: null, zst: {},
   camMove: 0, camBump: 0, settle: 0, hb: null, blindSince: 0, blindEv: null,
-  reset(){ this.blind = []; this.base = null; this.prev = null; this.baseCv = null; this.zst = {}; this.camMove = 0; this.camBump = 0; this.settle = 0; this.hb = null; this.blindSince = 0; this.blindEv = null; S.moving = {}; S.diag = {}; S.camState = 'ok'; },
+  reset(){ this.blind = []; this.base = null; this.prev = null; this.baseCv = null; this.zst = {}; this.camMove = 0; this.camBump = 0; this.settle = 0; this.hb = null; this.blindSince = 0; this.blindEv = null; this.chkCv = null; S.moving = {}; S.diag = {}; S.camState = 'ok'; },
   rebaseAll(F, c, ppl){ this.base = DET.clone(F); this.baseCv.getContext('2d').drawImage(c, 0, 0); this.zst = {}; this.hb = DET.health(F);
-    // الأشخاص الموجودون لحظة أخذ المرجع: ما خلفهم غير معروف حتى يذهبوا (صلاحية 10 دقائق)
-    this.blind = (ppl || []).map(b => ({ x: b.x - b.w * 0.1, y: b.y - b.h * 0.1, w: b.w * 1.2, h: b.h * 1.2, t: now() })); },
-  blind: [],
-  blindHit(reg){
-    this.blind = this.blind.filter(b => now() - b.t < 600); if(!this.blind.length) return false;
+    this.blind = this.blindFrom(ppl); this.baseTaken(c); },
+  // الأشخاص الموجودون لحظة أخذ المرجع: ما خلفهم غير معروف حتى يذهبوا. يبقى المكان «محجوباً» طالما الشخص نفسه يُرى واقفاً فيه
+  // (صلاحية 10 دقائق من آخر رؤية)، وبعد أول ظهور لما خلفه بنصف دقيقة يرجع المكان مراقَباً كالعادة (حتى لا تُبتلع سرقة لاحقة فيه)
+  blind: [], chkCv: null,
+  blindFrom(ppl){ return (ppl || []).map(b => ({ x: b.x - b.w * 0.1, y: b.y - b.h * 0.1, w: b.w * 1.2, h: b.h * 1.2, t: now() })); },
+  // (فيديوهات حقيقية theft2 / normal3) المرجع أُخذ وكاشف الأشخاص لم يكتمل تحميله بعد (أول ثوانٍ بعد فتح الكاميرا): نحتفظ بنسخة
+  // من صورة المرجع ونفحصها حال جاهزية الكاشف، حتى لا يصير «شخص واقف من أول صورة ثم مشى» شيلاً
+  baseTaken(c){ this.chkCv = null; if(S.cfg.ai && !isDemo() && MP.state === 'loading'){ this.chkCv = document.createElement('canvas'); this.chkCv.width = c.width; this.chkCv.height = c.height; this.chkCv.getContext('2d').drawImage(c, 0, 0); } },
+  blindLate(){
+    const cv = this.chkCv; this.chkCv = null; if(!cv || MP.state !== 'ready') return;
+    const bp = this.blindFrom(mpPersons(cv)); if(!bp.length) return;
+    this.blind.push(...bp);
+    // حالات فُتحت قبل جاهزية الكاشف على مكان كان يغطيه شخص في المرجع: ظهور ما خلفه ليس حدثاً
+    S.events.filter(e => e.t_start >= (S.liveSince || 0) && ['removal', 'weak', 'added', 'moved', 'swap'].includes(e.kind) && ['pending', 'info'].includes(e.status) && !e.truth && e.box && this.blindHit(e.box, true))
+      .forEach(e => resolveEv(e.id, 'false', 'كان شخص واقف بهذا المكان من أول صورة، وما خلفه لم يُرَ أصلاً.', 'النظام'));
+  },
+  blindSeen(ppl){ for(const b of this.blind) if(ppl.some(p => p.kind === 'شخص' && bIoU(p, b) >= 0.4)){ b.t = now(); b.rev = 0; } },
+  blindHit(reg, peek){
+    this.blind = this.blind.filter(b => now() - b.t < 600 && !(b.rev && now() - b.rev > 30)); if(!this.blind.length) return false;
     const ix = b => Math.max(0, Math.min(reg.x + reg.w, b.x + b.w) - Math.max(reg.x, b.x)) * Math.max(0, Math.min(reg.y + reg.h, b.y + b.h) - Math.max(reg.y, b.y));
-    return this.blind.some(b => ix(b) >= 0.5 * bArea(reg));
+    const hit = this.blind.filter(b => ix(b) >= 0.5 * bArea(reg)); if(!peek) hit.forEach(b => { b.rev = b.rev || now(); });
+    return hit.length > 0;
   },
   // قبل إعادة ضبط المرجع كاملاً (بعد حركة الكاميرا): نقارن كل عارضة بالمرجع القديم بعد محاذاته بالإزاحة المقاسة،
   // حتى لا تُخفى سرقة حدثت مع حركة الموبايل (دفعه وأخذ القطعة في نفس اللحظة). نفتح فقط حالات «نقص» واضحة، ونغلق ما رجع.
@@ -862,8 +882,10 @@ const ENG = {
     let pc = null; const P = () => pc || (pc = typeof pplFn === 'function' ? (S.mpCalls = (S.mpCalls || 0) + 1, pplFn() || []) : (pplFn || []), CAMVIEW.feed(pc, c.width / Math.max(1, c.height)), pc);
     const F = DET.frameFromCanvas(c);
     if(!this.base || this.base.w !== F.w || this.base.h !== F.h){
-      S.liveSince = now(); this.hb = DET.health(F); this.base = DET.clone(F); this.prev = F; this.baseCv = document.createElement('canvas'); this.baseCv.width = c.width; this.baseCv.height = c.height; this.baseCv.getContext('2d').drawImage(c, 0, 0); return;
+      S.liveSince = now(); this.hb = DET.health(F); this.base = DET.clone(F); this.prev = F; this.baseCv = document.createElement('canvas'); this.baseCv.width = c.width; this.baseCv.height = c.height; this.baseCv.getContext('2d').drawImage(c, 0, 0);
+      this.blind = this.blindFrom(P()); this.baseTaken(c); return;
     }
+    if(this.chkCv && MP.state !== 'loading') this.blindLate();
     const sh = DET.estimateShift(this.base, F), night = isNight(), FULL = { x: 0, y: 0, w: 1, h: 1 };
     // 0) لمس الشاشة يحرّك الموبايل: نوقف الحكم حتى يثبت، ثم نعيد الضبط تلقائياً
     if(now() - (S.touchAt || 0) < 2.5){ S.camState = 'touch'; S.zones.forEach(z => S.diag[z.id] = { state: 'touch' }); this.settle = 2; this.prev = F; return; }
@@ -908,6 +930,7 @@ const ENG = {
       const [frac, cnt] = DET.motion(this.prev, F, ez);
       // كشف الأشخاص فقط إذا تحرك شيء في العارضة أو كان فيها شخص في القراءة السابقة (توفير المعالج والبطارية)
       const ppl = (frac > 0 || cnt > 0 || zs.busy || zs.still) ? P() : [];
+      if(this.blind.length && ppl.length) this.blindSeen(ppl);
       // اليد داخل العارضة تمنع الحكم دائماً؛ الشخص يمنعه فقط إذا غطّى جزءاً كبيراً منها
       const hands = ppl.filter(b => b.kind === 'يد' && ix(b, ez)), persons = ppl.filter(b => b.kind === 'شخص' && coverage(b, z) > 0.35);
       if(hands.length || ppl.some(b => b.kind === 'شخص' && ix(b, ez))) CLIP.activity(z.id); // بداية وجود شخص/يد عند العارضة: مرساة المقطع

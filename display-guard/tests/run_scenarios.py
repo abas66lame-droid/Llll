@@ -50,6 +50,9 @@ MOCK_HAND = r"""(()=>{MP.state='ready';MP.obj={detect:()=>({detections:[]})};
 # لا حالة نقص مفتوحة أو منبَّه عليها (النقل أو التدوير ليس شيلاً)
 NO_ALARM = lambda ev: not [1 for _, k, st in ev if k in ('removal', 'night') and st in ('pending', 'incident')]
 
+# لا حدث إطلاقاً على القطع (لا شيل ولا إضافة ولا نقل)
+NO_EVENT = lambda ev: not [1 for _, k, _ in ev if k in ('removal', 'night', 'weak', 'added', 'moved', 'swap', 'major')]
+
 # (اسم، فيديو، مناطق، مدة بالثواني، دالة تحقق على قائمة [اسم_المنطقة، النوع، الحالة]، كاشف وهمي)
 SCENARIOS = {
     'live':  ('live.y4m',  [{'id': 'z1', 'name': 'عارضة', 'section': '', 'x': .03, 'y': .07, 'w': .47, 'h': .38}], 45,
@@ -136,6 +139,10 @@ SCENARIOS = {
     # النموذج الوهمي هنا يعطي دائماً احتمالاً منخفضاً — يُفترض: دليل اليد يغلب ويبقى إنذاراً
     'handtake_model': ('carrytake.y4m', [ZALL], 32, lambda ev: [s for _, k, s in ev if k == 'removal'] == ['incident'] and not [1 for _, k, _ in ev if k == 'weak'], MOCK_HAND + "window.HARIS_MODEL={th:0.5,b:-6,w:[0,0,0,0,0,0,0,0,0],mu:[0,0,0,0,0,0,0,0,0],sd:[1,1,1,1,1,1,1,1,1]};"),
     'lingerclip': ('lingerclip.y4m', [ZALL], 75, lambda ev: ev and ev[0] == 'CLIPOK', MOCK_HAND),
+    # (فيديوهات حقيقية theft2 / normal3) شخص واقف من أول صورة عند فتح الكاميرا ثم يمشي (الصورة كاملة، بلا رسم): ما خلفه لم يُرَ أصلاً،
+    # فظهوره ليس شيلاً ولا إضافة. _late: كاشف الأشخاص يكتمل تحميله بعد 4 ثوانٍ من أول صورة (كما في الواقع) فيُفحص المرجع لاحقاً
+    'personstart': ('personstart.y4m', [], 46, NO_EVENT, MOCK_PERSON),
+    'personstart_late': ('personstart.y4m', [], 46, NO_EVENT, "MP.state='loading';setTimeout(()=>{" + MOCK_PERSON + "},4000);"),
 }
 
 
