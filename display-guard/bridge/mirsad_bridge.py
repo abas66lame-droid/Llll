@@ -377,6 +377,7 @@ async function aiCheck(){ let j={}; try{ j=await (await fetch('/ai/status',{cach
   const gpu=g.name?('كرت الشاشة: '+g.name+' ('+g.vram_gb+' جيجا)'):'ما لكيت كرت NVIDIA (يشتغل على المعالج بس أبطأ)';
   const I=j.inst||{};
   if(!j.ollama && I.status && !I.done){ A.innerHTML=gpu+'<br>⏳ '+I.status+' '+I.pct+'%'; B.innerHTML='<div style="height:8px;background:#0a1530;border-radius:6px;overflow:hidden"><i style="display:block;height:100%;width:'+I.pct+'%;background:var(--cyan)"></i></div>'; setTimeout(aiCheck,2000); return; }
+  if(!j.ollama && !g.name){ A.innerHTML=gpu+'<br>'+(I.error?'❌ '+I.error+'<br>':'')+'✅ <b>ما تحتاجون تسوّون شي هنا.</b> هاي الحاسبة بدون كرت شاشة قوي، فالذكاء المحلي يصير بطيء. مِرصاد يشتغل كامل بدونه (Claude يحكم بداله).'; B.innerHTML=j.win?'<details class="small"><summary>أريد أنصّبه على كل حال</summary><button type="button" class="b2" onclick="aiInstall()">⬇️ نصّب Ollama</button></details>':''; return; }
   if(!j.ollama){ A.innerHTML=gpu+'<br>'+(I.error?'❌ '+I.error+'<br>':'')+'برنامج <b>Ollama</b> (مجاني، يشغّل الذكاء على هاي الحاسبة) مو منصّب.'; B.innerHTML=j.win?'<button type="button" onclick="aiInstall()">⬇️ نصّب Ollama هنا تلقائياً</button><div class="small">ينزل وينتصب وحده (تقريباً 1 جيجا). إذا ويندوز سأل موافقة اضغط نعم.</div>':'<a href="https://ollama.com/download" target="_blank"><button type="button" class="b2">⬇️ تنزيل Ollama</button></a>'; return; }
   if(p.model && !p.done){ A.innerHTML=gpu+'<br>⏳ دا ينزل <b dir="ltr">'+p.model+'</b>: '+p.pct+'% <span dir="ltr">'+(p.status||'')+'</span>'; B.innerHTML='<div style="height:8px;background:#0a1530;border-radius:6px;overflow:hidden"><i style="display:block;height:100%;width:'+p.pct+'%;background:var(--cyan)"></i></div>'; setTimeout(aiCheck,2000); return; }
   if(p.error){ A.innerHTML=gpu+'<br>❌ '+p.error; }
@@ -463,12 +464,15 @@ def install_ollama():
             if total > 0: INST['pct'] = min(99, int(100 * n * bs / total))
         urllib.request.urlretrieve('https://ollama.com/download/OllamaSetup.exe', dst, hook)
         INST.update(status='ينصّب… (ممكن ويندوز يسأل موافقة: نعم)', pct=99)
-        subprocess.run([dst, '/VERYSILENT', '/NORESTART', '/SUPPRESSMSGBOXES'], timeout=900)
-        for _ in range(60):
-            if ollama_up(): break
-            time.sleep(2)
+        # (تجربة ميدانية) المنصّب علّك ساعة على 99%: ما ننتظره يخلص. نشغّله وننتظر Ollama نفسه يرد، بحد أقصى 10 دقايق
+        proc = subprocess.Popen([dst, '/VERYSILENT', '/NORESTART', '/SUPPRESSMSGBOXES'])
+        t0 = time.time()
+        while time.time() - t0 < 600 and not ollama_up(): time.sleep(3)
         if ollama_up(): INST.update(status='انتصب ✓', pct=100)
-        else: INST['error'] = 'انتصب بس بعده ما اشتغل. شغّلوا Ollama من قائمة ابدأ مرة وحدة'
+        else:
+            try: proc.kill()
+            except Exception: pass
+            INST['error'] = 'ما اكتمل التنصيب خلال 10 دقايق. مو ضروري: مِرصاد يشتغل بدونه. إذا تريدونه، نصّبوا OllamaSetup.exe (موجود بمجلد مِرصاد) بإيدكم'
     except Exception as e: INST['error'] = 'ما انتصب: %s' % type(e).__name__
     INST['done'] = True
 
