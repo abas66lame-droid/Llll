@@ -347,6 +347,7 @@ a{color:var(--cyan)}
 <div class="row" style="align-items:end"><label style="max-width:180px">قناة غير ظاهرة؟<input id="addch" type="number" min="1" placeholder="رقم القناة"></label><button type="button" class="b2" style="max-width:220px" onclick="addCh()">+ أضف القناة</button></div><div id="m3"></div></div>
 <div class="card" id="nvrs" style="display:__NVRS_SHOW__"><h2>أجهزة التسجيل المربوطة</h2><div class="small">__NVRS__</div>
 <button type="button" class="b2" onclick="another()">➕ أضف جهاز تسجيل ثاني</button></div>
+<div class="card"><h2>🤖 الذكاء المحلي (اختياري)</h2><div id="ai" class="small">يفحص…</div><div id="aib"></div></div>
 <div class="small"><a href="/cameras">جدار الكاميرات</a> · <a href="/app">فتح مِرصاد</a></div></main>
 <div class="bar"><div><span style="display:flex;flex-direction:column;gap:2px"><span id="cnt" class="small">ما اخترت كاميرا بعد</span><label style="flex-direction:row;align-items:center;gap:6px;font-size:13px"><input type="checkbox" id="auto" checked style="width:16px;height:16px;padding:0"> شغّل مِرصاد وحده مع تشغيل الكمبيوتر</label></span><button type="button" onclick="save()">✅ حفظ وبدء المراقبة</button></div></div>
 <script>
@@ -371,6 +372,17 @@ async function load(){ note('m2','يتصل بجهاز التسجيل…'); const
   }catch(e){ note('m2','❌ تعذّر الاتصال بالجسر',1); } }
 function camCard(ch,name,on){ return '<label class="cam'+(on?' on':'')+'"><img loading="lazy" src="/thumb?ch='+ch+'&t='+Date.now()+'" alt=""><span class="chip">قناة '+ch+'</span><span class="tick"></span><input type="checkbox" data-ch="'+ch+'"'+(on?' checked':'')+' onchange="this.closest(&quot;.cam&quot;).classList.toggle(&quot;on&quot;,this.checked);cnt()"><span class="ov"><input type="text" data-nm="'+ch+'" value="'+String(name).replace(/"/g,'&quot;')+'" onclick="event.preventDefault();event.stopPropagation();this.focus()"></span></label>'; }
 function addCh(){ const ch=parseInt($('addch').value); if(!ch) return; if(document.querySelector('[data-ch="'+ch+'"]')) return note('m3','القناة '+ch+' موجودة بالقائمة'); $('cams').insertAdjacentHTML('beforeend',camCard(ch,'كاميرا '+ch,true)); $('addch').value=''; note('m3',''); cnt(); }
+async function aiCheck(){ let j={}; try{ j=await (await fetch('/ai/status',{cache:'no-store'})).json(); }catch(e){}
+  const g=j.gpu||{}, p=j.pull||{}, A=$('ai'), B=$('aib');
+  const gpu=g.name?('كرت الشاشة: '+g.name+' ('+g.vram_gb+' جيجا)'):'ما لكيت كرت NVIDIA (يشتغل على المعالج بس أبطأ)';
+  if(!j.ollama){ A.innerHTML=gpu+'<br>❌ برنامج <b>Ollama</b> مو منصّب. نصّبوه مرة وحدة (مجاني) وارجعوا لهاي الصفحة.'; B.innerHTML='<a href="https://ollama.com/download/windows" target="_blank"><button type="button" class="b2">⬇️ تنزيل Ollama</button></a>'; return; }
+  if(p.model && !p.done){ A.innerHTML=gpu+'<br>⏳ دا ينزل <b dir="ltr">'+p.model+'</b>: '+p.pct+'% <span dir="ltr">'+(p.status||'')+'</span>'; B.innerHTML='<div style="height:8px;background:#0a1530;border-radius:6px;overflow:hidden"><i style="display:block;height:100%;width:'+p.pct+'%;background:var(--cyan)"></i></div>'; setTimeout(aiCheck,2000); return; }
+  if(p.error){ A.innerHTML=gpu+'<br>❌ '+p.error; }
+  else if(j.ok){ A.innerHTML=gpu+'<br>✅ الذكاء المحلي شغّال: <b dir="ltr">'+j.model+'</b>. كل حالة تنفحص بيه أول، مجاناً وبدون ما تطلع الصور.'; }
+  else A.innerHTML=gpu+'<br>Ollama منصّب، بس ماكو نموذج يفهم الصور بعد.';
+  if(!j.ok || (j.suggest && j.model!==j.suggest)) B.innerHTML='<button type="button" onclick="aiPull()">🤖 نزّل أقوى نموذج يناسب الكرت (<span dir="ltr">'+j.suggest+'</span>)</button><div class="small">ينزل مرة وحدة (عدة جيجات). خلّي الحاسبة على الإنترنت لحد ما يخلص.</div>'; else B.innerHTML=''; }
+async function aiPull(){ const r=await (await fetch('/ai/pull',{method:'POST',body:''})).json(); if(!r.ok) return note('m3','❌ '+r.error,1); aiCheck(); }
+aiCheck();
 async function save(){ const b=new URLSearchParams(); document.querySelectorAll('[data-ch]').forEach(x=>{ if(x.checked){ b.append('ch',x.dataset.ch); b.append('name',document.querySelector('[data-nm="'+x.dataset.ch+'"]').value); } });
   if(!b.getAll('ch').length) return note('m3','أشّر على كاميرا وحدة على الأقل',1);
   b.append('json','1'); const r=await (await fetch('/setup',{method:'POST',body:b})).json(); if($('auto')&&$('auto').checked) fetch('/autostart',{method:'POST',body:'on=1'});
@@ -422,6 +434,38 @@ def local_judge(body):
     clean = lambda t, n: re.sub(r'\s+', ' ', str(t or ''))[:n]
     return {'verdict': v.get('verdict') if v.get('verdict') in LOCAL_VERDICTS else 'unclear', 'item': clean(v.get('item'), 60), 'summary': clean(v.get('summary'), 300),
             'confidence': max(0.0, min(1.0, float(v.get('confidence') or 0))), 'risk': v.get('risk') if v.get('risk') in ('low', 'medium', 'high') else 'medium', 'model': 'local:' + model}
+
+
+# ----- تنزيل الذكاء المحلي بضغطة: نعرف كرت الشاشة، ونختار أقوى نموذج يدخل بذاكرته، وننزّله عبر Ollama مع نسبة التقدّم -----
+PULL = {'model': '', 'status': '', 'pct': 0, 'done': False, 'error': ''}
+def gpu_info():
+    try:
+        out = subprocess.run(['nvidia-smi', '--query-gpu=name,memory.total', '--format=csv,noheader,nounits'], capture_output=True, text=True, timeout=5).stdout.strip().splitlines()
+        if out: n, mem = out[0].rsplit(',', 1); return {'name': n.strip(), 'vram_gb': round(int(mem.strip()) / 1024, 1)}
+    except Exception: pass
+    return {'name': '', 'vram_gb': 0}
+def pick_model(vram):
+    """أقوى نموذج يفهم الصور ويدخل بذاكرة الكرت (أرقام تقريبية بضغط 4-بت، من البحث العميق)."""
+    if vram >= 22: return 'qwen3.5:27b'
+    if vram >= 10: return 'qwen3.5:9b'
+    if vram >= 6: return 'qwen3.5:4b'
+    return 'gemma4:e4b'   # بدون كرت مناسب: الأصغر، يشتغل على المعالج بس أبطأ
+def ollama_up():
+    try: urllib.request.urlopen(ollama_url() + '/api/tags', timeout=2); return True
+    except Exception: return False
+def pull_model(model):
+    PULL.update(model=model, status='يبدي…', pct=0, done=False, error='')
+    try:
+        r = urllib.request.urlopen(urllib.request.Request(ollama_url() + '/api/pull', data=json.dumps({'model': model, 'stream': True}).encode(), headers={'Content-Type': 'application/json'}), timeout=7200)
+        for line in r:
+            try: j = json.loads(line)
+            except Exception: continue
+            if j.get('error'): PULL.update(error=j['error'][:200]); break
+            if j.get('total'): PULL['pct'] = int(100 * (j.get('completed') or 0) / j['total'])
+            PULL['status'] = j.get('status', '')[:80]
+            if j.get('status') == 'success': PULL.update(pct=100); break
+    except Exception as e: PULL['error'] = 'ما نزل: %s' % type(e).__name__
+    PULL['done'] = True
 
 
 def cases_summary(days=1, limit=400):
@@ -510,6 +554,13 @@ class H(BaseHTTPRequestHandler):
         if o and not (o.startswith('http://127.0.0.1') or o.startswith('http://localhost')):   # لا تقبل حفظ الإعدادات من مواقع أخرى
             self.head(403, 'text/plain'); return
         route = urllib.parse.urlsplit(self.path).path.strip('/')
+        if route == 'ai/pull':   # تنزيل أقوى نموذج يناسب الكرت (أو اسم محدد)
+            q = urllib.parse.parse_qs(self.rfile.read(int(self.headers.get('Content-Length', 0) or 0)).decode('utf-8'))
+            if not ollama_up(): return self.jsend({'ok': False, 'error': 'Ollama مو منصّب أو مو شغّال'})
+            if PULL['model'] and not PULL['done']: return self.jsend({'ok': True, 'model': PULL['model']})
+            m = (q.get('model') or [''])[0].strip() or pick_model(gpu_info()['vram_gb'])
+            if not re.fullmatch(r'[\w.:/-]{2,80}', m): return self.jsend({'ok': False, 'error': 'اسم غلط'})
+            threading.Thread(target=pull_model, args=(m,), daemon=True).start(); return self.jsend({'ok': True, 'model': m})
         if route == 'ai/judge':   # حكم محلي بنموذج مفتوح المصدر (نفس شكل طلب وجواب حكم Claude)
             n = int(self.headers.get('Content-Length', 0) or 0)
             if n > 8 * 1024 * 1024: self.rfile.read(n); return self.jsend({'error': 'كبير'}, 413)
@@ -637,7 +688,8 @@ class H(BaseHTTPRequestHandler):
                     self.head(200, 'text/html; charset=utf-8'); self.wfile.write(open(fp, 'rb').read()); return
             self.head(404, 'text/plain; charset=utf-8'); self.wfile.write('ضع mirsad.html بجانب الجسر'.encode()); return
         if path == 'ai/status':
-            m, tags = local_model(); return self.jsend({'ok': bool(m), 'model': m or '', 'installed': tags[:20]})
+            m, tags = local_model(); g = gpu_info()
+            return self.jsend({'ok': bool(m), 'model': m or '', 'installed': tags[:20], 'ollama': ollama_up(), 'gpu': g, 'suggest': pick_model(g['vram_gb']), 'pull': PULL})
         if path == 'cases':   # كل حالات كل الكاميرات (من النسخة المحلية): للجدار والتقرير اليومي
             days = max(1, min(31, int((qs.get('days') or ['1'])[0] or 1) if (qs.get('days') or ['1'])[0].isdigit() else 1))
             return self.jsend({'cases': cases_summary(days)})
