@@ -25,6 +25,7 @@ Read `display-guard/PROJECT_SUMMARY.md` first (history, algorithms, thresholds, 
   - `CHROME=/usr/bin/google-chrome python3 tests/test_local_ai.py` (open-source local judge via a fake Ollama; confident AI labels; daily refit with accuracy gate)
   - `CHROME=/usr/bin/google-chrome python3 tests/test_fleet.py` (fleet learning via storage feature files, fake Supabase; Telegram alert carries the clip)
   - `CHROME=/usr/bin/google-chrome python3 tests/test_conceal_real.py` (real MediaPipe on 10 real clips in `tests/real/`, needs internet, ~9 min: concealment detector sees ≥4/5 thefts, no concealment alarm on 5 normal clips)
+  - `CHROME=/usr/bin/google-chrome python3 tests/test_conceal_judge.py` (motion suspicion → 4-frame strip to the judge → alarm only if the judge sees concealment; mocked judge)
   - `python3 tests/test_watchdog.py` (bridge watchdog: reopens frozen/closed camera tabs, survives restart, manual stop respected)
   - `CHROME=/usr/bin/google-chrome python3 tests/test_wall_colors.py` (camera wall frames: green/yellow/red; «✓ صحيح» closes the alarm → green)
   - `CHROME=/usr/bin/google-chrome python3 tests/test_video_file.py` («🎞 تجربة بفيديو»: an mp4 plays as a live camera and a take is detected)
