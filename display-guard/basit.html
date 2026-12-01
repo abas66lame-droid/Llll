@@ -1266,6 +1266,7 @@ const CLIP = { buf: [], fps: 10, pre: 8, post: 4, keep: 70, last: 0, urls: {}, W
     await this.upload(e, blob);
   },
   async upload(e, blob){
+    if(e.alerted && !e.tgClip) tgClip(e); // التنبيه سبق المقطع: نرسله هسه
     if(onBridge() && !e.clipLocal) fetch('/backup?name=' + encodeURIComponent('clip_' + e.id + (blob.type.includes('mp4') ? '.mp4' : '.webm')), { method: 'POST', body: blob }).then(r => { if(r.ok){ e.clipLocal = 1; DB.put('events', e); } }).catch(() => {});
     const U = window.SB_URL, K = window.SB_KEY; if(!U || !K) return;
     const path = 'clips/' + e.id + (blob.type.includes('mp4') ? '.mp4' : '.webm');
@@ -1641,6 +1642,25 @@ function rebaseNow(zid){
 // 1) النموذج الخاص (HARIS_MODEL) يتحدّث فوراً بخطوة تعلّم صغيرة لكل تصنيف (انحدار لوجستي متصل)، ويُحفظ على الجهاز
 // 2) لكل عارضة: 3 إنذارات خاطئة أو أكثر خلال 14 يوماً، وأكثر من ثلاثة أضعاف المؤكدة ← «حذرة» (حساسية عادية بدل الدقيقة)
 // كل تصنيف يُرفع أيضاً للخادم (sbSample) لإعادة التدريب الكاملة الأسبوعية
+// ----- تعلّم جماعي: كل حاسبة ترفع خصائص حالاتها المصنّفة (أرقام بس، بدون صور) لملف يومي بالخادم،
+// وكل يوم كل حاسبة تسحب ملفات كل الحاسبات وتعيد التدريب عليها كلها (بنفس بوابة الدقة). هيچ كل كاميرا تتعلّم من أخطاء الكاميرات الثانية -----
+const FLEET = { t: 0,
+  key(){ return 'feats/' + String(S.cfg.site || 'site').replace(/[^\w؀-ۿ-]/g, '_').slice(0, 40) + '_' + (CAM_ID || 'web') + '_' + new Date().toLocaleDateString('en-CA') + '.json'; },
+  rows(){ const t0 = new Date(); t0.setHours(0, 0, 0, 0); const M = window.HARIS_MODEL; if(!M) return [];
+    return S.events.filter(e => e.t_start >= t0 / 1000 && ['removal', 'weak', 'night'].includes(e.kind) && (e.truth === 'removal' || e.truth === 'false' || e.aiLabel))
+      .map(e => { const f = modelFeats(e, e.dbg); return f ? { id: (CAM_ID || 'web') + '-' + e.id, f: f.map(v => +(+v).toFixed(4)), y: (e.truth || e.aiLabel) === 'removal' ? 1 : 0, w: e.truth ? 1 : 0.5 } : null; }).filter(Boolean); },
+  soon(){ clearTimeout(this.t); this.t = setTimeout(() => this.push(), 30000); },
+  async push(){ const U = window.SB_URL, K = window.SB_KEY, R = this.rows(); if(!U || !K || !R.length) return false;
+    const r = await fetch(`${U}/storage/v1/object/samples/${this.key()}`, { method: 'POST', headers: { apikey: K, Authorization: 'Bearer ' + K, 'Content-Type': 'application/json', 'x-upsert': 'true' }, body: JSON.stringify(R) }).catch(() => null);
+    return !!(r && r.ok); },
+  async pull(){ const U = window.SB_URL, K = window.SB_KEY; if(!U || !K) return [];
+    const H = { apikey: K, Authorization: 'Bearer ' + K, 'Content-Type': 'application/json' };
+    const L = await (await fetch(`${U}/storage/v1/object/list/samples`, { method: 'POST', headers: H, body: JSON.stringify({ prefix: 'feats/', limit: 400, sortBy: { column: 'name', order: 'desc' } }) })).json().catch(() => []);
+    const out = {}; for(const o of (Array.isArray(L) ? L : []).slice(0, 200)){ try{ (await (await fetch(`${U}/storage/v1/object/samples/feats/${encodeURIComponent(o.name)}`, { headers: H })).json()).forEach(r => { if(r && r.id && Array.isArray(r.f)) out[r.id] = r; }); }catch(_){} }
+    return Object.values(out); }
+};
+setInterval(async () => { if(!window.HARIS_MODEL || now() - (LEARN.st.lastFleet || 0) < 86400) return; LEARN.st.lastFleet = now(); LEARN.save();
+  try{ const R = await FLEET.pull(); const r = LEARN.refit(true, R); if(r && r.took) toast('🌐 مِرصاد تعلّم من ' + r.n + ' حالة من كل الكاميرات وصار أدق', 8000); }catch(_){} }, 900000);
 setInterval(() => { try{ const r = LEARN.refit(false); if(r && r.took) toast('🧠 مِرصاد تعلّم من ' + r.n + ' حالة وصار أدق (' + Math.round(r.before * 100) + '% ← ' + Math.round(r.after * 100) + '%)', 8000); }catch(_){} }, 600000);
 const LEARN = {
   st: LS.get('haris_learn', { zones: {}, n: 0, model: null }),
@@ -1659,18 +1679,20 @@ const LEARN = {
       f.forEach((v, i) => { M.w[i] += Math.max(-0.2, Math.min(0.2, lr * g * (v - M.mu[i]) / M.sd[i])); }); M.b += Math.max(-0.2, Math.min(0.2, lr * g));
       this.st.model = { w: M.w.slice(), b: M.b }; this.st.n++; if(src === 'ai') this.st.nAi = (this.st.nAi || 0) + 1;
     }
-    this.save();
+    this.save(); FLEET.soon();
     const now_ = this.cautious(e.zone);
     if(now_ && !was) toast('تعلّم مِرصاد: إنذارات «' + zoneOf(e.zone).name + '» كثير منها خطأ، فخُففت حساسيتها تلقائياً', 6000);
     if(!now_ && was) toast('تعلّم مِرصاد: رجعت حساسية «' + zoneOf(e.zone).name + '» طبيعية بعد تأكيد سرقات فيها', 6000);
   },
   // إعادة تدريب كاملة يومية على كل الحالات المصنّفة بالجهاز (موظف + ذكاء واثق): انحدار لوجستي مربوط بالنموذج الأصلي (ما يبعد عنه كثير)،
   // والنموذج الجديد ينعتمد بس إذا صار أدق من الحالي على نفس الحالات. هيچ يتطوّر وحده بدون ما يخرب.
-  refit(force){
+  refit(force, extra){
     const M = window.HARIS_MODEL; if(!M) return null;
     if(!force && now() - (this.st.lastFit || 0) < 86400) return null;
-    const D = S.events.filter(e => ['removal', 'weak', 'night'].includes(e.kind) && (e.truth === 'removal' || e.truth === 'false' || e.aiLabel)).map(e => {
-      const f = modelFeats(e, e.dbg), y = (e.truth || e.aiLabel) === 'removal' ? 1 : 0; return f ? { x: f.map((v, i) => (v - M.mu[i]) / M.sd[i]), y, w: e.truth ? 1 : 0.5 } : null; }).filter(Boolean);
+    const mine = new Set(S.events.map(e => (CAM_ID || 'web') + '-' + e.id));
+    const X = (extra || []).filter(r => !mine.has(r.id) && r.f.length === M.w.length).map(r => ({ x: r.f.map((v, i) => (v - M.mu[i]) / M.sd[i]), y: r.y ? 1 : 0, w: +r.w || 1 }));
+    const D = X.concat(S.events.filter(e => ['removal', 'weak', 'night'].includes(e.kind) && (e.truth === 'removal' || e.truth === 'false' || e.aiLabel)).map(e => {
+      const f = modelFeats(e, e.dbg), y = (e.truth || e.aiLabel) === 'removal' ? 1 : 0; return f ? { x: f.map((v, i) => (v - M.mu[i]) / M.sd[i]), y, w: e.truth ? 1 : 0.5 } : null; }).filter(Boolean));
     this.st.lastFit = now(); this.save();
     if(D.length < 30 || !D.some(d => d.y) || !D.some(d => !d.y)) return { n: D.length, skipped: true };
     const base = this.base || (this.base = { w: M.w.slice(), b: M.b }), acc = (w, b) => D.reduce((a, d) => a + d.w * (((1 / (1 + Math.exp(-(b + d.x.reduce((s, v, i) => s + v * w[i], 0))))) >= 0.5) === !!d.y ? 1 : 0), 0) / D.reduce((a, d) => a + d.w, 0);
@@ -1727,7 +1749,7 @@ const XCAM = {
 if(XCAM.bc) XCAM.bc.onmessage = ev => XCAM.got(ev.data);
 if(CAM_ID) window.name = 'mirsad_cam_' + CAM_ID; // حتى زر «افتح» يرجع لنفس التبويب بدل ما يفتح نسخة ثانية تراقب نفس الكاميرا
 function alertEv(e){
-  XCAM.post(e);
+  XCAM.post(e); e.alerted = 1; setTimeout(() => tgClip(e), 1500);
   S.alertSeq++; beep(); S.beepAt = now();
   const lv = $('#live'); if(lv){ lv.classList.remove('flash'); void lv.offsetWidth; lv.classList.add('flash'); }
   const z = zoneOf(e.zone);
@@ -1794,6 +1816,14 @@ setInterval(() => dailyReport(false), 60000);
 function notifyAll(text, img, evId){
   if(S.cfg.notify && 'Notification' in window && Notification.permission === 'granted'){ try{ new Notification('مِرصاد', { body: text }); }catch(e){} }
   tgSend(text, img, evId);
+}
+// مقطع الحالة على تليكرام (مثل Veesion: التنبيه يوصل ويّاه مقطع قصير). إذا المقطع بعده يتصنع، ينرسل أول ما يخلص
+async function tgClip(e){
+  const t = S.cfg.tgToken, c = S.cfg.tgChat, u = CLIP.urls[e.id]; if(!t || !c || !u || e.tgClip) return false;
+  try{ const b = await (await fetch(u)).blob(); if(b.size > 45e6) return false;
+    const fd = new FormData(); fd.append('chat_id', c); fd.append('caption', '🎥 مقطع الحالة: ' + zoneOf(e.zone).name + ' · ' + new Date(e.t_start * 1000).toLocaleTimeString('ar-IQ', { hour: '2-digit', minute: '2-digit' }));
+    fd.append('supports_streaming', 'true'); fd.append('video', b, 'mirsad-' + e.id + (b.type.includes('mp4') ? '.mp4' : '.webm'));
+    await fetch(`https://api.telegram.org/bot${t}/sendVideo`, { method: 'POST', body: fd, mode: 'no-cors' }); e.tgClip = 1; DB.put('events', e); return true; }catch(_){ return false; }
 }
 async function tgSend(text, dataUrl, evId){
   const t = S.cfg.tgToken, c = S.cfg.tgChat; if(!t || !c) return false;
