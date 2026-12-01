@@ -1037,6 +1037,10 @@ const ENG = {
     if(!night && isCeil() && RA_MODEL && DBG_CUR && !DBG_CUR.hand && DBG_CUR.ra !== undefined && DBG_CUR.ra < (DBG_CUR.raTh || RA_MODEL.th)){ /* يد رُصدت عند المكان = دليل أخذ قوي: لا نخفّضه */ e.kind = 'weak'; e.status = 'info'; e.t_end = t; e.note = (e.note + ' غير مؤكد: فلتر كاميرات السقف' + (DBG_CUR.vis ? ' بالرؤية' : '') + ' يرجّح أنه جزء شخص لا قطعة (' + Math.round(DBG_CUR.ra * 100) + '%).').trim(); addEvent(e); return; }
     // (الجلسة الميدانية 9) يد أخذت القطعة وخرجت حاملة/مخفية لها، والنموذج الخاص القديم خفّضها «غير مؤكد» (6%): دليل اليد القوي يغلب أي نموذج تخفيض
     const ca = DBG_CUR && DBG_CUR.carry, strongHand = !!(DBG_CUR && DBG_CUR.hand && ca && (ca.v === 'take' || ca.hide >= 0.8));
+    // (بيانات المحل الحقيقية، 119 حالة «نقص» صنّفها الموظفون 23–28/11) تغيّر صغير جداً (< 0.4% من الصورة) بدون يد وبدون شخص:
+    // 21 من 57 إنذار غلط كانت هيچ، مقابل 1 من 62 سرقة حقيقية. يتسجّل «غير مؤكد» (يبقى بالسجل ويتصنّف)، مو إنذار. بالليل وبالعارضات «دقيقة» ما يطبّق
+    const ev = !!(DBG_CUR && DBG_CUR.hand) || !!e.who || /يد|شخص/.test(e.note || '');
+    if(!night && !fineOf(z) && box.w * box.h < 0.004 && !ev){ e.kind = 'weak'; e.status = 'info'; e.t_end = t; e.note = (e.note + ' غير مؤكد: تغيّر صغير جداً بدون يد أو شخص.').trim(); addEvent(e); return; }
     const pr = night || strongHand ? null : modelP(e, DBG_CUR);
     if(pr !== null){ e.p = pr; if(pr < window.HARIS_MODEL.th){ e.kind = 'weak'; e.status = 'info'; e.t_end = t; e.note = (e.note + ' غير مؤكد: احتمال السرقة ' + Math.round(pr * 100) + '% حسب النموذج.').trim(); addEvent(e); return; } }
     addEvent(e);
