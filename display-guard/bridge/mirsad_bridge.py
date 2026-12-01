@@ -375,12 +375,15 @@ function addCh(){ const ch=parseInt($('addch').value); if(!ch) return; if(docume
 async function aiCheck(){ let j={}; try{ j=await (await fetch('/ai/status',{cache:'no-store'})).json(); }catch(e){}
   const g=j.gpu||{}, p=j.pull||{}, A=$('ai'), B=$('aib');
   const gpu=g.name?('كرت الشاشة: '+g.name+' ('+g.vram_gb+' جيجا)'):'ما لكيت كرت NVIDIA (يشتغل على المعالج بس أبطأ)';
-  if(!j.ollama){ A.innerHTML=gpu+'<br>❌ برنامج <b>Ollama</b> مو منصّب. نصّبوه مرة وحدة (مجاني) وارجعوا لهاي الصفحة.'; B.innerHTML='<a href="https://ollama.com/download/windows" target="_blank"><button type="button" class="b2">⬇️ تنزيل Ollama</button></a>'; return; }
+  const I=j.inst||{};
+  if(!j.ollama && I.status && !I.done){ A.innerHTML=gpu+'<br>⏳ '+I.status+' '+I.pct+'%'; B.innerHTML='<div style="height:8px;background:#0a1530;border-radius:6px;overflow:hidden"><i style="display:block;height:100%;width:'+I.pct+'%;background:var(--cyan)"></i></div>'; setTimeout(aiCheck,2000); return; }
+  if(!j.ollama){ A.innerHTML=gpu+'<br>'+(I.error?'❌ '+I.error+'<br>':'')+'برنامج <b>Ollama</b> (مجاني، يشغّل الذكاء على هاي الحاسبة) مو منصّب.'; B.innerHTML=j.win?'<button type="button" onclick="aiInstall()">⬇️ نصّب Ollama هنا تلقائياً</button><div class="small">ينزل وينتصب وحده (تقريباً 1 جيجا). إذا ويندوز سأل موافقة اضغط نعم.</div>':'<a href="https://ollama.com/download" target="_blank"><button type="button" class="b2">⬇️ تنزيل Ollama</button></a>'; return; }
   if(p.model && !p.done){ A.innerHTML=gpu+'<br>⏳ دا ينزل <b dir="ltr">'+p.model+'</b>: '+p.pct+'% <span dir="ltr">'+(p.status||'')+'</span>'; B.innerHTML='<div style="height:8px;background:#0a1530;border-radius:6px;overflow:hidden"><i style="display:block;height:100%;width:'+p.pct+'%;background:var(--cyan)"></i></div>'; setTimeout(aiCheck,2000); return; }
   if(p.error){ A.innerHTML=gpu+'<br>❌ '+p.error; }
   else if(j.ok){ A.innerHTML=gpu+'<br>✅ الذكاء المحلي شغّال: <b dir="ltr">'+j.model+'</b>. كل حالة تنفحص بيه أول، مجاناً وبدون ما تطلع الصور.'; }
   else A.innerHTML=gpu+'<br>Ollama منصّب، بس ماكو نموذج يفهم الصور بعد.';
   if(!j.ok || (j.suggest && j.model!==j.suggest)) B.innerHTML='<button type="button" onclick="aiPull()">🤖 نزّل أقوى نموذج يناسب الكرت (<span dir="ltr">'+j.suggest+'</span>)</button><div class="small">ينزل مرة وحدة (عدة جيجات). خلّي الحاسبة على الإنترنت لحد ما يخلص.</div>'; else B.innerHTML=''; }
+async function aiInstall(){ const r=await (await fetch('/ai/install',{method:'POST',body:''})).json(); if(!r.ok) return note('m3','❌ '+r.error,1); setTimeout(aiCheck,800); }
 async function aiPull(){ const r=await (await fetch('/ai/pull',{method:'POST',body:''})).json(); if(!r.ok) return note('m3','❌ '+r.error,1); aiCheck(); }
 aiCheck();
 async function save(){ const b=new URLSearchParams(); document.querySelectorAll('[data-ch]').forEach(x=>{ if(x.checked){ b.append('ch',x.dataset.ch); b.append('name',document.querySelector('[data-nm="'+x.dataset.ch+'"]').value); } });
@@ -450,6 +453,26 @@ def pick_model(vram):
     if vram >= 10: return 'qwen3.5:9b'
     if vram >= 6: return 'qwen3.5:4b'
     return 'gemma4:e4b'   # بدون كرت مناسب: الأصغر، يشتغل على المعالج بس أبطأ
+INST = {'status': '', 'pct': 0, 'done': False, 'error': ''}
+def install_ollama():
+    """تنصيب Ollama من داخل مِرصاد (ويندوز): ننزّل المنصّب الرسمي ونشغّله بصمت. ما يحتاج المستخدم يطلع برّا البرنامج."""
+    INST.update(status='يحمّل برنامج Ollama…', pct=0, done=False, error='')
+    try:
+        dst = os.path.join(HERE, 'OllamaSetup.exe')
+        def hook(n, bs, total):
+            if total > 0: INST['pct'] = min(99, int(100 * n * bs / total))
+        urllib.request.urlretrieve('https://ollama.com/download/OllamaSetup.exe', dst, hook)
+        INST.update(status='ينصّب… (ممكن ويندوز يسأل موافقة: نعم)', pct=99)
+        subprocess.run([dst, '/VERYSILENT', '/NORESTART', '/SUPPRESSMSGBOXES'], timeout=900)
+        for _ in range(60):
+            if ollama_up(): break
+            time.sleep(2)
+        if ollama_up(): INST.update(status='انتصب ✓', pct=100)
+        else: INST['error'] = 'انتصب بس بعده ما اشتغل. شغّلوا Ollama من قائمة ابدأ مرة وحدة'
+    except Exception as e: INST['error'] = 'ما انتصب: %s' % type(e).__name__
+    INST['done'] = True
+
+
 def ollama_up():
     try: urllib.request.urlopen(ollama_url() + '/api/tags', timeout=2); return True
     except Exception: return False
@@ -554,6 +577,12 @@ class H(BaseHTTPRequestHandler):
         if o and not (o.startswith('http://127.0.0.1') or o.startswith('http://localhost')):   # لا تقبل حفظ الإعدادات من مواقع أخرى
             self.head(403, 'text/plain'); return
         route = urllib.parse.urlsplit(self.path).path.strip('/')
+        if route == 'ai/install':   # تنصيب Ollama من داخل مِرصاد
+            self.rfile.read(int(self.headers.get('Content-Length', 0) or 0))
+            if os.name != 'nt': return self.jsend({'ok': False, 'error': 'التنصيب التلقائي لويندوز بس'})
+            if ollama_up(): return self.jsend({'ok': True, 'already': True})
+            if INST['status'] and not INST['done']: return self.jsend({'ok': True})
+            threading.Thread(target=install_ollama, daemon=True).start(); return self.jsend({'ok': True})
         if route == 'ai/pull':   # تنزيل أقوى نموذج يناسب الكرت (أو اسم محدد)
             q = urllib.parse.parse_qs(self.rfile.read(int(self.headers.get('Content-Length', 0) or 0)).decode('utf-8'))
             if not ollama_up(): return self.jsend({'ok': False, 'error': 'Ollama مو منصّب أو مو شغّال'})
@@ -689,7 +718,7 @@ class H(BaseHTTPRequestHandler):
             self.head(404, 'text/plain; charset=utf-8'); self.wfile.write('ضع mirsad.html بجانب الجسر'.encode()); return
         if path == 'ai/status':
             m, tags = local_model(); g = gpu_info()
-            return self.jsend({'ok': bool(m), 'model': m or '', 'installed': tags[:20], 'ollama': ollama_up(), 'gpu': g, 'suggest': pick_model(g['vram_gb']), 'pull': PULL})
+            return self.jsend({'ok': bool(m), 'model': m or '', 'installed': tags[:20], 'ollama': ollama_up(), 'gpu': g, 'suggest': pick_model(g['vram_gb']), 'pull': PULL, 'inst': INST, 'win': os.name == 'nt'})
         if path == 'cases':   # كل حالات كل الكاميرات (من النسخة المحلية): للجدار والتقرير اليومي
             days = max(1, min(31, int((qs.get('days') or ['1'])[0] or 1) if (qs.get('days') or ['1'])[0].isdigit() else 1))
             return self.jsend({'cases': cases_summary(days)})
