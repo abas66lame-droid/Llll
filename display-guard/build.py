@@ -20,3 +20,7 @@ open(os.path.join(here, 'haris.html'), 'w', encoding='utf-8').write(page.replace
 # النسخة المبسّطة: نفس الملف بواجهة مختصرة
 open(os.path.join(here, 'basit.html'), 'w', encoding='utf-8').write(page.replace('/*__DETECTOR__*/', det).replace('<script>', '<script>window.SIMPLE = true;</script>\n<script>', 1).replace('<title>حارس العارضات</title>', '<title>رقابة العارضة</title>'))
 print('built haris.html + basit.html')
+# موقع Cloudflare Pages (نسخة عامة بدون أي مفتاح): المجلد site/ ينشر كما هو، ويتحدّث وحده مع كل رفع
+os.makedirs(os.path.join(here, 'site'), exist_ok=True)
+open(os.path.join(here, 'site', 'index.html'), 'w', encoding='utf-8').write(page.replace('/*__DETECTOR__*/', det))
+open(os.path.join(here, 'site', '_headers'), 'w', encoding='utf-8').write('/*\n  Cache-Control: no-cache, must-revalidate\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Permissions-Policy: camera=(self), microphone=()\n')
