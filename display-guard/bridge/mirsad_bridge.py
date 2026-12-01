@@ -393,8 +393,8 @@ Reply ONLY with JSON: {"verdict": one of the verdicts, "item": short Arabic item
 "confidence": number 0..1 (probability your verdict is right), "risk": "low"|"medium"|"high"}."""
 LOCAL_VERDICTS = ['taken', 'moved', 'returned', 'added', 'rearranged', 'concealed', 'no_change', 'unclear']
 VISION_HINTS = ('vl', 'qwen3.5', 'qwen3.6', 'gemma4', 'gemma3', 'llava', 'moondream', 'minicpm-v', 'llama3.2-vision', 'granite3.2-vision', 'bakllava')
-# ترتيب التفضيل حسب البحث العميق (2026): الأقوى اللي يدخل بكرت 12–16 جيجا أول
-PREFER = ('qwen3.5:9b', 'qwen3.5', 'gemma4:12b', 'gemma4', 'qwen3-vl:8b', 'qwen3-vl', 'gemma4:e4b', 'qwen2.5vl:7b', 'qwen2.5vl')
+# ترتيب التفضيل حسب البحث العميق (2026): الأكبر والأقوى أول إذا منصّب (يحتاج كرت 24 جيجا)، وبعده اللي يدخل بكرت 12–16 جيجا
+PREFER = ('qwen3.5:27b', 'qwen3.5:35b', 'gemma4:31b', 'gemma4:26b', 'qwen3.5:9b', 'qwen3.5', 'gemma4:12b', 'gemma4', 'qwen3-vl:8b', 'qwen3-vl', 'gemma4:e4b', 'qwen2.5vl:7b', 'qwen2.5vl')
 def ollama_url(): return (CFG.get('ollama') or 'http://127.0.0.1:11434').rstrip('/')
 def local_model():
     """النموذج المطلوب بالإعدادات، وإلا أول نموذج «يشوف صور» منصّب."""
