@@ -172,6 +172,10 @@ const isCeil = () => !!S.cfg.ceilAuto;
 // كاميرا السقف تُفحص بالدقة العالية تلقائياً (القطع تظهر صغيرة من فوق)
 // التعلّم الذاتي: عارضة كثرت فيها الإنذارات الخاطئة (حسب تصنيف الموظفين) تعود للحساسية العادية تلقائياً، ما لم يخترها المشرف «دقيقة» صراحة
 const fineOf = z => z.sens === 'fine' || (z.sens !== 'normal' && (!!S.cfg.fine || isCeil()) && !(typeof LEARN !== 'undefined' && LEARN.cautious(z.id)));
+// (فحص 2026-12) حجم خلية المقارنة يتبع عرض المنطقة: «الصورة كاملة» بالوضع العادي خليتها 40 بكسل فلا ترى قطعة أصغر من ~0.4% من الصورة
+// (محاكاة: قطعة 30×20 بكسل تُكشف 0/6، وبالخلايا الدقيقة 6/6). لذلك الصورة الكاملة تُقارن دائماً بالخلايا الدقيقة؛ والحذر باقٍ في القرار:
+// التغيّر الصغير جداً بلا يد أو شخص يبقى «غير مؤكد» إلا إذا كانت المنطقة دقيقة فعلاً (fineOf)
+const fineDet = z => fineOf(z) || !!z.auto;
 const MOVE_SIM = 0.8; // حد تطابق بصمة القطعة لاعتبار الشيل «نقلاً»
 const PUT = 0.25; // قطبية التغيّر: فوقها = وُضع شيء بوضوح، وتحت سالبها = أُخذ شيء بوضوح
 const MOVE_SIM_HAND = 0.6;
@@ -428,17 +432,25 @@ const ENG = {
   baseTaken(c){ this.chkCv = null; if(S.cfg.ai && !isDemo() && MP.state === 'loading'){ this.chkCv = document.createElement('canvas'); this.chkCv.width = c.width; this.chkCv.height = c.height; this.chkCv.getContext('2d').drawImage(c, 0, 0); } },
   blindLate(){
     const cv = this.chkCv; this.chkCv = null; if(!cv || MP.state !== 'ready') return;
-    const bp = this.blindFrom(mpPersons(cv)); if(!bp.length) return;
-    this.blind.push(...bp);
-    // حالات فُتحت قبل جاهزية الكاشف على مكان كان يغطيه شخص في المرجع: ظهور ما خلفه ليس حدثاً
-    S.events.filter(e => e.t_start >= (S.liveSince || 0) && ['removal', 'weak', 'added', 'moved', 'swap'].includes(e.kind) && ['pending', 'info'].includes(e.status) && !e.truth && e.box && this.blindHit(e.box, true))
-      .forEach(e => resolveEv(e.id, 'false', 'كان شخص واقف بهذا المكان من أول صورة، وما خلفه لم يُرَ أصلاً.', 'النظام'));
+    // من كان في صورة المرجع الأولى، ومن هو «مخبوز» في المرجع الحالي (دخل ووقف أثناء تحميل الكاشف)
+    const first = this.blindFrom(mpPersons(cv)), inBase = mpPersons(this.baseCv);
+    first.forEach(b => { if(!inBase.some(p => bIoU(p, b) >= 0.4)) b.rev = now(); });   // غادر والمرجع أُعيد ضبطه بعده: يبقى ذيل نصف دقيقة فقط
+    const boxes = first.concat(this.blindFrom(inBase.filter(p => !first.some(b => bIoU(p, b) >= 0.4)))); if(!boxes.length) return;
+    this.blind.push(...boxes);
+    // حالات فُتحت قبل جاهزية الكاشف على مكان شخص (ظهور ما خلفه، أو وقوفه نفسه): ليست حدثاً على قطعة
+    const inBox = r => boxes.some(b => Math.max(0, Math.min(r.x + r.w, b.x + b.w) - Math.max(r.x, b.x)) * Math.max(0, Math.min(r.y + r.h, b.y + b.h) - Math.max(r.y, b.y)) >= 0.5 * bArea(r));
+    S.events.filter(e => e.t_start >= (S.liveSince || 0) && ['removal', 'weak', 'added', 'moved', 'swap'].includes(e.kind) && ['pending', 'info'].includes(e.status) && !e.truth && e.box && inBox(e.box))
+      .forEach(e => resolveEv(e.id, 'false', 'كان شخص واقف بهذا المكان عند فتح الكاميرا، وما خلفه لم يُرَ أصلاً.', 'النظام'));
   },
-  blindSeen(ppl){ for(const b of this.blind) if(ppl.some(p => p.kind === 'شخص' && bIoU(p, b) >= 0.4)){ b.t = now(); b.rev = 0; } },
-  blindHit(reg, peek){
-    this.blind = this.blind.filter(b => now() - b.t < 600 && !(b.rev && now() - b.rev > 30)); if(!this.blind.length) return false;
+  // (مراجعة 2026-12) انتهاء الصلاحية يُطبَّق قبل أي استعمال: 10 دقائق من آخر رؤية للشخص نفسه، أو نصف دقيقة بعد أول ظهور لما خلفه
+  // (وبعد أن تُحكم كل عارضة يتقاطع معها المكان). كان التجديد يُحيي مكاناً منتهياً فيبتلع سرقة لاحقة عند نفس الموقف
+  blindPurge(){ const t = now(); this.blind = this.blind.filter(b => t - b.t < 600 && !(b.rev && t - b.rev > 30 && S.zones.every(z => z.mode === 'stock' || DET.overlap(z, b) <= 0 || ((this.zst[z.id] || {}).judged || 0) > b.rev))); },
+  // الشخص نفسه ما زال واقفاً في مكانه: نمدّد. بعد أول ظهور لما خلفه لا تمديد (المرجع صار معروفاً هناك)
+  blindSeen(ppl){ this.blindPurge(); const t = now(); for(const b of this.blind) if(!b.rev && ppl.some(p => p.kind === 'شخص' && bIoU(p, b) >= 0.4)) b.t = t; },
+  blindHit(reg){
+    this.blindPurge(); if(!this.blind.length) return false;
     const ix = b => Math.max(0, Math.min(reg.x + reg.w, b.x + b.w) - Math.max(reg.x, b.x)) * Math.max(0, Math.min(reg.y + reg.h, b.y + b.h) - Math.max(reg.y, b.y));
-    const hit = this.blind.filter(b => ix(b) >= 0.5 * bArea(reg)); if(!peek) hit.forEach(b => { b.rev = b.rev || now(); });
+    const hit = this.blind.filter(b => ix(b) >= 0.5 * bArea(reg)); hit.forEach(b => { b.rev = b.rev || now(); });
     return hit.length > 0;
   },
   // قبل إعادة ضبط المرجع كاملاً (بعد حركة الكاميرا): نقارن كل عارضة بالمرجع القديم بعد محاذاته بالإزاحة المقاسة،
@@ -455,7 +467,7 @@ const ENG = {
     // نفس قرار المراقبة العادي (يد، نقل، إضافة، شيل) على المرجع بعد مطابقته — حتى لا يضيع نقلٌ أو إضافة حدثا أثناء حركة الكاميرا أو لمس الشاشة
     const old = this.base, cands = [], before = S.events.length; this.base = B;
     for(const z of S.zones){
-      const r = DET.compareZone(B, F, z, [0, 0], { fine: fineOf(z) });
+      const r = DET.compareZone(B, F, z, [0, 0], { fine: fineDet(z) });
       if(r.changed > 0.5) continue; // تغيّر شامل للعارضة بعد الحركة: لا نستطيع الحكم بثقة
       const opened = S.events.filter(e => e.zone === z.id && e.kind !== 'conceal' && (e.status === 'pending' || e.status === 'incident'));
       for(const cd of mergeCands(mergeNear(r.regions, 0.04).map(reg => this.cand(z, reg, F, [0, 0], now() - 60)), reg => this.cand(z, reg, F, [0, 0], now() - 60))){
@@ -480,6 +492,7 @@ const ENG = {
       this.blind = this.blindFrom(P()); this.baseTaken(c); return;
     }
     if(this.chkCv && MP.state !== 'loading') this.blindLate();
+    if(this.blind.length) this.blindPurge();
     const sh = DET.estimateShift(this.base, F), night = isNight(), FULL = { x: 0, y: 0, w: 1, h: 1 };
     // 0) لمس الشاشة يحرّك الموبايل: نوقف الحكم حتى يثبت، ثم نعيد الضبط تلقائياً
     if(now() - (S.touchAt || 0) < 2.5){ S.camState = 'touch'; S.zones.forEach(z => S.diag[z.id] = { state: 'touch' }); this.settle = 2; this.prev = F; return; }
@@ -543,7 +556,7 @@ const ENG = {
       // لا نحكم والصورة ما زالت تتحرك (قطعة تستقر بعد دفعها): المقارنة تأتي تلقائياً حين تثبت
       if(frac > 0.01 || cnt >= 3){ S.moving[z.id] = true; S.diag[z.id] = { state: 'motion' }; continue; }
       S.moving[z.id] = false;
-      const r = DET.compareZone(this.base, F, z, sh, { fine: fineOf(z) });
+      const r = DET.compareZone(this.base, F, z, sh, { fine: fineDet(z) });
       S.diag[z.id] = { state: 'ok', changed: r.changed, r };
       if(r.changed > 0.5){
         // تغيّر كبير في المنطقة (قطعة تملأ أغلب المربع، أو حجب): ننتظر 3 قراءات مستقرة ثم نعامله كالمعتاد
@@ -1317,7 +1330,10 @@ const LEARN = {
   // و«كثرة الخطأ» لكاميرا كانت تنتقل لكل الكاميرات (كلها منطقتها «all»). الحل: نقرأ آخر نسخة قبل أي تعديل ونأخذ منها النموذج المشترك،
   // وحالة «كثرة الخطأ» تُحفظ لكل كاميرا لوحدها
   ok(m, M){ return !!(M && m && m.w && m.w.length === M.w.length && m.w.every(Number.isFinite) && Number.isFinite(m.b)); },
-  sync(){ const s = LS.get('haris_learn', null); if(!s || !s.zones) return; this.st = s; const M = window.HARIS_MODEL; if(this.ok(s.model, M)){ M.w = s.model.w.slice(); M.b = s.model.b; } },
+  sync(){ const s = LS.get('haris_learn', null); if(!s || !s.zones) return; this.st = s; const M = window.HARIS_MODEL; if(this.ok(s.model, M)){ M.w = s.model.w.slice(); M.b = s.model.b; } else if(M && !s.model && this.base){ M.w = this.base.w.slice(); M.b = this.base.b; } },
+  // حالات التعليم (خصائص صغيرة بلا صور) مشتركة بين كل تبويبات الكاميرات على نفس الحاسبة: التدريب اليومي في أي تبويب يرى تعليم كل الكاميرات
+  rows(){ const r = LS.get('haris_rows', []); return Array.isArray(r) ? r : []; },
+  row(e, f, y, src){ const id = (CAM_ID || 'web') + '-' + e.id, R = this.rows().filter(r => r.id !== id); R.push({ id, f, y, w: src === 'ai' ? 0.5 : 1 }); LS.set('haris_rows', R.slice(-1500)); },
   zk(zid){ return (CAM_ID ? CAM_ID + ':' : '') + zid; },
   // النموذج الأصلي المشحون هو المرساة الدائمة لإعادة التدريب (لا النموذج المتعلَّم، حتى لا ينجرف مع كل إعادة فتح)
   init(){ const M = window.HARIS_MODEL, m = this.st.model; if(M) this.base = { w: M.w.slice(), b: M.b }; if(this.ok(m, M)) window.HARIS_MODEL = Object.assign({}, M, { w: m.w.slice(), b: m.b }); },
@@ -1334,6 +1350,7 @@ const LEARN = {
       const g = y - 1 / (1 + Math.exp(-zz)), lr = src === 'ai' ? 0.04 : 0.08;
       f.forEach((v, i) => { M.w[i] += Math.max(-0.2, Math.min(0.2, lr * g * (v - M.mu[i]) / M.sd[i])); }); M.b += Math.max(-0.2, Math.min(0.2, lr * g));
       this.st.model = { w: M.w.slice(), b: M.b }; this.st.n++; if(src === 'ai') this.st.nAi = (this.st.nAi || 0) + 1;
+      this.row(e, f, y, src);
     }
     this.save(); FLEET.soon();
     const now_ = this.cautious(e.zone);
@@ -1348,11 +1365,11 @@ const LEARN = {
     this.sync();
     if(!force && now() - (this.st.lastFit || 0) < 86400) return null;
     const mine = new Set(S.events.map(e => (CAM_ID || 'web') + '-' + e.id));
-    const X = (extra || []).filter(r => !mine.has(r.id) && r.f.length === M.w.length).map(r => ({ x: r.f.map((v, i) => (v - M.mu[i]) / M.sd[i]), y: r.y ? 1 : 0, w: Math.min(1, Math.max(0.1, +r.w || 1)) })).filter(d => d.x.every(Number.isFinite));
+    const seen = new Set(), X = (extra || []).concat(this.rows()).filter(r => r && r.f && !mine.has(r.id) && !seen.has(r.id) && seen.add(r.id) && r.f.length === M.w.length).map(r => ({ x: r.f.map((v, i) => (v - M.mu[i]) / M.sd[i]), y: r.y ? 1 : 0, w: Math.min(1, Math.max(0.1, +r.w || 1)) })).filter(d => d.x.every(Number.isFinite));
     const D = X.concat(S.events.filter(e => ['removal', 'weak', 'night'].includes(e.kind) && (e.truth === 'removal' || e.truth === 'false' || e.aiLabel)).map(e => {
       const f = modelFeats(e, e.dbg), y = (e.truth || e.aiLabel) === 'removal' ? 1 : 0; return f ? { x: f.map((v, i) => (v - M.mu[i]) / M.sd[i]), y, w: e.truth ? 1 : 0.5 } : null; }).filter(d => d && d.x.every(Number.isFinite)));
+    if(D.length < 30 || !D.some(d => d.y) || !D.some(d => !d.y)) return { n: D.length, skipped: true };   // لا نحرق محاولة اليوم إذا لم تكفِ الحالات
     this.st.lastFit = now(); this.save();
-    if(D.length < 30 || !D.some(d => d.y) || !D.some(d => !d.y)) return { n: D.length, skipped: true };
     const base = this.base || (this.base = { w: M.w.slice(), b: M.b }), th = M.th || 0.5, P = (d, w, b) => 1 / (1 + Math.exp(-(b + d.x.reduce((s, v, i) => s + v * w[i], 0))));
     const fit = T => { let w = M.w.slice(), b = M.b; const lam = 0.05, lr = 0.1;
       for(let it = 0; it < 300; it++){ const gw = w.map(() => 0); let gb = 0;
@@ -1369,7 +1386,7 @@ const LEARN = {
     this.st.fits = (this.st.fits || []).concat([{ t: now(), n: D.length, before: +before.toFixed(3), after: +after.toFixed(3), took: take }]).slice(-20); this.save();
     return { n: D.length, before, after, took: take };
   },
-  reset(){ if(!(ACC.on() && ACC.role() === 'admin')) return toast('التصفير للمالك بس'); if(!confirm('أكيد تصفّر كل اللي تعلّمه النظام؟ ما يرجع')) return; this.st = { zones: {}, n: 0, model: null }; this.save(); toast('صُفّر التعلّم الذاتي، يُعاد النموذج الأصلي عند إعادة فتح الصفحة'); render(); }
+  reset(){ if(!(ACC.on() && ACC.role() === 'admin')) return toast('التصفير للمالك بس'); if(!confirm('أكيد تصفّر كل اللي تعلّمه النظام؟ ما يرجع')) return; this.st = { zones: {}, n: 0, model: null }; const M = window.HARIS_MODEL; if(M && this.base){ M.w = this.base.w.slice(); M.b = this.base.b; } LS.set('haris_rows', []); this.save(); toast('صُفّر التعلّم الذاتي ورجع النموذج الأصلي'); render(); }
 };
 function mergeCands(cs, remake){
   const cls = a => a.pol > PUT ? 1 : a.pol < -PUT ? -1 : 0, g = 0.02;

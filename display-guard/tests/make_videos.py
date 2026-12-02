@@ -390,11 +390,11 @@ def carry():
 
 # ===================== الجلسة الميدانية 7 (طريقة Veesion، كاميرا بعيدة من الأعلى) =====================
 def field7():
-    def ws(items, hand=None, person=None, marker=True):  # سطح أبيض بقطع صغيرة (كرات وعلب) كما تُرى من بعيد
+    def ws(items, hand=None, person=None, marker=True, green=True):  # سطح أبيض بقطع صغيرة (كرات وعلب) كما تُرى من بعيد
         im = Image.new('RGB', (SW, SH), (236, 238, 242)); d = ImageDraw.Draw(im)
         d.rectangle([0, 330, SW, 345], fill=(220, 222, 228))
         for k in range(7):  # صف خلفي ثابت من علب ومنتجات (كما على سطح العارضة الحقيقية)
-            x0 = 20 + k * 88; d.rectangle([x0, 20, x0 + 70, 110], fill=(250, 250, 252), outline=(190, 195, 205), width=2); d.rectangle([x0, 20, x0 + 70, 38], fill=[(30, 110, 220), (220, 60, 60), (40, 150, 60), (240, 180, 40)][k % 4]); d.ellipse([x0 + 20, 55, x0 + 50, 85], fill=(70, 75, 90))
+            x0 = 20 + k * 88; d.rectangle([x0, 20, x0 + 70, 110], fill=(250, 250, 252), outline=(190, 195, 205), width=2); d.rectangle([x0, 20, x0 + 70, 38], fill=[(30, 110, 220), (220, 60, 60), (40, 150, 60) if green else (120, 70, 160), (240, 180, 40)][k % 4]); d.ellipse([x0 + 20, 55, x0 + 50, 85], fill=(70, 75, 90))
         for kind, cx, cy in items:
             if kind == 'ball': d.ellipse([cx - 11, cy - 11, cx + 11, cy + 11], fill=(40, 70, 170)); d.ellipse([cx - 11, cy - 11, cx + 11, cy - 1], fill=(20, 20, 26))
             elif kind == 'gball': d.ellipse([cx - 11, cy - 11, cx + 11, cy + 11], fill=(25, 25, 30)); d.ellipse([cx - 7, cy - 11, cx + 7, cy - 3], fill=(40, 140, 80))
@@ -438,10 +438,19 @@ def field7():
     seq = seq[:-2] + [f(cur, (250, 260 + (k % 6) * 4)) for k in range(64)] + [f(cur, (250, 380)), f(cur, (250, SH - 5))] + [f(cur) for _ in range(220)]
     write_y4m('lingerclip.y4m', seq)
     # 5) (فيديوهات حقيقية theft2 / normal3) «شخص واقف من أول صورة عند فتح الكاميرا، ولما مشى نبّه بنقص»: المرجع الأول أُخذ والشخص يغطي العلبة
-    #    — يُفترض: لا شيل ولا إضافة (ما خلف الشخص لم يُرَ أصلاً)
-    rng = np.random.default_rng(95); f = lambda it, h=None, pr=None: noisy(rng, ws(it, h, pr), 3)
+    #    — يُفترض: لا شيل ولا إضافة (ما خلف الشخص لم يُرَ أصلاً). (green=False: علب الصف الخلفي بلا شريط أخضر، حتى لا يحسبها الكاشف الوهمي
+    #    «شخصاً» دائماً فيؤجَّل الحكم للأبد وينجح الاختبار بلا سبب)
+    rng = np.random.default_rng(95); f = lambda it, h=None, pr=None: noisy(rng, ws(it, h, pr, green=False), 3)
     seq = [f(B_, None, 220) for _ in range(44)] + [f(B_, None, 120), f(B_, None, 40)] + [f(B_) for _ in range(150)]
     write_y4m('personstart.y4m', seq)
+    # 5ب) الشخص يمشي خلال أول ثانيتين (قبل اكتمال تحميل كاشف الأشخاص): ما يُفتح في تلك الثواني يُغلق تلقائياً
+    seq = [f(B_, None, 220) for _ in range(6)] + [f(B_, None, 120), f(B_, None, 40)] + [f(B_) for _ in range(150)]
+    write_y4m('personquick.y4m', seq)
+    # 5ج) ضابط إيجابي: بعد أكثر من نصف دقيقة يقف شخص ثانٍ بنفس المكان ويأخذ العلبة البيضاء ثم يمشي — يُفترض: شيل واحد (المكان المحجوب لا يعود للحياة)
+    Bm = [B_[1]]
+    seq = ([f(B_, None, 220) for _ in range(44)] + [f(B_, None, 120), f(B_, None, 40)] + [f(B_) for _ in range(140)] + [f(B_, None, 40), f(B_, None, 120)] + [f(B_, None, 220) for _ in range(8)]
+           + [f(Bm, None, 220) for _ in range(6)] + [f(Bm, None, 120), f(Bm, None, 40)] + [f(Bm) for _ in range(72)])
+    write_y4m('persontake.y4m', seq)
 
 
 if __name__ == '__main__':

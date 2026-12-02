@@ -12,7 +12,7 @@ function makeTab(store, opt){
   const ctx = { console, Math, JSON, Date, Number, Array, Object, String, Set, Boolean, isFinite, parseFloat, encodeURIComponent,
     localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } },
     setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0, now: () => 1.8e9, toast: m => T.toasts.push(m), zoneOf: id => ({ name: id }), putEvent: () => {}, render: () => {},
-    CAM_ID: opt.cam || '', S: { events: [], cfg: { site: 's' }, zones: [{ id: 'all', auto: true }] }, ACC: { on: () => false, role: () => '' }, confirm: () => true, fetch: async () => ({ ok: false, json: async () => ({}) }) };
+    CAM_ID: opt.cam || '', S: { events: [], cfg: { site: 's' }, zones: [{ id: 'all', auto: true }] }, ACC: { on: () => !!opt.admin, role: () => 'admin' }, confirm: () => true, fetch: async () => ({ ok: false, json: async () => ({}) }) };
   ctx.window = ctx; ctx.globalThis = ctx; vm.createContext(ctx);
   vm.runInContext('const LS = { get(k, d){ try{ const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); }catch(e){ return d; } }, set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} } };', ctx);
   ctx.HARIS_MODEL = JSON.parse(JSON.stringify(opt.model)); vm.runInContext(CODE, ctx); ctx.LEARN.init();
@@ -33,6 +33,10 @@ const ev = id => ({ id, zone: 'all', kind: 'removal', status: 'incident', t_star
   t('the learned model is shared with the other tabs', Math.abs(B2.M().b - bA) < 1e-9 && Math.abs(B.M().b - bA) < 1e-9);
   const e = ev('b0'); e.truth = 'removal'; B.S.events.push(e); B.LEARN.label(e, 'removal');   // B يتعلّم فوق نموذج A، لا فوق نسخته القديمة
   t('a later label in tab B builds on tab A (n = 4)', B.LEARN.st.n === 4 && JSON.parse(store.haris_learn).zones['A:all'].fp.length === 3);
+  // زر التصفير (للمالك) يرجّع النموذج الأصلي في كل التبويبات، ولا يعيده أول تعليم لاحق في تبويب آخر
+  const AD = makeTab(store, { cam: 'A', model: M0, admin: true }); AD.LEARN.reset(); B.LEARN.sync();
+  const e2 = ev('b1'); e2.truth = 'removal'; B.S.events.push(e2); B.LEARN.label(e2, 'removal');
+  t('reset restores the shipped model in every tab', Math.abs(AD.M().b - 0.4) < 1e-9 && B.LEARN.st.n === 1 && Math.abs(B.M().b - 0.4) < 0.1, 'b after reset + 1 label = ' + B.M().b.toFixed(3) + ' (learned was ' + bA.toFixed(3) + ')');
 }
 
 // ---------- 2) بوابة إعادة التدريب ----------
@@ -54,6 +58,13 @@ function world(ship, n, T){ const E0 = evalM(ship); let took = 0, dAcc = 0, wors
     for(let i = 0; i < n; i++){ const f = rawFeat(); tab.S.events.push(toEvent('e' + i, f, rnd() < score(TRUE, f) ? 1 : 0)); }
     const r = tab.LEARN.refit(true); if(r && r.took){ took++; const E = evalM(tab.M()); dAcc += E.acc - E0.acc; worstRec = Math.min(worstRec, E.recall - E0.recall); } }
   return { accept: took / T, gain: took ? dAcc / took : 0, worstRec }; }
+// تبويب كاميرا بلا تعليم يدقّ مؤقّته أولاً: لا يحرق تدريب اليوم، والتبويب الآخر (120 تعليماً) يتدرّب، وأي تبويب يرى تعليم كل الكاميرات
+{ const store = {}, BAD = Object.assign({}, TRUE, { w: TRUE.w.map((v, i) => i < 3 ? -v : v) }), A = makeTab(store, { cam: 'A', model: BAD }), B = makeTab(store, { cam: 'B', model: BAD });
+  const r0 = B.LEARN.refit(false);
+  for(let i = 0; i < 120; i++){ const f = rawFeat(), e = toEvent('e' + i, f, rnd() < score(TRUE, f) ? 1 : 0); A.S.events.push(e); A.LEARN.label(e, e.truth); }
+  const rB = B.LEARN.refit(false), rA = A.LEARN.refit(false);
+  t('a tab without labels does not burn the daily refit, and it sees the other camera\'s labels', r0 && r0.skipped && rB && !rB.skipped && rB.n >= 120 && rA === null, 'empty tab first: ' + JSON.stringify(r0) + ' -> then n=' + (rB && rB.n) + ' took=' + (rB && rB.took));
+}
 const NUL = world(TRUE, 60, 120);                                                   // النموذج المشحون هو الصحيح: أي تدريب مقبول = تعلّم ضجيج
 t('noise is rarely accepted (model already right, 60 labels)', NUL.accept <= 0.25, 'accepted ' + Math.round(NUL.accept * 100) + '% (old gate: 83%)');
 const ZERO = world(Object.assign({}, TRUE, { w: TRUE.w.map(() => 0), b: 0 }), 60, 80); // نموذج ينبّه على كل شيء: البوابة القديمة قبلت 100% وخسرت ثلث السرقات

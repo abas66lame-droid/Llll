@@ -296,6 +296,9 @@ const DET = (() => {
     const W = F.w, H = F.h, x0 = Math.max(0, Math.floor(z.x * W)), y0 = Math.max(0, Math.floor(z.y * H));
     const x1 = Math.min(W, Math.round((z.x + z.w) * W) + 1), y1 = Math.min(H, Math.round((z.y + z.h) * H) + 1);
     for(let y = y0; y < y1; y++){ const a = y * W + x0, b = y * W + x1; for(const k of ['g', 'ca', 'cb', 'G']) base[k].set(F[k].subarray(a, b), a); }
+    // (فحص 2026-12) الصورة التكاملية I كانت تبقى قديمة بعد إعادة ضبط العارضة، فيبقى motion(base, F) يرى فروقاً وهمية تتراكم مع كل تغيّر
+    // حقيقي خلال اليوم حتى يُظنّ أن الكاميرا تحركت. نعيد بناءها من أول سطر تغيّر (نحو 5 مللي ثانية)
+    const W1 = W + 1; for(let y = y0; y < H; y++){ let row = 0; for(let x = 0; x < W; x++){ row += base.g[y * W + x]; base.I[(y + 1) * W1 + x + 1] = base.I[y * W1 + x + 1] + row; } }
     return [x0, y0, x1 - x0, y1 - y0];
   }
   // تحقق بنيوي خشن: نقارن متوسطات مربعات كبيرة داخل المنطقة. تغيّر التركيز (ضبابية) أو تقريب العدسة البسيط لا يغيّر البنية الخشنة،

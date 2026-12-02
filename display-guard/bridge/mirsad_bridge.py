@@ -234,6 +234,7 @@ class Cam:
             if not self.alive: return
             try:
                 p = self.proc = subprocess.Popen(self.cmd(), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                if not self.alive: p.kill()   # stop() وصل أثناء إنشاء العملية: لا نترك ffmpeg يتيماً
                 tail = collections.deque(maxlen=30)
                 threading.Thread(target=self.drain, args=(p, tail), daemon=True).start()
                 threading.Thread(target=self.guard, args=(p, time.time()), daemon=True).start()
@@ -452,7 +453,12 @@ def local_judge(body):
     if not model: return None
     ctx = body.get('ctx') or {}; ims = (body.get('images') or [])[:4]
     labels = {'before': 'scene before the change (box marks the place)', 'after': 'scene after', 'compare': 'close-up: right = before, left = after', 'hand': 'moment a hand/person was at the display', 'dest': 'where the item may have moved'}
+    seq = bool(ctx.get('seq'))   # اشتباه إخفاء: صورة «hand» شريط لقطات متتالية (التعليمات تُبنى هنا كما في خادم Claude)
+    if seq: labels['hand'] = 'ONE image that is a strip of consecutive frames, numbered left to right, of the same person over about 4 seconds (a motion model suspected the person is hiding an item)'
     txt = 'Detector guess: %s. Zone: %s. Hand seen: %s. Note: %s\nImages in order: %s' % (ctx.get('guess', ''), ctx.get('zone', ''), ctx.get('hand', ''), str(ctx.get('note', ''))[:300], '; '.join('%d) %s' % (i + 1, labels.get(im.get('label'), im.get('label'))) for i, im in enumerate(ims)))
+    if seq: txt += ('\nRead the strip as a time sequence. Answer concealed if an item is visible in the person\'s hand and then the hand is at a pocket, bag or inside clothing and the item is no longer visible afterwards '
+                    '(even if the exact moment is not captured). Answer no_change for ordinary movement: holding or examining an item that stays visible, putting it back on the shelf, walking, or no item in the hand at all. '
+                    'If the frames are not enough to decide, answer unclear.')
     schema = {'type': 'object', 'required': ['verdict', 'item', 'summary', 'confidence', 'risk'], 'properties': {'verdict': {'type': 'string', 'enum': LOCAL_VERDICTS}, 'item': {'type': 'string'}, 'summary': {'type': 'string'}, 'confidence': {'type': 'number'}, 'risk': {'type': 'string', 'enum': ['low', 'medium', 'high']}}}
     req = {'model': model, 'stream': False, 'think': False, 'format': schema, 'options': {'temperature': 0},   # بدون «تفكير»: أسرع بكثير
            'messages': [{'role': 'system', 'content': LOCAL_SYSTEM}, {'role': 'user', 'content': txt, 'images': [im.get('data', '') for im in ims]}]}

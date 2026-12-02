@@ -18,7 +18,7 @@ class Fake(BaseHTTPRequestHandler):
             self.send_response(200); self.send_header('Content-Type', 'application/x-ndjson'); self.end_headers()
             for c in (0, 50, 100): self.wfile.write((json.dumps({'status': 'pulling', 'total': 100, 'completed': c}) + '\n').encode()); self.wfile.flush(); time.sleep(0.2)
             self.wfile.write(b'{"status":"success"}\n'); PULLED.append(req.get('model')); return
-        SEEN.append({'model': req['model'], 'images': len(req['messages'][1].get('images', [])), 'fmt': req.get('format')})
+        SEEN.append({'model': req['model'], 'images': len(req['messages'][1].get('images', [])), 'fmt': req.get('format'), 'txt': req['messages'][1].get('content', '')})
         self._j({'message': {'role': 'assistant', 'content': json.dumps({'verdict': 'no_change', 'item': '', 'summary': 'مرور شخص بدون أخذ شي', 'confidence': 0.92, 'risk': 'low'})}})
 async def main():
     srv = ThreadingHTTPServer(('127.0.0.1', OL), Fake); threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -44,6 +44,10 @@ async def main():
             await pg.evaluate("""() => { const c = document.createElement('canvas'); c.width = 64; c.height = 36; const im = c.toDataURL('image/jpeg');
               const e = { id: 'L1', zone: (S.zones[0] || {}).id, kind: 'removal', status: 'pending', t_start: now(), box: { x: .2, y: .2, w: .1, h: .1 }, img_b: im, img_a: im, img_c: im }; S.events.unshift(e); JUDGE.ask(e); }""")
             await pg.wait_for_timeout(3000)
+            # اشتباه إخفاء (شريط لقطات): التعليمات تُبنى في الجسر للنموذج المحلي كما تُبنى في خادم Claude
+            await pg.evaluate("""() => { const c = document.createElement('canvas'); c.width = 64; c.height = 36; const im = c.toDataURL('image/jpeg');
+              const e = { id: 'L2', zone: (S.zones[0] || {}).id, kind: 'conceal', status: 'info', seq: 1, t_start: now(), box: { x: .2, y: .2, w: .1, h: .1 }, note: 'اشتباه إخفاء غير مؤكد', img_b: im, img_a: im }; S.events.unshift(e); JUDGE.ask(e); }""")
+            await pg.wait_for_timeout(2500)
             res['ev'] = await pg.evaluate("(() => { const e = S.events.find(x => x.id === 'L1'); return [e.ai && e.ai.verdict, e.ai && e.ai.model, e.aiLabel || ''] })()")
             res['still'] = await pg.evaluate("S.events.find(x => x.id === 'L1').status")   # المحلي (ثقة 92%) ما يسكّر الحالة ولا يعلّم «خطأ» تحت 95%
             # التدريب اليومي: نموذج أولي «أعمى» (أوزان صفر) و60 حالة: السرقة الحقيقية pol سالب
@@ -55,6 +59,7 @@ async def main():
             await b.close()
     finally: br.terminate(); srv.shutdown()
     ok = (res['pull'] == [True, ['gemma4:31b'], 100, ''] and res['ollama'] and res['status'] == 'qwen3.5:9b' and res['ok'] and res['ev'] == ['no_change', 'local:qwen3.5:9b', ''] and res['still'] in ('pending', 'incident') and SEEN and SEEN[0]['images'] >= 2 and isinstance(SEEN[0]['fmt'], dict)
-          and res['fit']['took'] and res['fit']['after'] > res['fit']['before'] and res['fit']['again'] is None and not errs)
-    print('PASS' if ok else 'FAIL', 'local AI + self-learning', res, SEEN[:1], errs[:2]); sys.exit(0 if ok else 1)
+          and res['fit']['took'] and res['fit']['after'] > res['fit']['before'] and res['fit']['again'] is None and not errs
+          and any('strip of consecutive frames' in x['txt'] and 'time sequence' in x['txt'] for x in SEEN) and 'time sequence' not in SEEN[0]['txt'])
+    print('PASS' if ok else 'FAIL', 'local AI + self-learning', res, [{k: v for k, v in x.items() if k != 'txt'} for x in SEEN[:1]], errs[:2]); sys.exit(0 if ok else 1)
 asyncio.run(main())

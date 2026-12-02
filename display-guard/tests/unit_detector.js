@@ -17,6 +17,14 @@ for(const fine of [false, true]) for(const [nm, f, nz] of [['wood', wood, 5], ['
   t(`${nm} ${fine ? 'fine' : 'normal'}: no false regions under noise/exposure`, fp === 0);
   t(`${nm} ${fine ? 'fine' : 'normal'}: small item removal detected`, r.regions.some(g => g.type === 'rem'));
 }
+// إعادة ضبط العارضة تحدّث الصورة التكاملية أيضاً: بعدها لا فرق بين المرجع والصورة الحالية (كانت تبقى فروق وهمية تتراكم طول اليوم)
+{
+  const FULL = { x: 0, y: 0, w: 1, h: 1 }, big = on => (x, y) => (on && x >= 400 && x < 620 && y >= 300 && y < 460) ? [60 + 40 * Math.sin(x / 5), 90, 160] : wood(false)(x, y);
+  const A = scene(big(true), 4, 1), B = scene(big(false), 4, 1), base = D.clone(A), before = D.motion(base, B, FULL)[0];
+  D.rebase(base, B, { x: 0.01, y: 0.01, w: 0.98, h: 0.98 });
+  const after = D.motion(base, B, FULL)[0];
+  t(`rebase refreshes the integral image (global difference ${before.toFixed(3)} -> ${after.toFixed(3)})`, before > 0.03 && after < 0.005);
+}
 // حركة الكاميرا: تقدير التحويل الأفيني (إزاحة + دوران + تقريب) على مشهد بنمط متكرر (مثل الكيبورد) وقطعة مشالة
 {
   const tex = (x, y) => { const k = (Math.floor(x / 14) + Math.floor(y / 14)) % 2 ? 40 : 0; const v = 120 + 50 * Math.sin(x / 23 + Math.sin(y / 37) * 3) + 30 * Math.sin(y / 17 - x / 51) + (y > 380 ? k : 0); return [v, v * .9, v * .8]; };

@@ -143,6 +143,10 @@ SCENARIOS = {
     # فظهوره ليس شيلاً ولا إضافة. _late: كاشف الأشخاص يكتمل تحميله بعد 4 ثوانٍ من أول صورة (كما في الواقع) فيُفحص المرجع لاحقاً
     'personstart': ('personstart.y4m', [], 46, NO_EVENT, MOCK_PERSON),
     'personstart_late': ('personstart.y4m', [], 46, NO_EVENT, "MP.state='loading';setTimeout(()=>{" + MOCK_PERSON + "},4000);"),
+    # _quick: الشخص يمشي قبل اكتمال تحميل الكاشف: ما فُتح في تلك الثواني يُغلق تلقائياً بلا إنذار
+    'personstart_quick': ('personquick.y4m', [], 30, lambda ev: NO_ALARM(ev) and all(s == 'resolved' for _, k, s in ev if k in ('removal', 'weak', 'added', 'moved', 'swap')), "MP.state='loading';setTimeout(()=>{" + MOCK_PERSON + "},4000);"),
+    # _take (ضابط إيجابي): بعد أكثر من نصف دقيقة يقف شخص ثانٍ بنفس المكان ويأخذ العلبة ثم يمشي: يجب أن يُفتح شيل واحد
+    'personstart_take': ('persontake.y4m', [], 67, lambda ev: len([1 for _, k, s in ev if k == 'removal' and s in ('pending', 'incident')]) == 1, MOCK_PERSON),
 }
 
 
