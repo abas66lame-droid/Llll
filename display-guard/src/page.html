@@ -531,9 +531,12 @@ const ENG = {
     }
     this.camBump = 0;
     if(this.chkCv && MP.state !== 'loading') this.blindLate();
-    const cands = [], toRebase = [];
+    const cands = [], toRebase = [], parts = [];
     for(const z of S.zones){
       const zs = this.zst[z.id] = this.zst[z.id] || { big: 0 };
+      // (طلب ميداني 2026-12) «عارضاتنا دائماً عليها ناس»: الصورة الكاملة لا تنتظر حتى تفضى. طالما فيها ناس أو حركة نحكم فقط على تغيّر
+      // صغير (أقل من 4% من الصورة) بعيد عن كل شخص ويد، ساكن في مكانه، وتكرر في قراءتين؛ ونعتمده مرجعاً لمكانه وحده لا للصورة كلها
+      let crowd = false;
       const ez = { x: Math.max(0, z.x - 0.04), y: Math.max(0, z.y - 0.04) }; ez.w = Math.min(1 - ez.x, z.w + 0.08); ez.h = Math.min(1 - ez.y, z.h + 0.08);
       const [frac, cnt] = DET.motion(this.prev, F, ez);
       // كشف الأشخاص فقط إذا تحرك شيء في العارضة أو كان فيها شخص في القراءة السابقة (توفير المعالج والبطارية)
@@ -550,15 +553,16 @@ const ENG = {
         if(!zs.busy){ zs.busy = true; zs.busySince = now(); countInteraction(z.id); }
         zs.lastBusy = { t: now(), who: [...new Set(who)].join(' و'), img: this.shot(c, z, '#5b8def', 640) };
         // نجمّد الـ baseline طالما الشخص موجود (لا تعيد baseline أثناء التفاعل — أهم إصلاح)
-        S.moving[z.id] = true; continue;
+        S.moving[z.id] = true; if(!z.auto) continue; crowd = true;
       }
-      zs.busy = false; zs.busySince = null;
+      if(!crowd){ zs.busy = false; zs.busySince = null; }
       if(frac > 0 || cnt > 0 || ppl.length) S.activeAt = now();
       // لا نحكم والصورة ما زالت تتحرك (قطعة تستقر بعد دفعها): المقارنة تأتي تلقائياً حين تثبت
-      if(frac > 0.01 || cnt >= 3){ S.moving[z.id] = true; S.diag[z.id] = { state: 'motion' }; continue; }
-      S.moving[z.id] = false;
+      if(frac > 0.01 || cnt >= 3){ S.moving[z.id] = true; S.diag[z.id] = { state: 'motion' }; if(!z.auto) continue; crowd = true; }
+      if(!crowd) S.moving[z.id] = false;
       const r = DET.compareZone(this.base, F, z, sh, { fine: fineDet(z) });
-      S.diag[z.id] = { state: 'ok', changed: r.changed, r };
+      S.diag[z.id] = { state: crowd ? 'person' : 'ok', changed: r.changed, r };
+      if(crowd && r.changed > 0.5){ zs.crowdPrev = []; continue; }
       if(r.changed > 0.5){
         // تغيّر كبير في المنطقة (قطعة تملأ أغلب المربع، أو حجب): ننتظر 3 قراءات مستقرة ثم نعامله كالمعتاد
         if(++zs.big < 3){ S.diag[z.id] = { state: 'confirm', changed: r.changed, r }; continue; }
@@ -571,7 +575,13 @@ const ENG = {
       zs.big = 0;
       // إذا كان شخص أو يد يلامس مكان التغيّر نؤجّل الحكم (قد يكون ذراعاً تغطي القطعة لا شيلاً)
       const grow = (b, m) => ({ x: b.x - b.w * m, y: b.y - b.h * m, w: b.w * (1 + 2 * m), h: b.h * (1 + 2 * m) });
-      if(r.regions.length && P().length && r.regions.some(reg => P().some(b => ix(grow(b, 0.08), grow(reg, 0.1))))){ S.diag[z.id] = { state: 'person', r }; S.moving[z.id] = true; continue; }
+      if(r.regions.length && P().length && r.regions.some(reg => P().some(b => ix(grow(b, 0.08), grow(reg, 0.1))))){ S.diag[z.id] = { state: 'person', r }; S.moving[z.id] = true; if(!z.auto) continue; crowd = true; }
+      let regs = r.regions;
+      if(crowd){
+        const pp = P(), ok = regs.filter(reg => bArea(reg) < 0.04 && !pp.some(b => ix(grow(b, 0.08), grow(reg, 0.1))) && DET.motion(this.prev, F, grow(reg, 0.25))[1] === 0);
+        const prev = zs.crowdPrev || []; zs.crowdPrev = ok.map(g => ({ x: g.x, y: g.y, w: g.w, h: g.h }));
+        regs = ok.filter(reg => prev.some(q => bIoU(q, reg) > 0.5));
+      } else zs.crowdPrev = [];
       if(z.mode === 'stock'){ // رف بضاعة متكررة: أحداث «التقاط/تعبئة» للعدّ والمطابقة مع المبيعات، بلا مهلة ولا إنذار (إلا ليلاً)
         const regs = stockRegions(r, DET.recess(this.base, F, z, sh));
         if(regs.length && P().length && regs.some(reg => P().some(b => ix(grow(b, 0.08), grow(reg, 0.1))))){ S.diag[z.id] = { state: 'person', r }; S.moving[z.id] = true; continue; }
@@ -588,7 +598,7 @@ const ENG = {
       }
       const opened = S.events.filter(e => e.zone === z.id && e.kind !== 'conceal' && (e.status === 'pending' || e.status === 'incident'));
       const handled = new Set(), since = (zs.judged || 0) - 3;
-      for(const cd of mergeCands(mergeNear(r.regions, 0.04).map(reg => this.cand(z, reg, F, sh, since)), reg => this.cand(z, reg, F, sh, since))){
+      for(const cd of mergeCands(mergeNear(regs, 0.04).map(reg => this.cand(z, reg, F, sh, since)), reg => this.cand(z, reg, F, sh, since))){
         const reg = cd.reg;
         // رجوع قطعة لمكان حالة مفتوحة: يجب أن تكون نفس القطعة (البصمة). (تجربة ميدانية: سُرق شريط ووُضع كأس مكانه فأُغلقت السرقة)
         // (الجلسة الميدانية 7) سُرقت كرة صغيرة ثم أُخذت قطعة بجانبها فأُغلقت الكرة «رجعت»: اختفاء قطعة لا يكون رجوعاً أبداً،
@@ -607,10 +617,12 @@ const ENG = {
         if(this.blindHit(reg)) continue;
         cands.push(cd);
       }
+      if(crowd){ parts.push(...regs); continue; }
       zs.judged = now(); toRebase.push(z);
     }
     this.decide(cands, c, night);
     toRebase.forEach(z => this.rebase(z, F, c));
+    parts.forEach(g => this.rebase({ x: Math.max(0, g.x - g.w * 0.15), y: Math.max(0, g.y - g.h * 0.15), w: Math.min(1, g.w * 1.3), h: Math.min(1, g.h * 1.3) }, F, c));
     // انزياح بسيط مستقر بدون أي تغيّر في العارضات: نعيد المحاذاة بهدوء حتى لا تتراكم الإزاحة
     if(moved && gm < 0.03 && S.zones.every(z => { const d = S.diag[z.id]; return d && d.state === 'ok' && d.r && !d.r.regions.length; }) && !P().length) this.rebaseAll(F, c);
     this.prev = F;

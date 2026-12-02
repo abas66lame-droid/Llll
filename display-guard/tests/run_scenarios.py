@@ -147,6 +147,9 @@ SCENARIOS = {
     'personstart_quick': ('personquick.y4m', [], 30, lambda ev: NO_ALARM(ev) and all(s == 'resolved' for _, k, s in ev if k in ('removal', 'weak', 'added', 'moved', 'swap')), "MP.state='loading';setTimeout(()=>{" + MOCK_PERSON + "},4000);"),
     # _take (ضابط إيجابي): بعد أكثر من نصف دقيقة يقف شخص ثانٍ بنفس المكان ويأخذ العلبة ثم يمشي: يجب أن يُفتح شيل واحد
     'personstart_take': ('persontake.y4m', [], 67, lambda ev: len([1 for _, k, s in ev if k == 'removal' and s in ('pending', 'incident')]) == 1, MOCK_PERSON),
+    # (طلب ميداني) العارضة عليها ناس دائماً: قطعة بعيدة عن الشخص تختفي وهو ما زال واقفاً يتحرك — يُفترض شيل واحد؛ وبلا اختفاء لا حدث
+    'crowdtake': ('crowdtake.y4m', [], 40, lambda ev: len([1 for _, k, s in ev if k == 'removal' and s in ('pending', 'incident')]) == 1 and len(ev) == 1, MOCK_PERSON),
+    'crowdstill': ('crowdstill.y4m', [], 40, NO_EVENT, MOCK_PERSON),
 }
 
 

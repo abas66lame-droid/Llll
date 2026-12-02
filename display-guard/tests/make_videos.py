@@ -453,6 +453,12 @@ def field7():
     seq = ([f(B_, None, 220) for _ in range(44)] + [f(B_, None, 120), f(B_, None, 40)] + [f(B_) for _ in range(140)] + [f(B_, None, 40), f(B_, None, 120)] + [f(B_, None, 220) for _ in range(8)]
            + [f(Bm, None, 220) for _ in range(6)] + [f(Bm, None, 120), f(Bm, None, 40)] + [f(Bm) for _ in range(72)])
     write_y4m('persontake.y4m', seq)
+    # 6) (طلب ميداني 2026-12) «عارضاتنا دائماً عليها ناس»: شخص واقف يتحرك طول الوقت بطرف الصورة، وقطعة بعيدة عنه تختفي — يُفترض: شيل والشخص ما زال موجوداً
+    #    (كان المحرك ينتظر حتى تفضى الصورة كلها فلا يحكم أبداً). crowdstill: نفس المشهد بلا اختفاء — يُفترض: لا حدث
+    rng = np.random.default_rng(96); f = lambda it, k: noisy(rng, ws(it, None, 490 + [0, 30, 60, 30][k % 4], green=False), 3)   # يتمشى يمين ويسار بلا توقف
+    C_ = [('gift', 150, 250), ('wbox', 280, 240)]
+    write_y4m('crowdtake.y4m', [f(C_, k) for k in range(28)] + [f(C_[1:], k) for k in range(250)])
+    write_y4m('crowdstill.y4m', [f(C_, k) for k in range(278)])
 
 
 if __name__ == '__main__':
