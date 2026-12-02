@@ -57,7 +57,7 @@ NO_EVENT = lambda ev: not [1 for _, k, _ in ev if k in ('removal', 'night', 'wea
 SCENARIOS = {
     'live':  ('live.y4m',  [{'id': 'z1', 'name': 'عارضة', 'section': '', 'x': .03, 'y': .07, 'w': .47, 'h': .38}], 45,
               lambda ev: any(s in ('incident', 'resolved') for _, k, s in ev if k == 'removal'), None),
-    'gum':   ('gum.y4m',   [{'id': 'g', 'name': 'علكة', 'section': '', 'x': .35, 'y': .35, 'w': .3, 'h': .3}], 25,
+    'gum':   ('gum.y4m',   [{'id': 'g', 'name': 'علكة', 'section': '', 'x': .35, 'y': .35, 'w': .3, 'h': .3}], 32,
               lambda ev: [s for _, k, s in ev if k == 'removal'] == ['incident'], None),
     # بدون رسم عارضة: المراقبة على كل الصورة — نفس سرقة العلكة والماوس لازم تنكشف
     'user_whole': ('user.y4m', [], 40, lambda ev: sum(1 for _, k, s in ev if k == 'removal' and s == 'incident') >= 1, None),
@@ -73,7 +73,7 @@ SCENARIOS = {
     'reach': ('reach.y4m', [GUM, MOUSE], 32, lambda ev: {z for z, k, _ in ev if k == 'removal'} == {'العلكة'}, None),
     'bumpsteal': ('bumpsteal.y4m', [GUM, MOUSE], 32, lambda ev: {z for z, k, _ in ev if k == 'removal'} == {'العلكة'}, None),
     # العبث بالكاميرا: تغطية العدسة مع أخذ قطعة تحتها، أو توجيهها لمكان آخر
-    'cover': ('cover.y4m', [GUM, MOUSE], 44, lambda ev: any(k == 'tamper' for _, k, _ in ev) and {z for z, k, _ in ev if k == 'removal'} == {'العلكة'}, None),
+    'cover': ('cover.y4m', [GUM, MOUSE], 44, lambda ev: any(k == 'tamper' for _, k, _ in ev) and {z for z, k, _ in ev if k == 'removal'} == {'العلكة'}, None, {'mp': False}),
     # نقل القطعة لرف تحته (نفس العارضة، أو من عارضة لأخرى) أو إدارة زاويتها: لا إنذار
     'move': ('move.y4m', [{'id': 'all', 'name': 'الستاند', 'section': '', 'x': .08, 'y': .2, 'w': .62, 'h': .65}], 32, NO_ALARM, None),
     'move2': ('move.y4m', [{'id': 'up', 'name': 'الرف العلوي', 'section': '', 'x': .1, 'y': .2, 'w': .45, 'h': .33}, {'id': 'dn', 'name': 'الرف السفلي', 'section': '', 'x': .1, 'y': .56, 'w': .55, 'h': .3}], 32, NO_ALARM, None),
@@ -86,7 +86,7 @@ SCENARIOS = {
     'restock': ('restock.y4m', [SHELF], 26, lambda ev: [k for _, k, _ in ev if k in ('pick', 'restock')] == ['restock'] and NO_ALARM(ev), None, {'noSales': False}),
     'stockidle': ('stockidle.y4m', [SHELF], 30, lambda ev: not ev, None, {'noSales': False}),
     # وضع «لا يوجد بيع حالياً»: كل التقاط = حالة شيل بمهلة؛ لم ترجع = تنبيه سرقة، رجعت لنفس الصف = تُغلق بلا إنذار
-    'stocksteal': ('stockpick.y4m', [SHELF], 34, lambda ev: [s for _, k, s in ev if k == 'removal'] == ['incident', 'incident'], None, {'noSales': True}),
+    'stocksteal': ('stockpick.y4m', [SHELF], 34, lambda ev: [s for _, k, s in ev if k == 'removal'] == ['incident', 'incident'], None, {'noSales': True, 'mp': False}),
     # تدوير كيس في مكانه أو دفعه جانباً قليلاً (ترتيب الرف) في وضع «لا بيع»: لا حالة شيل ولا إنذار
     'stockturn': ('stockturn.y4m', [SHELF], 30, NO_ALARM, None, {'noSales': True}),
     'stocknudge': ('stocknudge.y4m', [SHELF], 30, NO_ALARM, None, {'noSales': True}),
@@ -151,7 +151,7 @@ SCENARIOS = {
 
 
 async def run_one(p, name):
-    vid, zones, secs, check, mock, *rest = SCENARIOS[name]; cfg = rest[0] if rest else {}
+    vid, zones, secs, check, mock, *rest = SCENARIOS[name]; cfg = dict(rest[0]) if rest else {}; mp = cfg.pop('mp', True)
     args = ['--no-sandbox', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--use-file-for-fake-video-capture=' + os.path.join(OUT, vid)]
     b = await p.chromium.launch(executable_path=CHROME, args=args) if CHROME else await p.chromium.launch(args=args)
     pg = await (await b.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)).new_page()
@@ -159,8 +159,11 @@ async def run_one(p, name):
     await pg.goto(HTML); await pg.wait_for_timeout(600)
     import json
     await pg.evaluate("([z, c]) => { S.zones = z; S.cfg.test = true; S.cfg.testSec = 10; Object.assign(S.cfg, c); saveZones(); saveCfg(); }", [zones, cfg])
-    if mock:  # الكاشف الوهمي بدل MediaPipe: نمنع تحميل النماذج الحقيقية حتى لا تستبدله لاحقاً، ونحقنه قبل تشغيل الكاميرا
+    # {'mp': False}: مشهد مرسوم لا يرى فيه MediaPipe الحقيقي شيئاً، لكن تحميله من الشبكة وتشغيله بلا كرت شاشة يجمّد المحرك ثوانيَ في القراءة
+    # فتتأخر المهل ويفشل السيناريو تحت الضغط (cover, stocksteal). السيناريوهات المصوّرة فعلاً (مثل gum) تبقى على الكاشف الحقيقي
+    if mock or not mp:
         await pg.evaluate("window.loadMP = async () => {}; window.loadPose = async () => {};")
+    if mock:  # الكاشف الوهمي بدل MediaPipe: يُحقن قبل تشغيل الكاميرا
         await pg.evaluate(mock)
     await pg.click('text=تشغيل الكاميرا')
     if os.environ.get('DBGTEX'):

@@ -59,7 +59,9 @@ def gum():
         im = Image.fromarray(np.clip(a * rng.uniform(.96, 1.04) + rng.normal(0, 6, a.shape), 0, 255).astype(np.uint8))
         if hand: d = ImageDraw.Draw(im); d.ellipse([hand, 120, hand + 160, 260], fill=(200, 150, 120)); d.rectangle([hand + 60, 200, hand + 260, 360], fill=(60, 80, 140))
         return im
-    write_y4m('gum.y4m', [frame(True) for _ in range(24)] + [frame(i < 4, hand=200 + i * 10) for i in range(8)] + [frame(False) for _ in range(120)])
+    # الذيل الثابت طويل عمداً: الكاميرا الوهمية في Chrome تعرض الفيديو أسرع من زمنه الاسمي (~1.4×) ثم تعيده من أوله، فإذا وقعت الإعادة داخل
+    # مدة الاختبار تكرر المشهد وظهر حدث ثانٍ (سبب تذبذب gum / blockgone / handtake_model). القاعدة: طول الفيديو الاسمي ≥ 1.7 × مدة الاختبار
+    write_y4m('gum.y4m', [frame(True) for _ in range(24)] + [frame(i < 4, hand=200 + i * 10) for i in range(8)] + [frame(False) for _ in range(184)])
 
 
 def _pair(name):
@@ -349,7 +351,7 @@ def hands():
         # ونفس الكرتونة بعد شوية تنشال ويرجع المنتج يبين — يُفترض: بلا إنذار سرقة
         rng = np.random.default_rng(78); f = lambda it, h=None: noisy(rng, hand_scene(back + it, h, mk), 3)
         seq = [f([Pf]) for _ in range(24)] + [f([Pf, Cb], (250, 290))] * 3 + [f([Pf, Cb], (250, 440)), f([Pf, Cb], (250, 570))] + [f([Pf, Cb]) for _ in range(60)]
-        seq += [f([Pf, Cb], (250, 290))] * 3 + [f([Pf], (250, 440)), f([Pf], (250, 570))] + [f([Pf]) for _ in range(110)]
+        seq += [f([Pf, Cb], (250, 290))] * 3 + [f([Pf], (250, 440)), f([Pf], (250, 570))] + [f([Pf]) for _ in range(250)]   # ذيل ثابت طويل: لا إعادة للفيديو داخل الاختبار
         write_y4m('blockgone' + sfx + '.y4m', seq)
                         # أخذ الموبايل ووضع علبة مختلفة — يُفترض: إنذار للموبايل
 
@@ -376,7 +378,7 @@ def carry():
         rng = np.random.default_rng(seed); f = lambda it, h=None, c=None: noisy(rng, white_scene(it, h, c), 3)
         seq = [f(before) for _ in range(24)]
         for k, (pt, col, scene) in enumerate(path): seq += [f(scene, pt, col)] * 2
-        seq += [f(after) for _ in range(150)]
+        seq += [f(after) for _ in range(210)]   # ذيل ثابت طويل: لا إعادة للفيديو داخل الاختبار
         write_y4m(name + '.y4m', seq)
     nored = [s_ for s_ in shelf if s_[1] != R]
     # سرقة: اليد تدخل فارغة، تأخذ العلبة الحمراء، وتخرج بها من الأسفل

@@ -665,6 +665,7 @@ function grayThumb(src, b){
 }
 // (الجلسة الميدانية 7) حالة مفتوحة كبيرة كانت «تبتلع» أي تغيّر صغير داخلها: المطابقة مع حالة مفتوحة تحتاج مكاناً بحجم مقارب
 const bArea = b => b.w * b.h, bIoU = (a, b) => { const ix = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)), iy = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)), i = ix * iy; return i / Math.max(1e-9, bArea(a) + bArea(b) - i); };
+const inFrac = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)) / Math.max(1e-9, bArea(a));   // نسبة a الواقعة داخل b
 const nearCase = (reg, e) => DET.overlap(reg, e.box) > 0.35 && bArea(reg) >= 0.2 * bArea(e.box);
 const sameSpot = (reg, e) => bIoU(reg, e.box) > 0.5;
 const thumbDiff = (a, b) => { let n = 0; for(let i = 0; i < a.length; i++) if(Math.abs(a[i] - b[i]) > 1) n++; return n / a.length; };
@@ -843,14 +844,14 @@ const ENG = {
   blindLate(){
     const cv = this.chkCv; this.chkCv = null; if(!cv || MP.state !== 'ready') return;
     // من كان في صورة المرجع الأولى، ومن هو «مخبوز» في المرجع الحالي (دخل ووقف أثناء تحميل الكاشف)
-    const first = this.blindFrom(mpPersons(cv)), inBase = mpPersons(this.baseCv);
+    const evs = S.events.filter(e => e.t_start >= (S.liveSince || 0) && ['removal', 'weak', 'added', 'moved', 'swap'].includes(e.kind) && ['pending', 'info'].includes(e.status) && !e.truth && e.box);
+    const first = this.blindFrom(mpPersons(cv)), inBase = (first.length || evs.length) ? mpPersons(this.baseCv) : [];
     first.forEach(b => { if(!inBase.some(p => bIoU(p, b) >= 0.4)) b.rev = now(); });   // غادر والمرجع أُعيد ضبطه بعده: يبقى ذيل نصف دقيقة فقط
     const boxes = first.concat(this.blindFrom(inBase.filter(p => !first.some(b => bIoU(p, b) >= 0.4)))); if(!boxes.length) return;
     this.blind.push(...boxes);
     // حالات فُتحت قبل جاهزية الكاشف على مكان شخص (ظهور ما خلفه، أو وقوفه نفسه): ليست حدثاً على قطعة
     const inBox = r => boxes.some(b => Math.max(0, Math.min(r.x + r.w, b.x + b.w) - Math.max(r.x, b.x)) * Math.max(0, Math.min(r.y + r.h, b.y + b.h) - Math.max(r.y, b.y)) >= 0.5 * bArea(r));
-    S.events.filter(e => e.t_start >= (S.liveSince || 0) && ['removal', 'weak', 'added', 'moved', 'swap'].includes(e.kind) && ['pending', 'info'].includes(e.status) && !e.truth && e.box && inBox(e.box))
-      .forEach(e => resolveEv(e.id, 'false', 'كان شخص واقف بهذا المكان عند فتح الكاميرا، وما خلفه لم يُرَ أصلاً.', 'النظام'));
+    evs.filter(e => inBox(e.box)).forEach(e => resolveEv(e.id, 'false', 'كان شخص واقف بهذا المكان عند فتح الكاميرا، وما خلفه لم يُرَ أصلاً.', 'النظام'));
   },
   // (مراجعة 2026-12) انتهاء الصلاحية يُطبَّق قبل أي استعمال: 10 دقائق من آخر رؤية للشخص نفسه، أو نصف دقيقة بعد أول ظهور لما خلفه
   // (وبعد أن تُحكم كل عارضة يتقاطع معها المكان). كان التجديد يُحيي مكاناً منتهياً فيبتلع سرقة لاحقة عند نفس الموقف
@@ -901,7 +902,6 @@ const ENG = {
       S.liveSince = now(); this.hb = DET.health(F); this.base = DET.clone(F); this.prev = F; this.baseCv = document.createElement('canvas'); this.baseCv.width = c.width; this.baseCv.height = c.height; this.baseCv.getContext('2d').drawImage(c, 0, 0);
       this.blind = this.blindFrom(P()); this.baseTaken(c); return;
     }
-    if(this.chkCv && MP.state !== 'loading') this.blindLate();
     if(this.blind.length) this.blindPurge();
     const sh = DET.estimateShift(this.base, F), night = isNight(), FULL = { x: 0, y: 0, w: 1, h: 1 };
     // 0) لمس الشاشة يحرّك الموبايل: نوقف الحكم حتى يثبت، ثم نعيد الضبط تلقائياً
@@ -940,6 +940,7 @@ const ENG = {
       this.prev = F; return;
     }
     this.camBump = 0;
+    if(this.chkCv && MP.state !== 'loading') this.blindLate();
     const cands = [], toRebase = [];
     for(const z of S.zones){
       const zs = this.zst[z.id] = this.zst[z.id] || { big: 0 };
@@ -1008,6 +1009,10 @@ const ENG = {
           this.newInfo(z, reg, 'swap', c, 'وُضعت قطعة مختلفة مكان قطعة مشالة.'); continue; }
         if(m.length){ m.forEach(e => { if(!handled.has(e.id)){ handled.add(e.id); this.returned(e, c, reg); } }); continue; }
         if(reg.type === 'rem' && opened.some(e => sameSpot(reg, e))) continue;
+        // (سيناريو blockgone_nohand، كان يفشل بنصف التشغيلات) أُبعد الشيء الواقف أمام القطعة فرجعت، وفي نفس القراءة ظهرت منطقة ثانية داخل مربع
+        // الحالة نفسها ففُتح عليها إنذار شيل ثانٍ كاذب. القاعدة: منطقة داخل مربع حالة شيل مفتوحة، والمربع كله عاد الآن كما كان قبل الشيل
+        // (نفس مقياس «انكشف المحجوب»): هي جزء من رجوع تلك الحالة لا شيل جديد
+        if(opened.some(e => e.ref && inFrac(reg, e.box) >= 0.8 && this.restored(e, c))) continue;
         // (الجلسة الميدانية 7) مكان كان يغطيه شخص لحظة أخذ الصورة المرجعية: ما خلفه لم يُرَ أصلاً، فظهوره ليس شيلاً — نعتمده مرجعاً بصمت
         if(this.blindHit(reg)) continue;
         cands.push(cd);
@@ -1220,6 +1225,7 @@ const ENG = {
     const t = grayThumb(c, e.box); if(!t || t.length !== e.ref.length || thumbDiff(e.ref, t) >= 0.25) return false;
     e.unblocked = now(); e.note = ((e.note || '') + ' انشال الشي اللي كان قدامه، والمنتج موجود ✓').trim(); e.img_r = this.shot(c, e.box, '#38a169'); putEvent(e); render(); return true;
   },
+  restored(e, c){ const t = e.ref && grayThumb(c, e.box); return !!t && t.length === e.ref.length && thumbDiff(e.ref, t) < 0.25; },
   returned(e, c, reg){
     // (تجربة ميدانية) 4 قطع في حالة واحدة طويلة، رجعت قطعة واحدة فأُغلقت كلها: الحالة تُغلق فقط حين يغطي الراجع أغلب مكانها
     if(reg && e.box){ const ix = Math.max(0, Math.min(reg.x + reg.w, e.box.x + e.box.w) - Math.max(reg.x, e.box.x)), iy = Math.max(0, Math.min(reg.y + reg.h, e.box.y + e.box.h) - Math.max(reg.y, e.box.y));
