@@ -25,7 +25,7 @@ jobs:
           Copy-Item (Get-ChildItem ff -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName ffmpeg.exe
           .\ffmpeg.exe -version | Select-Object -First 1
       - name: Build
-        run: python -m PyInstaller --onefile --name Mirsad --add-binary "ffmpeg.exe;." --add-data "display-guard/haris.html;." --add-data "display-guard/bridge/help.html;." --add-data "display-guard/bridge/vid_head.json;." --hidden-import numpy --collect-all onnxruntime display-guard/bridge/mirsad_bridge.py
+        run: python -m PyInstaller --onefile --name Mirsad --add-binary "ffmpeg.exe;." --add-data "display-guard/haris.html;." --add-data "display-guard/bridge/help.html;." --add-data "display-guard/bridge/vid_head.json;." --collect-all numpy --collect-all onnxruntime display-guard/bridge/mirsad_bridge.py
       - name: Smoke test (starts, serves /setup)
         shell: pwsh
         run: |
