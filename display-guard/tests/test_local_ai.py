@@ -19,6 +19,8 @@ class Fake(BaseHTTPRequestHandler):
             for c in (0, 50, 100): self.wfile.write((json.dumps({'status': 'pulling', 'total': 100, 'completed': c}) + '\n').encode()); self.wfile.flush(); time.sleep(0.2)
             self.wfile.write(b'{"status":"success"}\n'); PULLED.append(req.get('model')); return
         SEEN.append({'model': req['model'], 'images': len(req['messages'][1].get('images', [])), 'fmt': req.get('format'), 'txt': req['messages'][1].get('content', '')})
+        if 'strip of consecutive frames' in req['messages'][1].get('content', ''):   # نموذج صغير «يتخيّل» إخفاءً بثقة عالية: يجب ألا يصير إنذاراً
+            return self._j({'message': {'role': 'assistant', 'content': json.dumps({'verdict': 'concealed', 'item': 'x', 'summary': 'يخفي 看不见 قطعة', 'confidence': 0.95, 'risk': 'high'})}})
         self._j({'message': {'role': 'assistant', 'content': json.dumps({'verdict': 'no_change', 'item': '', 'summary': 'مرور شخص بدون أخذ شي', 'confidence': 0.92, 'risk': 'low'})}})
 async def main():
     srv = ThreadingHTTPServer(('127.0.0.1', OL), Fake); threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -48,6 +50,7 @@ async def main():
             await pg.evaluate("""() => { const c = document.createElement('canvas'); c.width = 64; c.height = 36; const im = c.toDataURL('image/jpeg');
               const e = { id: 'L2', zone: (S.zones[0] || {}).id, kind: 'conceal', status: 'info', seq: 1, t_start: now(), box: { x: .2, y: .2, w: .1, h: .1 }, note: 'اشتباه إخفاء غير مؤكد', img_b: im, img_a: im }; S.events.unshift(e); JUDGE.ask(e); }""")
             await pg.wait_for_timeout(2500)
+            res['L2'] = await pg.evaluate("(() => { const e = S.events.find(x => x.id === 'L2'); return [e.status, e.ai && e.ai.verdict, e.ai && e.ai.summary] })()")
             res['ev'] = await pg.evaluate("(() => { const e = S.events.find(x => x.id === 'L1'); return [e.ai && e.ai.verdict, e.ai && e.ai.model, e.aiLabel || ''] })()")
             res['still'] = await pg.evaluate("S.events.find(x => x.id === 'L1').status")   # المحلي (ثقة 92%) ما يسكّر الحالة ولا يعلّم «خطأ» تحت 95%
             # التدريب اليومي: نموذج أولي «أعمى» (أوزان صفر) و60 حالة: السرقة الحقيقية pol سالب
@@ -60,6 +63,6 @@ async def main():
     finally: br.terminate(); srv.shutdown()
     ok = (res['pull'] == [True, ['gemma4:31b'], 100, ''] and res['ollama'] and res['status'] == 'qwen3.5:9b' and res['ok'] and res['ev'] == ['no_change', 'local:qwen3.5:9b', ''] and res['still'] in ('pending', 'incident') and SEEN and SEEN[0]['images'] >= 2 and isinstance(SEEN[0]['fmt'], dict)
           and res['fit']['took'] and res['fit']['after'] > res['fit']['before'] and res['fit']['again'] is None and not errs
-          and any('strip of consecutive frames' in x['txt'] and 'time sequence' in x['txt'] for x in SEEN) and 'time sequence' not in SEEN[0]['txt'])
+          and res['L2'][0] == 'info' and res['L2'][1] == 'concealed' and '看' not in (res['L2'][2] or '') and any('strip of consecutive frames' in x['txt'] and 'time sequence' in x['txt'] for x in SEEN) and 'time sequence' not in SEEN[0]['txt'])
     print('PASS' if ok else 'FAIL', 'local AI + self-learning', res, [{k: v for k, v in x.items() if k != 'txt'} for x in SEEN[:1]], errs[:2]); sys.exit(0 if ok else 1)
 asyncio.run(main())

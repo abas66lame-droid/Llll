@@ -1424,7 +1424,7 @@ const JUDGE = { busy: 0, queue: [],
     if(e.kind === 'conceal'){ if(e.img_b) im.push({ label: 'before', data: b64(e.img_b) }); if(e.img_a) im.push({ label: 'hand', data: b64(e.img_a) }); }
     else { for(const [label, d] of [['compare', e.img_c], ['before', e.img_b], ['hand', e.img_p], [e.kind === 'moved' ? 'dest' : 'after', e.img_a]]) if(d) im.push({ label, data: b64(d) }); }
     const z = zoneOf(e.zone), body = { model: S.cfg.judgeModel, images: im.slice(0, 4), ctx: { zone: z.name, mode: z.mode || '', guess: KIND[e.kind] || e.kind, hand: /يد/.test(e.note || '') || !!e.img_p || e.kind === 'conceal', note: e.note || '', seq: !!e.seq, noSales: !!S.cfg.noSales } };
-    if(LOCALAI.ok && !tries){ try{ const lj = await LOCALAI.judge(body); if(lj && (lj.confidence >= 0.8 || !this.ready() || this.left() <= 0)){ lj.local = true; this.apply(e, lj); autoLearn(e, lj); return; } if(lj) e.aiLocal = lj; }catch(_){} }
+    if(LOCALAI.ok && !tries){ try{ const lj = await LOCALAI.judge(body); if(lj && !(e.seq && this.ready() && this.left() > 0) && (lj.confidence >= 0.8 || !this.ready() || this.left() <= 0)){ lj.local = true; this.apply(e, lj); autoLearn(e, lj); return; } if(lj) e.aiLocal = lj; }catch(_){} }
     if(!this.ready()){ e.aiPending = false; putEvent(e); return; }
     try{
       const r = await this.post(body);
@@ -1469,7 +1469,8 @@ const JUDGE = { busy: 0, queue: [],
       else if(v.verdict === 'returned'){ e.status = 'returned'; }
       else { e.status = 'resolved'; e.resolution = 'false'; e.resolved_by = 'Claude'; e.t_resolved = now(); }
       e.t_end = now(); e.note = ((e.note || '') + ' أغلقها حكم Claude.').trim();
-    } else if(v.confidence >= 0.6 && took && e.kind === 'conceal' && e.status === 'info'){ // حد 60% هنا: نموذج الحركة شكّ أصلاً، والحكم وصف القطعة تدخل الشنطة (تجربة حقيقية: 65%)
+    } else if(v.confidence >= 0.6 && took && !v.local && e.kind === 'conceal' && e.status === 'info'){ // (تجربة Ollama حقيقية 2026-12) نموذج محلي صغير قال «إخفاء» بثقة 0.8–0.9 على شرائط عادية: الحكم المحلي لا يرفع الاشتباه لإنذار وحده، وشريط الإخفاء يذهب لـClaude إن وُجد
+      // حد 60% هنا: نموذج الحركة شكّ أصلاً، والحكم وصف القطعة تدخل الشنطة (تجربة حقيقية: 65%)
       // «اشتباه إخفاء غير مؤكد» من نموذج الحركة + الحكم الذكي شاف القطعة تنخفي بالصورة = إنذار
       e.status = 'incident'; e.t_end = undefined; e.deadline = now(); e.note = ((e.note || '') + ' أكّده الحكم الذكي من الصور.').trim(); alertEv(e);
     } else if(strong && took && e.status === 'info' && ['moved', 'added', 'swap', 'major'].includes(e.kind)){

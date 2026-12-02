@@ -464,7 +464,8 @@ def local_judge(body):
     r = urllib.request.Request(ollama_url() + '/api/chat', data=json.dumps(req).encode(), headers={'Content-Type': 'application/json'})
     out = json.load(urllib.request.urlopen(r, timeout=180)); c = (out.get('message') or {}).get('content') or '{}'
     m = re.search(r'\{.*\}', c, re.S); v = json.loads(m.group(0)) if m else {}
-    clean = lambda t, n: re.sub(r'\s+', ' ', str(t or ''))[:n]
+    # (تجربة حقيقية) النموذج الصغير يخلط حروفاً صينية/يابانية في الملخص العربي: نحذفها
+    clean = lambda t, n: re.sub(r'\s+', ' ', re.sub(r'[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]+', '', str(t or ''))).strip()[:n]
     return {'verdict': v.get('verdict') if v.get('verdict') in LOCAL_VERDICTS else 'unclear', 'item': clean(v.get('item'), 60), 'summary': clean(v.get('summary'), 300),
             'confidence': max(0.0, min(1.0, float(v.get('confidence') or 0))), 'risk': v.get('risk') if v.get('risk') in ('low', 'medium', 'high') else 'medium', 'model': 'local:' + model}
 
