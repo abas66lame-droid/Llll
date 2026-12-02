@@ -13,7 +13,7 @@ async def main():
         async def judge(route):
             h = {'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*'}
             if route.request.method == 'OPTIONS': return await route.fulfill(status=204, headers=h)
-            body = json.loads(route.request.post_data); seen.append({'labels': [i['label'] for i in body['images']], 'note': body['ctx']['note'], 'big': max(len(i['data']) for i in body['images'])})
+            body = json.loads(route.request.post_data); seen.append({'labels': [i['label'] for i in body['images']], 'seq': body['ctx'].get('seq'), 'hand': body['ctx'].get('hand'), 'note': body['ctx']['note'], 'big': max(len(i['data']) for i in body['images'])})
             v = verdicts[len(seen) - 1]
             await route.fulfill(status=200, headers=dict(h, **{'Content-Type': 'application/json'}), body=json.dumps({'verdict': v, 'item': '', 'summary': 'اختبار', 'confidence': 0.9, 'risk': 'high'}))
         await pg.route('https://judge.example/**', judge)
@@ -28,6 +28,6 @@ async def main():
           await new Promise(ok => setTimeout(ok, 2500));
           return S.events.filter(e => e.kind === 'conceal').reverse().map(e => [e.status, e.ai && e.ai.verdict, /أكّده/.test(e.note)]); }""")
         await b.close()
-    ok = (res == [['incident', 'concealed', True], ['info', 'no_change', False]] and len(seen) == 2 and seen[0]['labels'] == ['before', 'hand'] and 'شريط' in seen[0]['note'] and seen[0]['big'] > 2000 and not errs)
+    ok = (res == [['incident', 'concealed', True], ['info', 'no_change', False]] and len(seen) == 2 and seen[0]['labels'] == ['before', 'hand'] and seen[0]['seq'] is True and seen[0]['hand'] is True and len(seen[0]['note']) < 300 and seen[0]['big'] > 2000 and not errs)
     print('PASS' if ok else 'FAIL', 'conceal -> judge', res, [(s['labels'], s['big']) for s in seen], errs[:2]); sys.exit(0 if ok else 1)
 asyncio.run(main())

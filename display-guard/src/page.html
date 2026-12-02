@@ -982,7 +982,7 @@ const JUDGE = { busy: 0, queue: [],
     const b64 = d => (d || '').split(',')[1] || '', im = [];
     if(e.kind === 'conceal'){ if(e.img_b) im.push({ label: 'before', data: b64(e.img_b) }); if(e.img_a) im.push({ label: 'hand', data: b64(e.img_a) }); }
     else { for(const [label, d] of [['compare', e.img_c], ['before', e.img_b], ['hand', e.img_p], [e.kind === 'moved' ? 'dest' : 'after', e.img_a]]) if(d) im.push({ label, data: b64(d) }); }
-    const z = zoneOf(e.zone), body = { model: S.cfg.judgeModel, images: im.slice(0, 4), ctx: { zone: z.name, mode: z.mode || '', guess: KIND[e.kind] || e.kind, hand: /يد/.test(e.note || '') || !!e.img_p, note: (e.note || '') + (e.seq ? ' [صورة «hand» شريط لقطات متتالية مرقّمة من اليسار لليمين لنفس الشخص خلال ~4 ثوانٍ. نموذج حركة اشتبه أنه يخفي قطعة. احكم concealed فقط إذا رأيت قطعة تدخل جيباً أو حقيبة أو ملابس؛ وإذا كانت حركة عادية (يمسك، يتفحص، يرجّع، يمشي) فاحكم no_change.]' : ''), noSales: !!S.cfg.noSales } };
+    const z = zoneOf(e.zone), body = { model: S.cfg.judgeModel, images: im.slice(0, 4), ctx: { zone: z.name, mode: z.mode || '', guess: KIND[e.kind] || e.kind, hand: /يد/.test(e.note || '') || !!e.img_p || e.kind === 'conceal', note: e.note || '', seq: !!e.seq, noSales: !!S.cfg.noSales } };
     if(LOCALAI.ok && !tries){ try{ const lj = await LOCALAI.judge(body); if(lj && (lj.confidence >= 0.8 || !this.ready() || this.left() <= 0)){ lj.local = true; this.apply(e, lj); autoLearn(e, lj); return; } if(lj) e.aiLocal = lj; }catch(_){} }
     if(!this.ready()){ e.aiPending = false; putEvent(e); return; }
     try{
@@ -1313,12 +1313,20 @@ setInterval(() => { try{ const r = LEARN.refit(false); if(r && r.took) toast('�
 const LEARN = {
   st: LS.get('haris_learn', { zones: {}, n: 0, model: null }),
   save(){ LS.set('haris_learn', this.st); },
-  init(){ const M = window.HARIS_MODEL, m = this.st.model; if(M && m && m.w && m.w.length === M.w.length) window.HARIS_MODEL = Object.assign({}, M, { w: m.w.slice(), b: m.b }); },
+  // (فحص 2026-12) كل تبويبات الكاميرات على نفس العنوان تشترك بنفس التخزين، وكل تبويب كان يكتب نسخته القديمة كاملة فيمسح ما تعلّمه غيره،
+  // و«كثرة الخطأ» لكاميرا كانت تنتقل لكل الكاميرات (كلها منطقتها «all»). الحل: نقرأ آخر نسخة قبل أي تعديل ونأخذ منها النموذج المشترك،
+  // وحالة «كثرة الخطأ» تُحفظ لكل كاميرا لوحدها
+  ok(m, M){ return !!(M && m && m.w && m.w.length === M.w.length && m.w.every(Number.isFinite) && Number.isFinite(m.b)); },
+  sync(){ const s = LS.get('haris_learn', null); if(!s || !s.zones) return; this.st = s; const M = window.HARIS_MODEL; if(this.ok(s.model, M)){ M.w = s.model.w.slice(); M.b = s.model.b; } },
+  zk(zid){ return (CAM_ID ? CAM_ID + ':' : '') + zid; },
+  // النموذج الأصلي المشحون هو المرساة الدائمة لإعادة التدريب (لا النموذج المتعلَّم، حتى لا ينجرف مع كل إعادة فتح)
+  init(){ const M = window.HARIS_MODEL, m = this.st.model; if(M) this.base = { w: M.w.slice(), b: M.b }; if(this.ok(m, M)) window.HARIS_MODEL = Object.assign({}, M, { w: m.w.slice(), b: m.b }); },
   prune(z){ const lim = now() - 14 * 86400; z.fp = z.fp.filter(t => t > lim); z.tp = z.tp.filter(t => t > lim); },
-  cautious(zid){ const z = this.st.zones[zid]; if(!z) return false; this.prune(z); return z.fp.length >= 3 && z.fp.length >= 3 * z.tp.length; },
+  cautious(zid){ const z = this.st.zones[this.zk(zid)]; if(!z) return false; this.prune(z); return z.fp.length >= 3 && z.fp.length >= 3 * z.tp.length; },
   label(e, truth, src){
     if(!['removal', 'weak', 'night', 'added', 'swap', 'moved'].includes(e.kind) || !truth) return;
-    const was = this.cautious(e.zone), z = this.st.zones[e.zone] = this.st.zones[e.zone] || { fp: [], tp: [] };
+    this.sync();
+    const was = this.cautious(e.zone), zk = this.zk(e.zone), z = this.st.zones[zk] = this.st.zones[zk] || { fp: [], tp: [] };
     if(src !== 'ai'){ if(truth === 'false' && e.why !== 'blocked') z.fp.push(now()); else if(truth === 'removal') z.tp.push(now()); }
     const M = window.HARIS_MODEL, f = modelFeats(e, e.dbg), y = truth === 'false' ? 0 : truth === 'removal' ? 1 : null;
     if(M && f && y !== null && ['removal', 'weak', 'night'].includes(e.kind)){
@@ -1332,23 +1340,31 @@ const LEARN = {
     if(now_ && !was) toast('تعلّم مِرصاد: إنذارات «' + zoneOf(e.zone).name + '» كثير منها خطأ، فخُففت حساسيتها تلقائياً', 6000);
     if(!now_ && was) toast('تعلّم مِرصاد: رجعت حساسية «' + zoneOf(e.zone).name + '» طبيعية بعد تأكيد سرقات فيها', 6000);
   },
-  // إعادة تدريب كاملة يومية على كل الحالات المصنّفة بالجهاز (موظف + ذكاء واثق): انحدار لوجستي مربوط بالنموذج الأصلي (ما يبعد عنه كثير)،
-  // والنموذج الجديد ينعتمد بس إذا صار أدق من الحالي على نفس الحالات. هيچ يتطوّر وحده بدون ما يخرب.
+  // إعادة تدريب كاملة يومية على كل الحالات المصنّفة بالجهاز (موظف + ذكاء واثق): انحدار لوجستي مربوط بالنموذج الأصلي (ما يبعد عنه كثير).
+  // (فحص 2026-12) البوابة كانت تقيس الدقة على نفس حالات التدريب فتقبل «تعلّم الضجيج» (محاكاة: تقبل 57–91% من تدريبات لا فائدة منها وتنزّل
+  // الدقة الحقيقية). الآن تُقاس على حالات لم يرها التدريب (5 طيّات متقاطعة)، وبشرطين: أدق بنقطتين على الأقل، ولا تفوته سرقة مؤكدة كان يمسكها.
   refit(force, extra){
     const M = window.HARIS_MODEL; if(!M) return null;
+    this.sync();
     if(!force && now() - (this.st.lastFit || 0) < 86400) return null;
     const mine = new Set(S.events.map(e => (CAM_ID || 'web') + '-' + e.id));
-    const X = (extra || []).filter(r => !mine.has(r.id) && r.f.length === M.w.length).map(r => ({ x: r.f.map((v, i) => (v - M.mu[i]) / M.sd[i]), y: r.y ? 1 : 0, w: +r.w || 1 }));
+    const X = (extra || []).filter(r => !mine.has(r.id) && r.f.length === M.w.length).map(r => ({ x: r.f.map((v, i) => (v - M.mu[i]) / M.sd[i]), y: r.y ? 1 : 0, w: Math.min(1, Math.max(0.1, +r.w || 1)) })).filter(d => d.x.every(Number.isFinite));
     const D = X.concat(S.events.filter(e => ['removal', 'weak', 'night'].includes(e.kind) && (e.truth === 'removal' || e.truth === 'false' || e.aiLabel)).map(e => {
-      const f = modelFeats(e, e.dbg), y = (e.truth || e.aiLabel) === 'removal' ? 1 : 0; return f ? { x: f.map((v, i) => (v - M.mu[i]) / M.sd[i]), y, w: e.truth ? 1 : 0.5 } : null; }).filter(Boolean));
+      const f = modelFeats(e, e.dbg), y = (e.truth || e.aiLabel) === 'removal' ? 1 : 0; return f ? { x: f.map((v, i) => (v - M.mu[i]) / M.sd[i]), y, w: e.truth ? 1 : 0.5 } : null; }).filter(d => d && d.x.every(Number.isFinite)));
     this.st.lastFit = now(); this.save();
     if(D.length < 30 || !D.some(d => d.y) || !D.some(d => !d.y)) return { n: D.length, skipped: true };
-    const base = this.base || (this.base = { w: M.w.slice(), b: M.b }), acc = (w, b) => D.reduce((a, d) => a + d.w * (((1 / (1 + Math.exp(-(b + d.x.reduce((s, v, i) => s + v * w[i], 0))))) >= 0.5) === !!d.y ? 1 : 0), 0) / D.reduce((a, d) => a + d.w, 0);
-    let w = M.w.slice(), b = M.b; const lam = 0.05, lr = 0.1;
-    for(let it = 0; it < 300; it++){ const gw = w.map(() => 0); let gb = 0;
-      for(const d of D){ const p = 1 / (1 + Math.exp(-(b + d.x.reduce((s, v, i) => s + v * w[i], 0)))), g = d.w * (p - d.y); d.x.forEach((v, i) => gw[i] += g * v); gb += g; }
-      w = w.map((v, i) => v - lr * (gw[i] / D.length + lam * (v - base.w[i]))); b -= lr * (gb / D.length + lam * (b - base.b)); }
-    const before = acc(M.w, M.b), after = acc(w, b), take = after >= before + 0.01;
+    const base = this.base || (this.base = { w: M.w.slice(), b: M.b }), th = M.th || 0.5, P = (d, w, b) => 1 / (1 + Math.exp(-(b + d.x.reduce((s, v, i) => s + v * w[i], 0))));
+    const fit = T => { let w = M.w.slice(), b = M.b; const lam = 0.05, lr = 0.1;
+      for(let it = 0; it < 300; it++){ const gw = w.map(() => 0); let gb = 0;
+        for(const d of T){ const g = d.w * (P(d, w, b) - d.y); d.x.forEach((v, i) => gw[i] += g * v); gb += g; }
+        w = w.map((v, i) => v - lr * (gw[i] / T.length + lam * (v - base.w[i]))); b -= lr * (gb / T.length + lam * (b - base.b)); }
+      return { w, b }; };
+    const K = 5; let okN = 0, okO = 0, sw = 0, hitN = 0, hitO = 0;
+    for(let k = 0; k < K; k++){ const m = fit(D.filter((d, i) => i % K !== k));
+      for(const d of D.filter((d, i) => i % K === k)){ const pn = P(d, m.w, m.b), po = P(d, M.w, M.b); sw += d.w; okN += d.w * ((pn >= 0.5) === !!d.y ? 1 : 0); okO += d.w * ((po >= 0.5) === !!d.y ? 1 : 0);
+        if(d.y && d.w >= 1){ if(pn >= th) hitN++; if(po >= th) hitO++; } } }
+    const before = okO / sw, after = okN / sw, full = fit(D), w = full.w, b = full.b;
+    const take = w.every(Number.isFinite) && Number.isFinite(b) && after >= before + 0.02 && hitN >= hitO;
     if(take){ M.w = w; M.b = b; this.st.model = { w: w.slice(), b }; }
     this.st.fits = (this.st.fits || []).concat([{ t: now(), n: D.length, before: +before.toFixed(3), after: +after.toFixed(3), took: take }]).slice(-20); this.save();
     return { n: D.length, before, after, took: take };
@@ -2298,7 +2314,7 @@ setInterval(() => { header(); if(S.tab === 'mon') updMon();
 }, 1000);
 (async () => {
   await DB.open();
-  LEARN.init(); setTimeout(gate, 0);
+  LEARN.init(); window.addEventListener('storage', ev => { if(ev.key === 'haris_learn') LEARN.sync(); }); setTimeout(gate, 0);
   S.events = (await DB.all('events')).filter(e => (e.cam || '') === CAM_ID).sort((a, b) => b.t_start - a.t_start);
   S.sales = (await DB.all('sales')).sort((a, b) => b.t - a.t);
   if(!window.isSecureContext) toast('افتح الملف مباشرة من الكمبيوتر بمتصفح Chrome أو Edge', 6000);

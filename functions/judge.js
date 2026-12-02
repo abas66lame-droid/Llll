@@ -48,6 +48,7 @@ const LABELS = {
   after: 'المشهد بعد التغيّر',
   compare: 'مقارنة مقرّبة للمكان: اليمين قبل، واليسار بعد',
   hand: 'لحظة وجود اليد أو الشخص عند العارضة',
+  strip: 'شريط لقطات متتالية مرقّمة من اليسار إلى اليمين لنفس الشخص خلال نحو 4 ثوانٍ (نموذج حركة اشتبه أنه يخفي قطعة)',
   dest: 'المكان الذي ظهرت فيه القطعة (إن وُجد)',
 };
 
@@ -66,11 +67,13 @@ async function judge(body, client){
     'تخمين المحرك على الجهاز: ' + clean(c.guess, 40) + (c.hand ? '، ورُصدت يد عند المكان' : '، ولم تُرصد يد'),
     c.note ? 'ملاحظة المحرك: ' + clean(c.note, 300) : '',
     c.noSales ? 'لا يوجد بيع حالياً في المحل: أي قطعة تُؤخذ ولا ترجع تُعتبر مشكلة.' : '',
+    // اشتباه إخفاء: صورة «hand» هنا شريط لقطات متتالية. (فحص 2026-12: التعليمات كانت تُلحق بملاحظة المحرك فيُقصّ آخرها عند 300 حرف)
+    c.seq ? 'اقرأ الشريط كتسلسل زمني: احكم concealed إذا ظهرت قطعة بيد الشخص ثم صارت يده عند جيب أو حقيبة أو داخل ملابسه ولم تعد القطعة ظاهرة بعدها (حتى لو لم تُلتقط لحظة الدخول نفسها). واحكم no_change إذا كانت حركة عادية: يمسك أو يتفحص قطعة وتبقى ظاهرة بيده، أو يرجّعها للرف، أو يمشي، أو لا تظهر قطعة بيده أصلاً. وإذا لم تكفِ الصور للجزم فاحكم unclear.' : '',
     // (تجربة RetailAction: كاميرات سقف حقيقية) هذا التوجيه بجانب السؤال ضاعف الإنذارات الكاذبة المُزالة بلا خسارة سرقات
     'الكاميرا غالباً عالية أو في السقف والقطع صغيرة. رأس شخص أو كتفه أو ملابسه أو حقيبته أو ظله داخل المربع ليس قطعة (no_change). أما إذا كان مكان على الرف فيه منتج في «قبل» وصار فارغاً في «بعد» فهذا أخذ (taken) حتى لو كانت القطعة صغيرة.',
   ].filter(Boolean).join('\n');
   const content = [];
-  for(const im of images){ content.push({ type: 'text', text: LABELS[im.label] + ':' }); content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: im.data } }); }
+  for(const im of images){ content.push({ type: 'text', text: (c.seq && im.label === 'hand' ? LABELS.strip : LABELS[im.label]) + ':' }); content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: im.data } }); }
   content.push({ type: 'text', text: ctx + '\n\nماذا حدث للقطع؟' });
   const req = { model, max_tokens: 4000, system: SYSTEM, output_config: { effort: 'medium', format: { type: 'json_schema', schema: SCHEMA } }, messages: [{ role: 'user', content }] };
   // Opus 5.5: عند رفض نادر من مصنّفات الأمان يُعاد الطلب تلقائياً على النموذج البديل الموصى به (Haiku 5.5 لا يدعم ذلك)

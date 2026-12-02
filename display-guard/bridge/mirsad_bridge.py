@@ -8,7 +8,7 @@
 # (المتصفحات تسمح لصفحة https بالاتصال بـ localhost). كل كاميرا تُفتح في تبويب خاص بها: #cam-<id>
 #
 # الأمان: الجسر يستمع على 127.0.0.1 فقط افتراضياً، وكلمات السر تبقى في cameras.json على هذا الكمبيوتر — لا تُرسَل ولا تُرفع أبداً.
-import json, os, sys, time, threading, subprocess, shutil, urllib.parse, urllib.request, socket, uuid, re, webbrowser
+import json, os, sys, time, threading, subprocess, shutil, urllib.parse, urllib.request, socket, uuid, re, webbrowser, collections
 import xml.etree.ElementTree as ET
 
 # ملف exe واحد (PyInstaller): ffmpeg وصفحة مِرصاد داخل الحزمة
@@ -122,6 +122,7 @@ def snapshot(host, user, pw, ch, http=80):
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 SOI, EOI = b'\xff\xd8', b'\xff\xd9'
+STALL = 30   # ثوانٍ بلا أي صورة من ffmpeg وهو حيّ = بث متجمّد، يُعاد تشغيله
 
 
 # ----- عدة أجهزة تسجيل بعناوين مختلفة: كل جهاز محفوظ بعنوانه وحسابه، وكل كاميرا تعرف جهازها -----
@@ -211,12 +212,31 @@ class Cam:
         return [FFMPEG, '-nostdin', '-loglevel', 'error', *inp, '-an',
                 '-vf', 'fps=%d,scale=%d:-2' % (self.fps, self.width), '-q:v', '3', '-f', 'image2pipe', '-vcodec', 'mjpeg', '-']
 
+    def drain(self, p, tail):
+        # ffmpeg يكتب أخطاء فكّ الترميز على stderr طوال أيام؛ إذا لم تُقرأ أولاً بأول يمتلئ الأنبوب (64KB) فيتجمّد ffmpeg والبث للأبد
+        try:
+            for line in iter(p.stderr.readline, b''):
+                tail.append(line[:300])
+        except Exception: pass
+
+    def guard(self, p, t0):
+        # ffmpeg حيّ لكن بلا صور (بث متجمّد): نقتله ليُعاد تشغيله تلقائياً
+        while self.alive and p.poll() is None:
+            time.sleep(2)
+            if time.time() - max(self.t, t0) > STALL:
+                try: p.kill()
+                except Exception: pass
+                return
+
     def run(self):
         while self.alive:
             self.want.wait()
             if not self.alive: return
             try:
                 p = self.proc = subprocess.Popen(self.cmd(), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                tail = collections.deque(maxlen=30)
+                threading.Thread(target=self.drain, args=(p, tail), daemon=True).start()
+                threading.Thread(target=self.guard, args=(p, time.time()), daemon=True).start()
                 buf = b''
                 while True:
                     chunk = p.stdout.read(65536)
@@ -234,7 +254,10 @@ class Cam:
                             self.cv.notify_all()
                     if len(buf) > 8_000_000:
                         buf = b''
-                err = (p.stderr.read() or b'').decode('utf-8', 'replace').strip().splitlines()
+                try: p.wait(timeout=5)
+                except Exception: p.kill()
+                time.sleep(0.2)   # مهلة قصيرة ليكمل خيط القراءة آخر سطور الخطأ
+                err = b''.join(tail).decode('utf-8', 'replace').strip().splitlines()
                 self.err = (err[-1] if err else 'انقطع البث') [:200]
             except FileNotFoundError:
                 self.err = 'ffmpeg غير مثبّت على هذا الكمبيوتر'
