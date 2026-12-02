@@ -24,7 +24,7 @@ const req = (body, key = 'test-guard', method = 'POST') => ({ method, body, get:
   c = fake(ok({ verdict: 'concealed', item: '', summary: 's', confidence: 0.8, risk: 'high' }));
   await J.judge({ model: 'claude-haiku-5-5', images: [{ label: 'before', data: img }, { label: 'hand', data: img }], ctx: { zone: 'الصورة كاملة', guess: 'اشتباه إخفاء', hand: true, seq: true, note: 'اشتباه إخفاء غير مؤكد: حركة الشخص تشبه إخفاء قطعة (نموذج الحركة: 88%). راجع المقطع.' } }, c);
   const txt = c.calls[0].r.messages[0].content.filter(b => b.type === 'text').map(b => b.text).join('\n');
-  t('conceal strip: strip label + full sequence instruction + hand seen', /شريط لقطات متتالية/.test(txt) && /فاحكم unclear\./.test(txt) && /رُصدت يد/.test(txt) && !/لحظة وجود اليد/.test(txt) && !/لم تُرصد يد/.test(txt));
+  t('conceal strip: strip label + full sequence instruction + hand seen', /شريط لقطات متتالية/.test(txt) && /فاحكم no_change\./.test(txt) && /رُصدت يد/.test(txt) && !/لحظة وجود اليد/.test(txt) && !/لم تُرصد يد/.test(txt));
   // رفض، وقيم غريبة، وصور غير صالحة
   r = await J.judge({ images: [{ label: 'before', data: img }] }, fake({ stop_reason: 'refusal', model: 'x', content: [] }));
   t('refusal -> unclear, not an exception', r.status === 200 && r.out.verdict === 'unclear');

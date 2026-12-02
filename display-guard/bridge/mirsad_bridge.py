@@ -456,9 +456,8 @@ def local_judge(body):
     seq = bool(ctx.get('seq'))   # اشتباه إخفاء: صورة «hand» شريط لقطات متتالية (التعليمات تُبنى هنا كما في خادم Claude)
     if seq: labels['hand'] = 'ONE image that is a strip of consecutive frames, numbered left to right, of the same person over about 4 seconds (a motion model suspected the person is hiding an item)'
     txt = 'Detector guess: %s. Zone: %s. Hand seen: %s. Note: %s\nImages in order: %s' % (ctx.get('guess', ''), ctx.get('zone', ''), ctx.get('hand', ''), str(ctx.get('note', ''))[:300], '; '.join('%d) %s' % (i + 1, labels.get(im.get('label'), im.get('label'))) for i, im in enumerate(ims)))
-    if seq: txt += ('\nRead the strip as a time sequence. Answer concealed if an item is visible in the person\'s hand and then the hand is at a pocket, bag or inside clothing and the item is no longer visible afterwards '
-                    '(even if the exact moment is not captured). Answer no_change for ordinary movement: holding or examining an item that stays visible, putting it back on the shelf, walking, or no item in the hand at all. '
-                    'If the frames are not enough to decide, answer unclear.')
+    if seq: txt += ('\nRead the strip as a time sequence. Answer concealed only if you see an item going into a pocket, bag or clothing; '
+                    'for ordinary movement (holding, examining, putting back, walking) answer no_change.')
     schema = {'type': 'object', 'required': ['verdict', 'item', 'summary', 'confidence', 'risk'], 'properties': {'verdict': {'type': 'string', 'enum': LOCAL_VERDICTS}, 'item': {'type': 'string'}, 'summary': {'type': 'string'}, 'confidence': {'type': 'number'}, 'risk': {'type': 'string', 'enum': ['low', 'medium', 'high']}}}
     req = {'model': model, 'stream': False, 'think': False, 'format': schema, 'options': {'temperature': 0},   # بدون «تفكير»: أسرع بكثير
            'messages': [{'role': 'system', 'content': LOCAL_SYSTEM}, {'role': 'user', 'content': txt, 'images': [im.get('data', '') for im in ims]}]}
