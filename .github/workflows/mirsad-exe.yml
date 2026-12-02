@@ -1,4 +1,4 @@
-# يبني Mirsad.exe لويندوز: ملف واحد فيه الجسر + Python + ffmpeg + صفحة مِرصاد (haris.html العامة، بلا مفاتيح).
+# يبني Mirsad.exe لويندوز: ملف واحد فيه الجسر + Python + ffmpeg + صفحة مِرصاد (haris.html العامة، بلا مفاتيح) + نموذج الفيديو (mirsad_video.onnx).
 # المستخدم ينزّله من تبويب Actions (Artifacts) ويشغّله بدبل كلك — لا تثبيت ولا أوامر.
 name: Build Mirsad.exe
 on:
@@ -16,7 +16,22 @@ jobs:
         with:
           python-version: '3.12'
       - name: PyInstaller
-        run: python -m pip install pyinstaller==6.11.1 numpy onnxruntime
+        run: python -m pip install pyinstaller==6.11.1 numpy==2.5.3 onnxruntime==1.29.0
+      # «العين» تُبنى من مصدرها العام (microsoft/xclip-base-patch32، MIT، نسخة وبصمة مثبّتتان) وتُفحص مقابل vid_ref.json،
+      # في بيئة منفصلة حتى لا تدخل مكتبات البناء الثقيلة (torch) داخل البرنامج. تُحفظ في الكاش ما دام السكربت والمرجع لم يتغيّرا.
+      - uses: actions/cache@v4
+        id: vidmodel
+        with:
+          path: mirsad_video.onnx
+          key: vidmodel-${{ hashFiles('display-guard/bridge/make_vid_model.py', 'display-guard/bridge/vid_ref.json', 'display-guard/bridge/vid_head.json') }}
+      - name: Video model (built from the public source, checked against the reference)
+        if: steps.vidmodel.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          python -m venv mv
+          mv\Scripts\python -m pip install torch==2.15.0 transformers==5.24.0 onnx==1.23.2 onnxruntime==1.29.0 numpy==2.5.3
+          mv\Scripts\python display-guard/bridge/make_vid_model.py mirsad_video.onnx
+          if ($LASTEXITCODE -ne 0) { throw 'video model build failed' }
       - name: ffmpeg (essentials build, gyan.dev)
         shell: pwsh
         run: |
@@ -25,19 +40,24 @@ jobs:
           Copy-Item (Get-ChildItem ff -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName ffmpeg.exe
           .\ffmpeg.exe -version | Select-Object -First 1
       - name: Build
-        run: python -m PyInstaller --onefile --name Mirsad --add-binary "ffmpeg.exe;." --add-data "display-guard/haris.html;." --add-data "display-guard/bridge/help.html;." --add-data "display-guard/bridge/vid_head.json;." --collect-all numpy --collect-all onnxruntime display-guard/bridge/mirsad_bridge.py
-      - name: Smoke test (starts, serves /setup)
+        run: python -m PyInstaller --onefile --name Mirsad --add-binary "ffmpeg.exe;." --add-data "display-guard/haris.html;." --add-data "display-guard/bridge/help.html;." --add-data "display-guard/bridge/vid_head.json;." --add-data "mirsad_video.onnx;." --collect-all numpy --collect-all onnxruntime display-guard/bridge/mirsad_bridge.py
+      - name: Smoke test (starts, serves /setup, video model answers)
         shell: pwsh
         run: |
           $p = Start-Process -FilePath dist\Mirsad.exe -ArgumentList 'smoke.json' -PassThru
-          Start-Sleep -Seconds 8
-          $r = Invoke-WebRequest -Uri http://127.0.0.1:8765/setup -UseBasicParsing
-          if ($r.StatusCode -ne 200) { throw 'setup page not served' }
+          $r = $null
+          foreach ($i in 1..30) { Start-Sleep -Seconds 3; try { $r = Invoke-WebRequest -Uri http://127.0.0.1:8765/setup -UseBasicParsing; break } catch {} }
+          if (-not $r -or $r.StatusCode -ne 200) { throw 'setup page not served' }
           $a = Invoke-WebRequest -Uri http://127.0.0.1:8765/app -UseBasicParsing
           if ($a.Content.Length -lt 100000) { throw 'app not bundled' }
-          $v = Invoke-WebRequest -Uri http://127.0.0.1:8765/vid/status -UseBasicParsing
-          if ($v.Content -notmatch 'mirsad_video.onnx') { throw ('video model runtime not bundled: ' + $v.Content) }
+          $v = Invoke-WebRequest -Uri http://127.0.0.1:8765/vid/status -UseBasicParsing -TimeoutSec 120
+          if ($v.Content -notmatch '"ok": *true') { throw ('video model not built in: ' + $v.Content) }
+          $px = New-Object byte[] (8 * 224 * 224 * 3)
+          $j = Invoke-WebRequest -Uri 'http://127.0.0.1:8765/vid/judge?cam=smoke' -Method Post -Body $px -ContentType 'application/octet-stream' -UseBasicParsing -TimeoutSec 120
+          if ($j.Content -notmatch '"ok": *true') { throw ('video model does not answer: ' + $j.Content) }
+          Write-Host $j.Content
           Stop-Process -Id $p.Id
+          Write-Host ('Mirsad.exe MB: ' + [math]::Round((Get-Item dist\Mirsad.exe).Length / 1MB))
       - uses: actions/upload-artifact@v4
         with:
           name: Mirsad-windows

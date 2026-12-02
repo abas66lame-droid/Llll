@@ -471,13 +471,14 @@ def local_judge(body):
 
 
 # ----- نموذج الفيديو المدرَّب (اختياري): «عين» فيديو جاهزة بصيغة ONNX تعمل على المعالج (بلا كرت شاشة) + رأس صغير تدرّب على مقاطع سرقة/عادي.
-# يحتاج numpy و onnxruntime وملف mirsad_video.onnx بجانب البرنامج (أو في مجلد MIRSAD_VID)، و vid_head.json (يأتي مع البرنامج). بدونها /vid/status يرجّع ok=false والصفحة تتجاهله.
+# Mirsad.exe يحمل كل شيء بداخله (numpy و onnxruntime و mirsad_video.onnx و vid_head.json): لا ملف ثانٍ ينسخه المستخدم. عند التشغيل من المصدر
+# يُبنى الملف مرة بـ make_vid_model.py (أو يوضع في مجلد MIRSAD_VID). بدونه /vid/status يرجّع ok=false والصفحة تتجاهله.
 VID = {'sess': None, 'head': None, 'err': '', 'lock': threading.Lock()}
 def vid_load():
     if VID['sess'] or VID['err']: return VID['sess'] is not None
     try:
         import numpy as np, onnxruntime as ort
-        # الرأس الصغير يأتي مع البرنامج؛ ملف «العين» (mirsad_video.onnx، ~127MB) يوضع بجانب البرنامج
+        # ملف بجانب البرنامج (إن وُجد) يسبق المدمج: هكذا يُستبدل الرأس بعد إعادة تدريبه على كاميرات المحل بلا بناء جديد
         dirs = [d for d in (os.environ.get('MIRSAD_VID'), os.path.dirname(os.path.abspath(sys.executable)) if BUNDLE else None, HERE, BUNDLE) if d]
         find = lambda n: next((os.path.join(d, n) for d in dirs if os.path.exists(os.path.join(d, n))), None)
         hp, mp = find('vid_head.json'), find('mirsad_video.onnx')
