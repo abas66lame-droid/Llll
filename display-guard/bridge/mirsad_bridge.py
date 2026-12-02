@@ -454,7 +454,7 @@ def local_judge(body):
     ctx = body.get('ctx') or {}; ims = (body.get('images') or [])[:4]
     labels = {'before': 'scene before the change (box marks the place)', 'after': 'scene after', 'compare': 'close-up: right = before, left = after', 'hand': 'moment a hand/person was at the display', 'dest': 'where the item may have moved'}
     seq = bool(ctx.get('seq'))   # اشتباه إخفاء: صورة «hand» شريط لقطات متتالية (التعليمات تُبنى هنا كما في خادم Claude)
-    if seq: labels['hand'] = 'ONE image that is a strip of consecutive frames, numbered left to right, of the same person over about 4 seconds (a motion model suspected the person is hiding an item)'
+    if seq: labels['hand'] = 'ONE image that is a strip of consecutive frames, numbered left to right, of the same person over about 6 seconds (a motion model suspected the person is hiding an item)'
     txt = 'Detector guess: %s. Zone: %s. Hand seen: %s. Note: %s\nImages in order: %s' % (ctx.get('guess', ''), ctx.get('zone', ''), ctx.get('hand', ''), str(ctx.get('note', ''))[:300], '; '.join('%d) %s' % (i + 1, labels.get(im.get('label'), im.get('label'))) for i, im in enumerate(ims)))
     if seq: txt += ('\nRead the strip as a time sequence. Answer concealed only if you see an item going into a pocket, bag or clothing; '
                     'for ordinary movement (holding, examining, putting back, walking) answer no_change.')

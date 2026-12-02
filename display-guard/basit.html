@@ -1541,6 +1541,7 @@ function handProbs(c, b){
   return { hold: lgt(HAND_HOLD, e), hide: HAND_HIDE ? lgt(HAND_HIDE, e) : 0 };
 }
 const holdProb = (c, b) => { const p = handProbs(c, b); return p && p.hold; };
+const CONCEAL_MIN = 0.6;
 const CONCEAL = { st: {}, last: {}, tracks: [],
   // تتبّع بسيط لكل شخص (أقرب مركز ورك) + نافذة الوضعيات، ثم احتمال «إخفاء» من النموذج
   score(lm, c, t){
@@ -1551,6 +1552,7 @@ const CONCEAL = { st: {}, last: {}, tracks: [],
     this.tracks = this.tracks.filter(r => t - r.t < 3);
     let tr = null, bd = 0.15; for(const r of this.tracks){ const d = Math.hypot(r.cx - cx, r.cy - cy); if(d < bd && r.t !== t){ bd = d; tr = r; } }
     if(!tr){ tr = { h: [], p: 0, pt: 0 }; this.tracks.push(tr); }
+    this.cur = tr;
     tr.cx = cx; tr.cy = cy; tr.t = t; tr.h.push({ t, n: DET.poseNorm(k) }); if(tr.h.length > 6) tr.h.shift();
     if(tr.h.length < 6 || t - tr.h[0].t > 4) return tr.p * (t - tr.pt < 3 ? 1 : 0);
     const seq = tr.h.map(x => x.n).filter(Boolean); if(seq.length < 5) return 0;
@@ -1563,14 +1565,21 @@ const CONCEAL = { st: {}, last: {}, tracks: [],
     // ما يتحقق أبداً والكاشف كان ميت. بالصورة الكاملة نعتمد نموذج الحركة نفسه: ≥ 0.95 إنذار إخفاء، و0.82–0.95 «اشتباه غير مؤكد» بالسجل بلا إنذار
     // (على 5 سرقات و5 مقاطع عادية من MNNIT بالقرعة: السرقات 0.98/0.83/0.84/0.74/0.95، والعادية 0.70/0.80/0.77/0.60/0.46)
     const whole = S.zones.find(z => z.auto);
+    // (قياس 2026-12: شرائط 6 سرقات لم يؤكدها الحكم كانت كلها مقصوصة عند أول لحظة اشتباه، قبل الإخفاء نفسه) نتابع «نوبة» الاشتباه لكل شخص
+    // ونقصّ الشريط حول قمّتها: تُرفع حين تمر ثانيتان بلا قمّة جديدة، أو بعد 10 ثوانٍ، أو حين يختفي الشخص
+    if(whole){ this.eps = (this.eps || []).filter(ep => { if(t - ep.tp > 2 || t - ep.t0 > 10){ if(ep.tr.ep === ep) ep.tr.ep = null; this.raise(c, { zone: whole, tTouch: ep.tp, img: ep.img }, ep.bd, ep.tp, ep.peak, true, ep.peak < 0.95); return false; } return true; }); }
     L.forEach((lm, p) => {
-      const cp = this.score(lm, c, t);
+      this.cur = null; const cp = this.score(lm, c, t), tr = this.cur;
       const v = i => lm[i] && (lm[i].visibility === undefined || lm[i].visibility > 0.5) ? lm[i] : null;
       const a = v(11), b = v(12), h1 = v(23), h2 = v(24); if(!a || !b || !h1 || !h2) return;
       if(whole){
-        if(cp < 0.82) return;
+        // (قياس 2026-12 على 20 سرقة + 20 عادي من MNNIT لم تُستعمل قبل) حد 0.82 يرى 12/20 سرقة، و0.60 يرى 19/20 (ومعه 11/20 من العادي: كلها
+        // تبقى «اشتباه» بلا إنذار ويحسمها الحكم الذكي من الشريط)
+        if(cp < CONCEAL_MIN || !tr) return;
         const xs = [a.x, b.x, h1.x, h2.x], ys = [a.y, b.y, h1.y, h2.y], bd = { x: Math.min(...xs) - 0.05, y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs) + 0.1, h: Math.max(...ys) - Math.min(...ys) + 0.1 };
-        this.raise(c, { zone: whole, tTouch: t, img: ENG.shot(c, bd, '#e0a020') }, bd, t, cp, true, cp < 0.95); return;
+        let ep = tr.ep; if(!ep){ ep = tr.ep = { tr, t0: t, peak: 0, tp: t }; this.eps.push(ep); }
+        if(cp > ep.peak){ ep.peak = cp; ep.tp = t; ep.bd = bd; ep.img = ENG.shot(c, bd, '#e0a020'); }
+        return;
       }
       const sw = Math.abs(a.x - b.x), sy = (a.y + b.y) / 2, hy = (h1.y + h2.y) / 2, th = hy - sy; if(th <= 0.02) return;
       // منطقة الجسم: من أسفل الصدر حتى الجيوب تحت الورك، بعرض الجسم وهامش
@@ -1587,13 +1596,15 @@ const CONCEAL = { st: {}, last: {}, tracks: [],
       }
     });
   },
-  // شريط 4 لقطات (آخر ~4 ثواني، من اليسار لليمين) مقصوصة حول الشخص، من ذاكرة المقاطع
+  // شريط 6 لقطات (~6 ثوانٍ حول لحظة الاشتباه، من اليسار لليمين) مقصوصة حول الشخص، من ذاكرة المقاطع
   async strip(bx, t){
     try{
-      const want = [t - 4, t - 2.6, t - 1.3, t], F = want.map(w => CLIP.buf.reduce((b, f) => !b || Math.abs(f.t - w) < Math.abs(b.t - w) ? f : b, null)).filter(Boolean); if(F.length < 2) return '';
+      await new Promise(r => setTimeout(r, 300));
+      const want = [t - 3.5, t - 2.4, t - 1.3, t - 0.2, t + 0.9, t + 2], F =   // حول قمّة الاشتباه (النوبة تُرفع بعد القمّة بثانيتين)
+ want.map(w => CLIP.buf.reduce((b, f) => !b || Math.abs(f.t - w) < Math.abs(b.t - w) ? f : b, null)).filter(Boolean); if(F.length < 2) return '';
       const ims = await Promise.all(F.map(f => createImageBitmap(f.b))), W = ims[0].width, H = ims[0].height;
       const cx = bx.x + bx.w / 2, cy = bx.y + bx.h / 2, w = Math.min(1, bx.w * 2.2), h = Math.min(1, bx.h * 1.8), x0 = Math.max(0, Math.min(1 - w, cx - w / 2)), y0 = Math.max(0, Math.min(1 - h, cy - h / 2));
-      const th = 260, tw = Math.round(th * (w * W) / (h * H)), k = document.createElement('canvas'); k.width = (tw + 4) * ims.length; k.height = th + 20; const x = k.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, k.width, k.height);
+      const th = 300, tw = Math.round(th * (w * W) / (h * H)), k = document.createElement('canvas'); k.width = (tw + 4) * ims.length; k.height = th + 20; const x = k.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, k.width, k.height);
       ims.forEach((im, i) => { x.drawImage(im, x0 * W, y0 * H, w * W, h * H, i * (tw + 4), 20, tw, th); x.fillStyle = '#222'; x.font = 'bold 13px Tahoma'; x.fillText(String(i + 1), i * (tw + 4) + 4, 15); if(im.close) im.close(); });
       return k.toDataURL('image/jpeg', 0.8);
     }catch(_){ return ''; }
