@@ -1268,7 +1268,7 @@ function addEvent(e){ if(isDemo()) e.demo = true; if(CAM_ID) e.cam = CAM_ID; if(
 // والقرار يتأخر حتى يبتعد الشخص؛ فإن بقي أكثر من 8 ث ضاعت لحظة الأخذ. الآن: مخزن 70 ث (كامل الكثافة أثناء وجود شخص/يد
 // وآخر 20 ث، و2 صورة/ث لغيرها)، والمقطع يبدأ قبل وصول الشخص/اليد إلى العارضة بـ3 ث
 // (طلب المستخدم: «دقة عالية بالفيديو») 1280 بكسل و10 صور/ث و5 ميغابت، مع نافذة مكبَّرة للمكان داخل المقطع
-const CLIP = { buf: [], fps: 10, pre: 8, post: 4, keep: 70, last: 0, urls: {}, W: 1280, cv: null, act: {},
+const CLIP = { buf: [], fps: 10, pre: 8, post: 4, keep: 180, last: 0, urls: {}, W: 1280, cv: null, act: {},
   activity(zid){ const t = now(), a = this.act[zid] = this.act[zid] || []; const L = a[a.length - 1];
     if(L && t - L.b <= 5) L.b = t; else a.push({ a: t, b: t }); while(a.length && t - a[0].b > this.keep) a.shift(); },
   busy(t){ for(const k in this.act) for(const e of this.act[k]) if(t >= e.a - 3 && t <= e.b + 3) return true; return false; },
@@ -1281,14 +1281,15 @@ const CLIP = { buf: [], fps: 10, pre: 8, post: 4, keep: 70, last: 0, urls: {}, W
     const sw = src.videoWidth || src.width, sh = src.videoHeight || src.height, w = Math.min(this.W, sw);
     const s = this.cv || (this.cv = document.createElement('canvas')); s.width = w; s.height = Math.round(w * sh / sw) & ~1; s.getContext('2d').drawImage(src, 0, 0, s.width, s.height);
     s.toBlob(b => { if(b) this.buf.push({ t, b }); }, 'image/jpeg', 0.86);   // ثنائي لا نصّ: نصف الذاكرة
-    // تخفيف: ما هو أقدم من 20 ث ولا يقع في فترة وجود شخص/يد يُبقى منه صورتان/ث فقط
-    let prev = -1e9; this.buf = this.buf.filter(f => { if(t - f.t > this.keep) return false; if(t - f.t <= 20 || this.busy(f.t) || f.t - prev >= 0.5){ prev = f.t; return true; } return false; });
-    if(this.buf.length > 450) this.buf.splice(0, this.buf.length - 450);
+    // تخفيف: ما هو أقدم من 20 ث ولا يقع في فترة وجود شخص/يد يُبقى منه صورتان/ث، وما هو أقدم من 70 ث صورة/ث (لزر «فات النظام»: آخر 3 دقائق)
+    let prev = -1e9; this.buf = this.buf.filter(f => { const age = t - f.t; if(age > this.keep) return false; if(age <= 20 || (age <= 70 && this.busy(f.t)) || f.t - prev >= (age <= 70 ? 0.5 : 1)){ prev = f.t; return true; } return false; });
+    if(this.buf.length > 520) this.buf.splice(0, this.buf.length - 520);
   },
   want(e){ return ['removal', 'night', 'conceal', 'weak', 'added', 'moved', 'swap', 'missed', 'major'].includes(e.kind); },
   async make(e){
     const t0 = e.t_start, wait = ms => new Promise(r => setTimeout(r, ms)), load = b => b ? createImageBitmap(b).catch(() => null) : null;
-    const an = this.anchor(e), from = Math.max(t0 - 60, Math.min(t0 - this.pre, an ? an - 3 : t0));
+    // (طلب ميداني) زر «فات النظام» يُضغط بعد الحدث بمدة: مقطعه يرجع لآخر 3 دقائق كاملة لا 8 ثوانٍ
+    const an = this.anchor(e), from = e.kind === 'missed' ? t0 - this.keep : Math.max(t0 - 60, Math.min(t0 - this.pre, an ? an - 3 : t0));
     await wait(this.post * 1000 + 400);
     const fr = this.buf.filter(f => f.t >= from && f.t <= t0 + this.post); if(fr.length < 4 || !window.MediaRecorder) return;
     const mime = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'].find(m => MediaRecorder.isTypeSupported(m)); if(!mime) return;
@@ -2288,7 +2289,7 @@ const WHY_NO = { flip: 'قلب أو تحريك بسيط', light: 'ظل أو إض
 const MISSED = { removal: 'سرقة / شيل', returned: 'إرجاع', added: 'إضافة', moved: 'نقل أو تحريك', other: 'شيء آخر' };
 function missedForm(){
   if(!ENG.baseCv){ toast('شغّل الكاميرا أولاً'); return; }
-  openModal(`<h3 style="margin:0 0 6px">🚩 ماذا حدث ولم يلاحظه النظام؟</h3><div class="sm mut" style="margin-bottom:10px">تُحفظ صورة العارضة الآن وصورتها المرجعية كمثال تدريب.</div>`
+  openModal(`<h3 style="margin:0 0 6px">🚩 ماذا حدث ولم يلاحظه النظام؟</h3><div class="sm mut" style="margin-bottom:10px">يُحفظ مقطع لآخر 3 دقائق مع صورة العارضة الآن وصورتها المرجعية.</div>`
     + Object.entries(MISSED).map(([k, v]) => `<button class="btn w" style="margin-bottom:6px" onclick="closeModal();missedSave('${k}')">${v}</button>`).join(''), true);
 }
 function missedSave(what){
