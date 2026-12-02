@@ -19,6 +19,10 @@ try:
     mb.VID.update(sess=Fake(), head=h, np=np)
     p = mb.vid_judge(bytes(8 * 224 * 224 * 3)); want = 1 / (1 + math.exp(-(sum(abs(c) for c in h['coef']) + h['b'])))
     check('bridge: probability from features and the shipped head', abs(p - want) < 1e-3 and len(h['coef']) == 512, '%.4f' % p)
+    import tempfile, base64, glob as _g
+    mb.HERE = tempfile.mkdtemp(); vid = mb.vid_log('cam-7', p); rows = [json.loads(l) for fn in _g.glob(os.path.join(mb.HERE, '*', 'vid', '*.jsonl')) for l in open(fn, encoding='utf-8')]
+    back = np.frombuffer(base64.b64decode(rows[0]['f']), dtype=np.float16) if rows else np.zeros(1)
+    check('bridge: visit fingerprint saved for later on-site training', len(rows) == 1 and rows[0]['id'] == vid and vid.startswith('cam-7-') and back.shape == (512,) and float(np.abs(back - f).max()) < 0.01)
     try: mb.vid_judge(b'123'); bad = False
     except ValueError: bad = True
     check('bridge: wrong payload size rejected', bad)

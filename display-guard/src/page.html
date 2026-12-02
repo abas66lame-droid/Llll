@@ -1216,7 +1216,7 @@ const CONCEAL = { st: {}, last: {}, tracks: [],
 /* ----- نموذج الفيديو المدرَّب (2026-12): «عين» فيديو جاهزة (X-CLIP، رخصة MIT) مجمَّدة + رأس صغير تدرّب على مقاطع سرقة/عادي. يعمل على المعالج
    فقط (0.3 ث للمقطع) عبر الجسر، ولا يُستدعى إلا مرة واحدة بعد كل «زيارة» شخص للصورة: 8 لقطات موزعة على مدة وجوده.
    (قياس على 40 مقطعاً لم يرها: يمسك 14–15 من 20 سرقة مقابل 9 للنظام قبله، و3 من 20 عادي) ----- */
-const VID = { ok: false, span: null, busy: false, TH: 0.5,
+const VID = { ok: false, span: null, busy: false, TH: 0.5, N: 8,
   async init(){ if(window.VID_SCORE){ this.ok = true; return; } if(!onBridge()) return; try{ const j = await (await fetch('/vid/status', { cache: 'no-store' })).json(); this.ok = !!j.ok; if(j.th) this.TH = j.th; }catch(_){} },
   seen(t){ if(!this.ok) return; if(!this.span) this.span = { a: t, b: t }; else this.span.b = t; },
   tick(){ const t = now(); if(!this.ok) return;
@@ -1224,21 +1224,21 @@ const VID = { ok: false, span: null, busy: false, TH: 0.5,
     const s = this.span, gap = Math.max(3, pollSec() * 1.5); if(!s || this.busy) return;
     if(t - s.b > gap || t - s.a > 30){ this.span = t - s.b > gap ? null : { a: t, b: t }; if(s.b - s.a >= 3) this.check(s.a - 1, s.b + 1); } },
   async frames(a, b){
-    const F = Array.from({ length: 8 }, (_, i) => a + (b - a) * i / 7).map(w => CLIP.buf.reduce((q, f) => !q || Math.abs(f.t - w) < Math.abs(q.t - w) ? f : q, null)); if(F.some(f => !f)) return null;
-    const cv = document.createElement('canvas'); cv.width = cv.height = 224; const x = cv.getContext('2d', { willReadFrequently: true }), out = new Uint8Array(8 * 150528);
-    for(let k = 0; k < 8; k++){ const im = await createImageBitmap(F[k].b), q = Math.min(im.width, im.height); x.drawImage(im, (im.width - q) / 2, (im.height - q) / 2, q, q, 0, 0, 224, 224);
+    const N = this.N, F = Array.from({ length: N }, (_, i) => a + (b - a) * i / (N - 1)).map(w => CLIP.buf.reduce((q, f) => !q || Math.abs(f.t - w) < Math.abs(q.t - w) ? f : q, null)); if(F.some(f => !f)) return null;
+    const cv = document.createElement('canvas'); cv.width = cv.height = 224; const x = cv.getContext('2d', { willReadFrequently: true }), out = new Uint8Array(N * 150528);
+    for(let k = 0; k < N; k++){ const im = await createImageBitmap(F[k].b), q = Math.min(im.width, im.height); x.drawImage(im, (im.width - q) / 2, (im.height - q) / 2, q, q, 0, 0, 224, 224);
       const d = x.getImageData(0, 0, 224, 224).data; for(let i = 0, j = k * 150528; i < d.length; i += 4){ out[j++] = d[i]; out[j++] = d[i + 1]; out[j++] = d[i + 2]; } if(im.close) im.close(); }
     return out; },
   async check(a, b){ this.busy = true;
     try{ const px = await this.frames(a, b); if(!px) return; let p = null;
-      if(window.VID_SCORE) p = await window.VID_SCORE(px, a, b); else { const r = await fetch('/vid/judge', { method: 'POST', body: px }); if(r.ok) p = (await r.json()).p; }
+      if(window.VID_SCORE) p = await window.VID_SCORE(px, a, b); else { const r = await fetch('/vid/judge?cam=' + encodeURIComponent(CAM_ID || ''), { method: 'POST', body: px }); if(r.ok){ const j = await r.json(); p = j.p; this.lastId = j.id || ''; } }
       if(typeof p === 'number') this.result(p, a, b); }catch(_){ }finally{ this.busy = false; } },
   result(p, a, b){
-    S.vidLast = { p: +p.toFixed(3), t: now() }; if(p < this.TH) return; const z = S.zones.find(z => z.auto); if(!z) return;
+    S.vidLast = { p: +p.toFixed(3), t: now(), id: this.lastId || '', a, b }; if(p < this.TH) return; const z = S.zones.find(z => z.auto); if(!z) return;
     if(S.events.some(e => e.vid && e.kind === 'conceal' && b - e.t_start < 60 && e.status === 'incident')) return;   // تنبيه واحد للزيارة الطويلة لا تنبيه كل 30 ثانية
     const tag = ' نموذج الفيديو المدرَّب: احتمال سرقة ' + Math.round(p * 100) + '%.', old = S.events.find(e => e.kind === 'conceal' && e.t_start >= a - 2 && e.t_start <= b + 4 && !e.vid);
-    if(old){ const was = old.status; old.vid = +p.toFixed(2); old.note = ((old.note || '') + tag).trim(); if(was === 'info'){ old.status = 'incident'; old.t_end = undefined; old.deadline = now(); } putEvent(old); if(was === 'info') alertEv(old); return; }
-    const c = grabFrame(), e = { id: rid(), zone: z.id, kind: 'conceal', status: 'incident', t_start: b, deadline: b, box: { x: z.x, y: z.y, w: z.w, h: z.h }, vid: +p.toFixed(2), seq: 1, img_b: c ? ENG.shot(c, z, '#e0a020') : '', note: ('حركة تشبه السرقة.' + tag + ' راجع المقطع.') };
+    if(old){ const was = old.status; old.vid = +p.toFixed(2); old.vidId = this.lastId || ''; old.note = ((old.note || '') + tag).trim(); if(was === 'info'){ old.status = 'incident'; old.t_end = undefined; old.deadline = now(); } putEvent(old); if(was === 'info') alertEv(old); return; }
+    const c = grabFrame(), e = { id: rid(), zone: z.id, kind: 'conceal', status: 'incident', t_start: b, deadline: b, box: { x: z.x, y: z.y, w: z.w, h: z.h }, vid: +p.toFixed(2), vidId: this.lastId || '', seq: 1, img_b: c ? ENG.shot(c, z, '#e0a020') : '', note: ('حركة تشبه السرقة.' + tag + ' راجع المقطع.') };
     CONCEAL.strip({ x: 0.25, y: 0.2, w: 0.45, h: 0.5 }, (a + b) / 2).then(img => { if(img) e.img_a = img; addEvent(e); alertEv(e); }); }
 };
 /* ----- تتبّع الأيدي: سجل أماكن الأيدي بالوقت (آخر 3 دقائق) ----- */

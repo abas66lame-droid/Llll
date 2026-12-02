@@ -496,7 +496,25 @@ def vid_judge(raw):
     x = ((x - np.array([0.485, 0.456, 0.406], np.float32)) / np.array([0.229, 0.224, 0.225], np.float32)).transpose(0, 3, 1, 2)[None]
     with VID['lock']: f = VID['sess'].run(None, {'pixel_values': x})[0][0]
     h = VID['head']; z = float(np.dot((f - np.array(h['mean'], np.float32)) / np.array(h['scale'], np.float32), np.array(h['coef'], np.float32)) + h['b'])
+    VID['last'] = f
     return 1.0 / (1.0 + np.exp(-z))
+def vid_log(cam, p):
+    # (قياس 2026-12 على 889 مقطعاً حقيقياً من كاميرات محلات) نموذج تدرّب على محل آخر يمسك 12% فقط، وعلى نفس الكاميرات 63%: التدريب على
+    # كاميرات المحل نفسه هو الشرط. لذلك تُحفظ «بصمة» كل زيارة (512 رقماً، نحو 1.4KB، بلا صور) في نسخة مرصاد/vid/<اليوم>.jsonl،
+    # وتُربط لاحقاً بتعليم الموظف (✓/✗/فات النظام) عبر رقم الزيارة لإعادة تدريب الرأس على كاميرات المحل. تُحذف الملفات الأقدم من 30 يوماً.
+    import base64
+    vid = '%s-%d' % (re.sub(r'[^\w-]', '', cam)[:40] or 'cam', int(time.time() * 1000))
+    try:
+        d = os.path.join(HERE, 'نسخة مرصاد', 'vid'); os.makedirs(d, exist_ok=True)
+        with VID['lock']:
+            with open(os.path.join(d, time.strftime('%Y-%m-%d') + '.jsonl'), 'a', encoding='utf-8') as fh:
+                fh.write(json.dumps({'id': vid, 't': round(time.time(), 1), 'cam': cam[:40], 'p': round(float(p), 4), 'f': base64.b64encode(VID['last'].astype(VID['np'].float16).tobytes()).decode()}) + '\n')
+        if not VID.get('pruned') or time.time() - VID['pruned'] > 86400:
+            VID['pruned'] = time.time()
+            for n in os.listdir(d):
+                if n.endswith('.jsonl') and time.time() - os.path.getmtime(os.path.join(d, n)) > 30 * 86400: os.remove(os.path.join(d, n))
+    except Exception: pass
+    return vid
 
 
 # ----- تنزيل الذكاء المحلي بضغطة: نعرف كرت الشاشة، ونختار أقوى نموذج يدخل بذاكرته، وننزّله عبر Ollama مع نسبة التقدّم -----
@@ -643,7 +661,9 @@ class H(BaseHTTPRequestHandler):
         if route == 'vid/judge':   # نموذج الفيديو المدرَّب: 8 لقطات خام من الصفحة -> احتمال السرقة
             raw = self.rfile.read(int(self.headers.get('Content-Length', 0) or 0))
             if not vid_load(): return self.jsend({'ok': False, 'error': VID['err']})
-            try: return self.jsend({'ok': True, 'p': round(float(vid_judge(raw)), 4)})
+            try:
+                p = float(vid_judge(raw)); cam = (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('cam') or [''])[0]
+                return self.jsend({'ok': True, 'p': round(p, 4), 'id': vid_log(cam, p)})
             except Exception as e: return self.jsend({'ok': False, 'error': str(e)[:120]})
         if route == 'ai/install':   # تنصيب Ollama من داخل مِرصاد
             self.rfile.read(int(self.headers.get('Content-Length', 0) or 0))
