@@ -470,6 +470,35 @@ def local_judge(body):
             'confidence': max(0.0, min(1.0, float(v.get('confidence') or 0))), 'risk': v.get('risk') if v.get('risk') in ('low', 'medium', 'high') else 'medium', 'model': 'local:' + model}
 
 
+# ----- نموذج الفيديو المدرَّب (اختياري): «عين» فيديو جاهزة بصيغة ONNX تعمل على المعالج (بلا كرت شاشة) + رأس صغير تدرّب على مقاطع سرقة/عادي.
+# يحتاج numpy و onnxruntime وملف mirsad_video.onnx بجانب البرنامج (أو في مجلد MIRSAD_VID)، و vid_head.json (يأتي مع البرنامج). بدونها /vid/status يرجّع ok=false والصفحة تتجاهله.
+VID = {'sess': None, 'head': None, 'err': '', 'lock': threading.Lock()}
+def vid_load():
+    if VID['sess'] or VID['err']: return VID['sess'] is not None
+    try:
+        import numpy as np, onnxruntime as ort
+        # الرأس الصغير يأتي مع البرنامج؛ ملف «العين» (mirsad_video.onnx، ~127MB) يوضع بجانب البرنامج
+        dirs = [d for d in (os.environ.get('MIRSAD_VID'), os.path.dirname(os.path.abspath(sys.executable)) if BUNDLE else None, HERE, BUNDLE) if d]
+        find = lambda n: next((os.path.join(d, n) for d in dirs if os.path.exists(os.path.join(d, n))), None)
+        hp, mp = find('vid_head.json'), find('mirsad_video.onnx')
+        if not hp or not mp: raise FileNotFoundError('mirsad_video.onnx' if not mp else 'vid_head.json')
+        VID['head'] = json.load(open(hp, encoding='utf-8'))
+        so = ort.SessionOptions(); so.intra_op_num_threads = 2   # لا نأخذ كل أنوية الحاسبة من الكاميرات
+        VID['sess'] = ort.InferenceSession(mp, so, providers=['CPUExecutionProvider']); VID['np'] = np
+        return True
+    except Exception as e:
+        VID['err'] = str(e)[:200]; return False
+def vid_judge(raw):
+    # raw: 8 لقطات RGB بحجم 224×224 (بايتات خام من الصفحة). يرجّع احتمال السرقة 0..1
+    np = VID['np']; x = np.frombuffer(raw, dtype=np.uint8)
+    if x.size != 8 * 224 * 224 * 3: raise ValueError('bad size')
+    x = x.reshape(8, 224, 224, 3).astype(np.float32) / 255.0
+    x = ((x - np.array([0.485, 0.456, 0.406], np.float32)) / np.array([0.229, 0.224, 0.225], np.float32)).transpose(0, 3, 1, 2)[None]
+    with VID['lock']: f = VID['sess'].run(None, {'pixel_values': x})[0][0]
+    h = VID['head']; z = float(np.dot((f - np.array(h['mean'], np.float32)) / np.array(h['scale'], np.float32), np.array(h['coef'], np.float32)) + h['b'])
+    return 1.0 / (1.0 + np.exp(-z))
+
+
 # ----- تنزيل الذكاء المحلي بضغطة: نعرف كرت الشاشة، ونختار أقوى نموذج يدخل بذاكرته، وننزّله عبر Ollama مع نسبة التقدّم -----
 PULL = {'model': '', 'status': '', 'pct': 0, 'done': False, 'error': ''}
 def gpu_info():
@@ -611,6 +640,11 @@ class H(BaseHTTPRequestHandler):
         if o and not (o.startswith('http://127.0.0.1') or o.startswith('http://localhost')):   # لا تقبل حفظ الإعدادات من مواقع أخرى
             self.head(403, 'text/plain'); return
         route = urllib.parse.urlsplit(self.path).path.strip('/')
+        if route == 'vid/judge':   # نموذج الفيديو المدرَّب: 8 لقطات خام من الصفحة -> احتمال السرقة
+            raw = self.rfile.read(int(self.headers.get('Content-Length', 0) or 0))
+            if not vid_load(): return self.jsend({'ok': False, 'error': VID['err']})
+            try: return self.jsend({'ok': True, 'p': round(float(vid_judge(raw)), 4)})
+            except Exception as e: return self.jsend({'ok': False, 'error': str(e)[:120]})
         if route == 'ai/install':   # تنصيب Ollama من داخل مِرصاد
             self.rfile.read(int(self.headers.get('Content-Length', 0) or 0))
             if os.name != 'nt': return self.jsend({'ok': False, 'error': 'التنصيب التلقائي لويندوز بس'})
@@ -750,6 +784,8 @@ class H(BaseHTTPRequestHandler):
                 if os.path.exists(fp):
                     self.head(200, 'text/html; charset=utf-8'); self.wfile.write(open(fp, 'rb').read()); return
             self.head(404, 'text/plain; charset=utf-8'); self.wfile.write('ضع mirsad.html بجانب الجسر'.encode()); return
+        if path == 'vid/status':   # هل نموذج الفيديو المدرَّب جاهز على هذه الحاسبة؟
+            ok = vid_load(); return self.jsend({'ok': ok, 'th': (VID['head'] or {}).get('th', 0.5) if ok else None, 'error': VID['err']})
         if path == 'ai/status':
             m, tags = local_model(); g = gpu_info()
             return self.jsend({'ok': bool(m), 'model': m or '', 'installed': tags[:20], 'ollama': ollama_up(), 'gpu': g, 'suggest': pick_model(g['vram_gb']), 'pull': PULL, 'inst': INST, 'win': os.name == 'nt'})
