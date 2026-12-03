@@ -136,6 +136,11 @@ SCENARIOS = {
     # الجلسة الميدانية 7
     # كاميرا بعيدة (تجربة 30 مقطع، 2026-12): نموذج تعلّم على كاميرات قريبة أن «التغيّر الصغير = إنذار غلط» (وزن الحجم هو الأكبر) كان يكتم كل شيل
     # حقيقي في كاميرا قطعها صغيرة. بلا تاريخ للعارضة يبقى الحكم كما كان («غير مؤكد»)، وفي عارضة وسيط تغيّراتها صغير (≈ -6.4) يُقاس الحجم نسبةً لها فتُنذر
+    # شخص غير مرصود يقف أمام العارضة ثم يمشي: «انضاف ثم راح» = رجوع للمرجع القديم، لا شيل. والضابطان: يأخذ قطعة وهو واقف = شيل؛ قطعة نُقلت ثم اختفت = شيل
+    'standleave': ('standleave.y4m', [ZALL], 46, lambda ev: NO_ALARM(ev) and not [1 for _, k, _ in ev if k in ('removal', 'weak')], None, {'ai': False, 'mp': False}),
+    'standtake': ('standtake.y4m', [ZALL], 46, lambda ev: [s for _, k, s in ev if k == 'removal'] == ['incident'], None, {'ai': False, 'mp': False}),
+    'standfidget': ('standfidget.y4m', [ZALL], 48, lambda ev: NO_ALARM(ev) and not [1 for _, k, _ in ev if k in ('removal', 'weak')] and len([1 for _, k, _ in ev if k == 'added']) <= 2, None, {'ai': False, 'mp': False}),
+    'movesteal': ('movesteal.y4m', [ZALL], 46, lambda ev: [s for _, k, s in ev if k == 'removal' and s == 'incident'] == ['incident'], None, {'ai': False, 'mp': False}),
     'farcam_new': ('farcam.y4m', [ZALL], 24, lambda ev: NO_ALARM(ev) and [k for _, k, _ in ev if k in ('removal', 'weak')] == ['weak'], FAR_MODEL),
     'farcam': ('farcam.y4m', [ZALL], 24, lambda ev: [s for _, k, s in ev if k == 'removal'] == ['incident'] and not [1 for _, k, _ in ev if k == 'weak'], FAR_MODEL + "SCALE.st = { za: Array(12).fill(-6.4) };"),
     'smallreturn': ('smallreturn.y4m', [ZALL], 50, lambda ev: len([1 for _, k, s in ev if k == 'removal' and s == 'incident']) >= 2 and not [1 for _, k, s in ev if k == 'removal' and s in ('returned', 'resolved')], MOCK_HAND, {'fine': True}),

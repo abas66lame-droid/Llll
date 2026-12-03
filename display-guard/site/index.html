@@ -583,6 +583,7 @@ const fineOf = z => z.sens === 'fine' || (z.sens !== 'normal' && (!!S.cfg.fine |
 // (محاكاة: قطعة 30×20 بكسل تُكشف 0/6، وبالخلايا الدقيقة 6/6). لذلك الصورة الكاملة تُقارن دائماً بالخلايا الدقيقة؛ والحذر باقٍ في القرار:
 // التغيّر الصغير جداً بلا يد أو شخص يبقى «غير مؤكد» إلا إذا كانت المنطقة دقيقة فعلاً (fineOf)
 const fineDet = z => fineOf(z) || !!z.auto;
+const PRE_TTL = 600, PRE_MAX = 12;
 const MOVE_SIM = 0.8; // حد تطابق بصمة القطعة لاعتبار الشيل «نقلاً»
 const PUT = 0.25; // قطبية التغيّر: فوقها = وُضع شيء بوضوح، وتحت سالبها = أُخذ شيء بوضوح
 const MOVE_SIM_HAND = 0.6;
@@ -823,10 +824,10 @@ function loop(){
 
 /* =================== المحرك =================== */
 const ENG = {
-  base: null, prev: null, baseCv: null, zst: {},
+  base: null, prev: null, baseCv: null, zst: {}, pre: [],
   camMove: 0, camBump: 0, settle: 0, hb: null, blindSince: 0, blindEv: null,
-  reset(){ this.blind = []; this.base = null; this.prev = null; this.baseCv = null; this.zst = {}; this.camMove = 0; this.camBump = 0; this.settle = 0; this.hb = null; this.blindSince = 0; this.blindEv = null; this.chkCv = null; S.moving = {}; S.diag = {}; S.camState = 'ok'; },
-  rebaseAll(F, c, ppl){ this.base = DET.clone(F); this.baseCv.getContext('2d').drawImage(c, 0, 0); this.zst = {}; this.hb = DET.health(F);
+  reset(){ this.blind = []; this.pre = []; this.base = null; this.prev = null; this.baseCv = null; this.zst = {}; this.camMove = 0; this.camBump = 0; this.settle = 0; this.hb = null; this.blindSince = 0; this.blindEv = null; this.chkCv = null; S.moving = {}; S.diag = {}; S.camState = 'ok'; },
+  rebaseAll(F, c, ppl){ this.base = DET.clone(F); this.baseCv.getContext('2d').drawImage(c, 0, 0); this.zst = {}; this.pre = []; this.hb = DET.health(F);
     this.blind = this.blindFrom(ppl); this.baseTaken(c); },
   // الأشخاص الموجودون لحظة أخذ المرجع: ما خلفهم غير معروف حتى يذهبوا. يبقى المكان «محجوباً» طالما الشخص نفسه يُرى واقفاً فيه
   // (صلاحية 10 دقائق من آخر رؤية)، وبعد أول ظهور لما خلفه بنصف دقيقة يرجع المكان مراقَباً كالعادة (حتى لا تُبتلع سرقة لاحقة فيه)
@@ -965,7 +966,8 @@ const ENG = {
       // لا نحكم والصورة ما زالت تتحرك (قطعة تستقر بعد دفعها): المقارنة تأتي تلقائياً حين تثبت
       if(frac > 0.01 || cnt >= 3){ S.moving[z.id] = true; S.diag[z.id] = { state: 'motion' }; if(!z.auto) continue; crowd = true; }
       if(!crowd) S.moving[z.id] = false;
-      const r = DET.compareZone(this.base, F, z, sh, { fine: fineDet(z) });
+      let r = DET.compareZone(this.base, F, z, sh, { fine: fineDet(z) });
+      if(!crowd && this.pre.length) r = this.rollback(z, r, F, c, sh) || r;
       S.diag[z.id] = { state: crowd ? 'person' : 'ok', changed: r.changed, r };
       if(crowd && r.changed > 0.5){ zs.crowdPrev = []; continue; }
       if(r.changed > 0.5){
@@ -1025,12 +1027,43 @@ const ENG = {
       if(crowd){ parts.push(...regs); continue; }
       zs.judged = now(); toRebase.push(z);
     }
-    this.decide(cands, c, night);
+    this.decide(cands, c, night); this.reAdd = null;
     toRebase.forEach(z => this.rebase(z, F, c));
     parts.forEach(g => this.rebase({ x: Math.max(0, g.x - g.w * 0.15), y: Math.max(0, g.y - g.h * 0.15), w: Math.min(1, g.w * 1.3), h: Math.min(1, g.h * 1.3) }, F, c));
     // انزياح بسيط مستقر بدون أي تغيّر في العارضات: نعيد المحاذاة بهدوء حتى لا تتراكم الإزاحة
     if(moved && gm < 0.03 && S.zones.every(z => { const d = S.diag[z.id]; return d && d.state === 'ok' && d.r && !d.r.regions.length; }) && !P().length) this.rebaseAll(F, c);
     this.prev = F;
+  },
+  // «انضاف ثم راح» (تجربة 30 مقطع كاميرا بعيدة، 2026-12: أغلب الإنذارات الغلط): شخص ما شافه كاشف الأشخاص (بعيد/من فوق) وقف قدام العارضة،
+  // فانحسب «شي انضاف» وصار جزءاً من المرجع، ولما مشى انحسب «شي انشال» وطلع إنذار. الحل: مع كل تغيّر معلوماتي بلا يد (انضاف/تبديل/غير مؤكد)
+  // نحتفظ بقصاصة المرجع قبله (10 دقائق، 12 قصاصة بالأكثر). إذا تغيّر نفس المكان بعدها نرجّع مرجعه القديم ونقارن من جديد:
+  // رجع مثل ما كان = لا حدث؛ ناقصة منه قطعة (أخذها وهو واقف) = شيل بصورة «قبل» الصحيحة. اللي انحط بيد مرصودة ما يدخل (قطعة حقيقية: أخذها شيل)
+  snap(zid, box, e, t0){
+    if(!this.baseCv || (DBG_CUR && DBG_CUR.hand)) return;
+    // نحتفظ بقصاصة المكان فقط (مع هامش 15%) لا بالصورة كلها: ذاكرة قليلة حتى مع 16 كاميرا
+    const W = this.baseCv.width, H = this.baseCv.height, x0 = Math.max(0, Math.floor((box.x - box.w * 0.15) * W)), y0 = Math.max(0, Math.floor((box.y - box.h * 0.15) * H));
+    const x1 = Math.min(W, Math.ceil((box.x + box.w * 1.15) * W)), y1 = Math.min(H, Math.ceil((box.y + box.h * 1.15) * H)); if(x1 - x0 < 2 || y1 - y0 < 2) return;
+    const v = document.createElement('canvas'); v.width = x1 - x0; v.height = y1 - y0; v.getContext('2d').drawImage(this.baseCv, x0, y0, v.width, v.height, 0, 0, v.width, v.height);
+    this.pre.push({ zid, box: { x: box.x, y: box.y, w: box.w, h: box.h }, px: [x0, y0], W, H, t: t0 || now(), cv: v, id: e && e.id }); if(this.pre.length > PRE_MAX) this.pre.shift();
+  },
+  rollback(z, r, F, c, sh){
+    const t = now(), W = this.baseCv.width, H = this.baseCv.height; this.pre = this.pre.filter(p => t - p.t < PRE_TTL && p.W === W && p.H === H);
+    if(!r.regions.length) return null;
+    const hit = this.pre.filter(p => p.zid === z.id && r.regions.some(g => inFrac(g, p.box) * bArea(g) >= 0.5 * Math.min(bArea(g), bArea(p.box))));
+    if(!hit.length) return null;
+    // الأحدث أولاً والأقدم أخيراً: حيث تتقاطع المربعات تفوز أقدم صورة (الحالة الأصلية قبل كل ما انضاف)
+    hit.sort((a, b) => b.t - a.t);
+    const tmp = document.createElement('canvas'); tmp.width = W; tmp.height = H; const tx = tmp.getContext('2d', { willReadFrequently: true }); tx.drawImage(this.baseCv, 0, 0);
+    for(const p of hit) tx.drawImage(p.cv, p.px[0], p.px[1]);
+    const F0 = DET.frameFromCanvas(tmp); if(F0.w !== F.w || F0.h !== F.h) return null;
+    for(const p of hit) this.rebase({ x: p.px[0] / W, y: p.px[1] / H, w: (p.cv.width - 1) / W, h: (p.cv.height - 1) / H }, F0, tmp);
+    this.pre = this.pre.filter(p => !hit.includes(p));
+    const r2 = DET.compareZone(this.base, F, z, sh, { fine: fineDet(z) });
+    // الشي ما زال موجوداً (الشخص حرّك يده بس): نفس «الإضافة» ترجع تنحسب بهدوء بلا حدث ثانٍ، وبوقتها الأصلي (المهلة 10 دقائق من أول ظهور)
+    this.reAdd = hit.filter(p => r2.regions.some(g => bIoU(g, p.box) > 0.5));
+    for(const p of hit){ if(r2.regions.some(g => ix(g, p.box))) continue; const e = p.id && S.events.find(x => x.id === p.id);
+      if(e && !e.undone){ e.undone = t; e.note = ((e.note || '') + ' ↩ المكان رجع مثل ما كان قبل هذا التغيّر (شخص وقف هنا أو غرض مؤقت).').trim(); putEvent(e); } }
+    return r2;
   },
   extras(z, e){
     const zs = this.zst[z.id] || {};
@@ -1088,15 +1121,15 @@ const ENG = {
     // حجم التغيّر نسبةً لهذه العارضة (انظر SCALE): الإزاحة تُحسب قبل إضافة هذا التغيّر نفسه
     const sc = night ? 0 : SCALE.shift(z.id); if(!night){ if(DBG_CUR && sc) DBG_CUR.sc = sc; SCALE.add(z.id, box); }
     // كاميرا سقف: التغيّر الذي يشبه جزء شخص (فلتر RetailAction) لا يُنذر — يُسجَّل «غير مؤكد» للمراجعة
-    if(!night && isCeil() && RA_MODEL && DBG_CUR && !DBG_CUR.hand && DBG_CUR.ra !== undefined && DBG_CUR.ra < (DBG_CUR.raTh || RA_MODEL.th)){ /* يد رُصدت عند المكان = دليل أخذ قوي: لا نخفّضه */ e.kind = 'weak'; e.status = 'info'; e.t_end = t; e.note = (e.note + ' غير مؤكد: فلتر كاميرات السقف' + (DBG_CUR.vis ? ' بالرؤية' : '') + ' يرجّح أنه جزء شخص لا قطعة (' + Math.round(DBG_CUR.ra * 100) + '%).').trim(); addEvent(e); return; }
+    if(!night && isCeil() && RA_MODEL && DBG_CUR && !DBG_CUR.hand && DBG_CUR.ra !== undefined && DBG_CUR.ra < (DBG_CUR.raTh || RA_MODEL.th)){ /* يد رُصدت عند المكان = دليل أخذ قوي: لا نخفّضه */ e.kind = 'weak'; e.status = 'info'; e.t_end = t; e.note = (e.note + ' غير مؤكد: فلتر كاميرات السقف' + (DBG_CUR.vis ? ' بالرؤية' : '') + ' يرجّح أنه جزء شخص لا قطعة (' + Math.round(DBG_CUR.ra * 100) + '%).').trim(); this.snap(z.id, box, e); addEvent(e); return; }
     // (الجلسة الميدانية 9) يد أخذت القطعة وخرجت حاملة/مخفية لها، والنموذج الخاص القديم خفّضها «غير مؤكد» (6%): دليل اليد القوي يغلب أي نموذج تخفيض
     const ca = DBG_CUR && DBG_CUR.carry, strongHand = !!(DBG_CUR && DBG_CUR.hand && ca && (ca.v === 'take' || ca.hide >= 0.8));
     // (بيانات المحل الحقيقية، 119 حالة «نقص» صنّفها الموظفون 23–28/11) تغيّر صغير جداً (< 0.4% من الصورة) بدون يد وبدون شخص:
     // 21 من 57 إنذار غلط كانت هيچ، مقابل 1 من 62 سرقة حقيقية. يتسجّل «غير مؤكد» (يبقى بالسجل ويتصنّف)، مو إنذار. بالليل وبالعارضات «دقيقة» ما يطبّق
     const ev = !!(DBG_CUR && DBG_CUR.hand) || !!e.who || /يد|شخص/.test(e.note || '');
-    if(!night && !fineOf(z) && box.w * box.h < 0.004 * Math.exp(sc) && !ev){ e.kind = 'weak'; e.status = 'info'; e.t_end = t; e.note = (e.note + ' غير مؤكد: تغيّر صغير جداً بدون يد أو شخص.').trim(); addEvent(e); return; }
+    if(!night && !fineOf(z) && box.w * box.h < 0.004 * Math.exp(sc) && !ev){ e.kind = 'weak'; e.status = 'info'; e.t_end = t; e.note = (e.note + ' غير مؤكد: تغيّر صغير جداً بدون يد أو شخص.').trim(); this.snap(z.id, box, e); addEvent(e); return; }
     const pr = night || strongHand ? null : modelP(e, DBG_CUR);
-    if(pr !== null){ e.p = pr; if(pr < window.HARIS_MODEL.th){ e.kind = 'weak'; e.status = 'info'; e.t_end = t; e.note = (e.note + ' غير مؤكد: احتمال السرقة ' + Math.round(pr * 100) + '% حسب النموذج.').trim(); addEvent(e); return; } }
+    if(pr !== null){ e.p = pr; if(pr < window.HARIS_MODEL.th){ e.kind = 'weak'; e.status = 'info'; e.t_end = t; e.note = (e.note + ' غير مؤكد: احتمال السرقة ' + Math.round(pr * 100) + '% حسب النموذج.').trim(); this.snap(z.id, box, e); addEvent(e); return; } }
     addEvent(e);
     if(!night) trySale(e);
     if(night) alertEv(e);
@@ -1225,6 +1258,8 @@ const ENG = {
     const ev = { id: rid(), zone: z.id, kind, status: 'info', t_start: now(), t_end: now(), box, note: note || '',
       img_b: this.shot(this.baseCv, reg, '#e0a020'), img_a: this.shot(c, reg, '#38a169'), img_c: this.crop(this.baseCv, c, reg) };
     if(kind === 'blocked'){ const r0 = grayThumb(this.baseCv, box); if(r0) ev.ref = r0; }
+    if(kind === 'added'){ const q = (this.reAdd || []).find(p => p.zid === z.id && bIoU(p.box, box) > 0.5); if(q){ this.snap(z.id, box, { id: q.id }, q.t); return; } }
+    if(kind === 'added' || kind === 'swap') this.snap(z.id, box, ev);
     addEvent(ev); return ev;
   },
   // الحاجز انشال: المكان رجع مثل ما كان قبل الحجب ← نسكّر «محجوب» بـ«المنتج موجود ✓» بلا إنذار

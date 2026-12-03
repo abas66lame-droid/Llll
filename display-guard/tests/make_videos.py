@@ -462,6 +462,18 @@ def field7():
     C_ = [('gift', 150, 250), ('wbox', 280, 240)]
     write_y4m('crowdtake.y4m', [f(C_, k) for k in range(28)] + [f(C_[1:], k) for k in range(250)])
     write_y4m('crowdstill.y4m', [f(C_, k) for k in range(278)])
+    # 7) (تجربة 30 مقطع كاميرا بعيدة، 2026-12) شخص وقف قدام العارضة والكاشف ما شافه (بعيد/من فوق): انحسب «شي انضاف» وصار مرجعاً،
+    #    ولما مشى انحسب «شي انشال» وطلع إنذار. standleave: يوقف 15 ث ويمشي — يُفترض: لا شيل. standtake: نفسه بس ياخذ العلبة البيضاء
+    #    اللي كان مغطيها — يُفترض: شيل واحد. movesteal: قطعة تنتقل لمكان ثانٍ ثم تختفي منه — يُفترض: شيل (القطعة راحت فعلاً)
+    rng = np.random.default_rng(97); f = lambda it, pr=None: noisy(rng, ws(it, None, pr, green=False), 3)
+    come = lambda it: [f(it, 40), f(it, 120)]; go = lambda it: [f(it, 120), f(it, 40)]
+    write_y4m('standleave.y4m', [f(B_) for _ in range(24)] + come(B_) + [f(B_, 220) for _ in range(60)] + go(B_) + [f(B_) for _ in range(110)])
+    write_y4m('standtake.y4m', [f(B_) for _ in range(24)] + come(B_) + [f(B_, 220) for _ in range(40)] + [f(Bm, 220) for _ in range(20)] + go(Bm) + [f(Bm) for _ in range(110)])
+    # standfidget: واقف، يمدّ ذراعه 6 ث، يرجّعها، ثم يمشي — يُفترض: لا شيل، والسجل ما يتكرر (حدث «انضاف» واحد للشخص + واحد للذراع بالأكثر)
+    fa = lambda it, pr, arm: noisy(rng, ws(it, (345, 250) if arm else None, pr, marker=False, green=False), 3)
+    write_y4m('standfidget.y4m', [f(B_) for _ in range(24)] + come(B_) + [fa(B_, 220, 0) for _ in range(28)] + [fa(B_, 220, 1) for _ in range(24)] + [fa(B_, 220, 0) for _ in range(28)] + go(B_) + [f(B_) for _ in range(100)])
+    M0 = [('gift', 150, 250), ('wbox', 560, 240)]; M1 = [('gift', 380, 250), ('wbox', 560, 240)]
+    write_y4m('movesteal.y4m', [f(M0) for _ in range(24)] + [f(M1) for _ in range(60)] + [f(M1[1:]) for _ in range(110)])
 
 
 if __name__ == '__main__':
