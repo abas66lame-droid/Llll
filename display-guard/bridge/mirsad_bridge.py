@@ -499,7 +499,7 @@ def vid_judge(raw):
     h = VID['head']; z = float(np.dot((f - np.array(h['mean'], np.float32)) / np.array(h['scale'], np.float32), np.array(h['coef'], np.float32)) + h['b'])
     VID['last'] = f
     return 1.0 / (1.0 + np.exp(-z))
-def vid_log(cam, p):
+def vid_log(cam, p, w=0, cut=0):
     # (قياس 2026-12 على 889 مقطعاً حقيقياً من كاميرات محلات) نموذج تدرّب على محل آخر يمسك 12% فقط، وعلى نفس الكاميرات 63%: التدريب على
     # كاميرات المحل نفسه هو الشرط. لذلك تُحفظ «بصمة» كل زيارة (512 رقماً، نحو 1.4KB، بلا صور) في نسخة مرصاد/vid/<اليوم>.jsonl،
     # وتُربط لاحقاً بتعليم الموظف (✓/✗/فات النظام) عبر رقم الزيارة لإعادة تدريب الرأس على كاميرات المحل. تُحذف الملفات الأقدم من 30 يوماً.
@@ -509,7 +509,7 @@ def vid_log(cam, p):
         d = os.path.join(HERE, 'نسخة مرصاد', 'vid'); os.makedirs(d, exist_ok=True)
         with VID['lock']:
             with open(os.path.join(d, time.strftime('%Y-%m-%d') + '.jsonl'), 'a', encoding='utf-8') as fh:
-                fh.write(json.dumps({'id': vid, 't': round(time.time(), 1), 'cam': cam[:40], 'p': round(float(p), 4), 'f': base64.b64encode(VID['last'].astype(VID['np'].float16).tobytes()).decode()}) + '\n')
+                fh.write(json.dumps({'id': vid, 't': round(time.time(), 1), 'cam': cam[:40], 'p': round(float(p), 4), 'w': w, 'cut': cut, 'f': base64.b64encode(VID['last'].astype(VID['np'].float16).tobytes()).decode()}) + '\n')
         if not VID.get('pruned') or time.time() - VID['pruned'] > 86400:
             VID['pruned'] = time.time()
             for n in os.listdir(d):
@@ -663,8 +663,9 @@ class H(BaseHTTPRequestHandler):
             raw = self.rfile.read(int(self.headers.get('Content-Length', 0) or 0))
             if not vid_load(): return self.jsend({'ok': False, 'error': VID['err']})
             try:
-                p = float(vid_judge(raw)); cam = (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('cam') or [''])[0]
-                return self.jsend({'ok': True, 'p': round(p, 4), 'id': vid_log(cam, p)})
+                p = float(vid_judge(raw)); q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query); cam = (q.get('cam') or [''])[0]
+                num = lambda k: int((q.get(k) or ['0'])[0]) if (q.get(k) or ['0'])[0].isdigit() else 0
+                return self.jsend({'ok': True, 'p': round(p, 4), 'id': vid_log(cam, p, min(120, num('w')), 1 if num('cut') else 0)})
             except Exception as e: return self.jsend({'ok': False, 'error': str(e)[:120]})
         if route == 'ai/install':   # تنصيب Ollama من داخل مِرصاد
             self.rfile.read(int(self.headers.get('Content-Length', 0) or 0))

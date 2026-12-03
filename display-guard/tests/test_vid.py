@@ -40,4 +40,19 @@ hi, e1 = asyncio.run(page('0.9')); lo, e2 = asyncio.run(page('0.1'))
 check('page: model called once per visit with 8 frames of 224x224', len(hi['calls']) >= 1 and all(c[0] == 8 * 224 * 224 * 3 for c in hi['calls']), hi['calls'])
 check('page: high probability raises a concealment alarm', any(e[0] == 'incident' and e[1] == 0.9 and e[2] for e in hi['ev']) and not e1, hi['ev'])
 check('page: low probability raises nothing', len(lo['calls']) >= 1 and not lo['ev'] and not e2, lo['ev'])
+# زيارة طويلة (حركة لا تتوقف، كالمحل المزدحم): لا تُوزَّع 8 لقطات على 30 ثانية، بل نافذة 12 ثانية حول أكثر لحظة اشتباه؛ والزيارة القصيرة تُفحص كاملة كما قيست
+async def windows():
+    async with async_playwright() as p:
+        b = await (p.chromium.launch(executable_path=os.environ['CHROME']) if os.environ.get('CHROME') else p.chromium.launch()); pg = await b.new_page()
+        await pg.add_init_script("window.VID_SCORE = async () => 0.1;")
+        await pg.goto('file://' + os.path.abspath(os.path.join(HERE, '..', 'haris.html'))); await pg.wait_for_timeout(600)
+        r = await pg.evaluate("""() => { const out = []; VID.ok = true; VID.check = (a, b, cut) => out.push([a, b, !!cut]); const t = now();
+          VID.span = { a: t - 31, b: t, hot: { t: t - 20, cp: 0.8 } }; VID.tick(); const cont = !!VID.span;
+          VID.span = { a: t - 31, b: t }; VID.tick();
+          VID.span = { a: t - 30, b: t - 18 }; VID.tick(); const ended = VID.span === null;
+          return { t, out, cont, ended }; }"""); await b.close(); return r
+w = asyncio.run(windows()); t = w['t']; o = w['out']
+check('page: a long busy visit is checked with a 12 s window around the most suspicious moment', len(o) == 3 and o[0][2] and abs((o[0][1] - o[0][0]) - 12) < 0.01 and o[0][0] <= t - 20 <= o[0][1] and w['cont'], [[round(x[0] - t, 1), round(x[1] - t, 1), x[2]] for x in o])
+check('page: without a suspicious moment the window is the last 12 s', len(o) == 3 and o[1][2] and abs(o[1][1] - t) < 0.01 and abs((o[1][1] - o[1][0]) - 12) < 0.01)
+check('page: a visit that ends by itself is still checked whole', len(o) == 3 and not o[2][2] and abs((o[2][1] - o[2][0]) - 14) < 0.01 and w['ended'])
 print('ALL PASS' if ok else 'FAILED'); sys.exit(0 if ok else 1)
