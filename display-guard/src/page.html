@@ -140,20 +140,18 @@ const MIRSAD_ICON = '<svg width="100%" xmlns="http://www.w3.org/2000/svg" viewBo
 if(SIMPLE) Object.assign(DEF, { test: true, testSec: 10, fine: true, conceal: true }); // نهج Veesion: كاميرا السقف تراقب حركة الإخفاء
 const S = {
   cfg: Object.assign({}, DEF, LS.get('haris_cfg', {})), zones: LS.get(ZKEY, []), cleaning: LS.get('haris_cleaning', {}),
-  events: [], sales: [], tab: 'mon', evf: 'open', src: null, stream: null, running: false, demo: null,
+  events: [], sales: [], tab: 'mon', evf: 'open', src: null, stream: null, running: false,
   lastTick: 0, lastMs: 0, frames: 0, moving: {}, diag: {}, camState: 'ok', alertSeq: 0, drawing: null, snap: null, adminOk: false
 };
 // ----- نسخة مقفولة (طلب الشركة): الموظف ما يغيّر أي إعداد ولا يطفي الحساسية العالية. التغيير بس عن طريق المطوّر (بالكود أو COMPANY_CFG بنسخة الشركة) -----
 const LOCKED = true, LOCK_CFG = { test: false, debug: false, ai: true, judge: true, night: false }; // «دقة عالية» تبقى على قيمتها (والسقفية تلقائياً عالية) بس مفتاحها انشال
 Object.assign(S.cfg, LOCK_CFG, window.COMPANY_CFG || {});
 const saveCfg = () => LS.set('haris_cfg', S.cfg), saveZones = () => LS.set(ZKEY, S.zones), saveCleaning = () => LS.set('haris_cleaning', S.cleaning);
-const isDemo = () => S.src === 'demo';
-const FAST = /[?&]fast/.test(location.search);
-const isTest = () => !isDemo() && !!S.cfg.test;
-const grace = () => isDemo() ? (FAST ? 0.25 : 0.5) : isTest() ? Math.max(3, +S.cfg.testSec || 10) / 60 : +S.cfg.grace || 20;
-const cleanMin = () => isDemo() ? (FAST ? 0.65 : 1.3) : isTest() ? 1 : +S.cfg.cleaning || 15;
-const saleWin = () => isDemo() ? 2 : isTest() ? 2 : +S.cfg.saleWin || 30;
-const pollSec = () => isDemo() ? 2 : isTest() ? 1 : Math.max(2, +S.cfg.poll || 10);
+const isTest = () => !!S.cfg.test;
+const grace = () => isTest() ? Math.max(3, +S.cfg.testSec || 10) / 60 : +S.cfg.grace || 20;
+const cleanMin = () => isTest() ? 1 : +S.cfg.cleaning || 15;
+const saleWin = () => isTest() ? 2 : +S.cfg.saleWin || 30;
+const pollSec = () => isTest() ? 1 : Math.max(2, +S.cfg.poll || 10);
 const blindSec = () => isTest() ? Math.max(3, +S.cfg.testSec || 10) : 60; // مدة تغطية العدسة قبل التنبيه
 // حساسية كل عارضة: «دقيق» للقطع الصغيرة، «عادي»، أو «تلقائي» = الإعداد العام
 // (طلب المستخدم: «خليه تلقائي ما يحتاج إعدادات») نوع الكاميرا يُعرف وحده من شكل الأشخاص: من السقف يظهر الشخص رأساً وكتفين
@@ -183,7 +181,7 @@ const NUDGE_SIM = 0.6; // إزاحة صغيرة: نفس القطعة قريبة 
 let DBG_CUR = null; // أرقام القرار تُحفظ مع الحدث لتحليل الأخطاء الميدانية // أخفّ عندما تتبّعت اليد الأخذ ثم الوضع (الدليل من الترتيب لا من البصمة وحدها)
 const fmtGrace = () => { const s = Math.round(grace() * 60); return s < 60 ? s + ' ثانية' : Math.round(s / 60) + ' دقيقة'; };
 function isNight(){
-  if(!S.cfg.night || isDemo() || isTest()) return false;
+  if(!S.cfg.night || isTest()) return false;
   const d = new Date(), cur = d.getHours() * 60 + d.getMinutes(), m = s => { const [h, mm] = String(s || '0:0').split(':'); return (+h) * 60 + (+mm); };
   const o = m(S.cfg.open), c = m(S.cfg.close); if(o === c) return false;
   return !(o < c ? (cur >= o && cur < c) : (cur >= o || cur < c));
@@ -343,7 +341,7 @@ function clearDemo(){
 }
 function useStream(st, kind){
   stopSource(true); clearDemo(); S.snap = null;
-  S.stream = st; S.src = kind; S.demo = null;
+  S.stream = st; S.src = kind;
   const v = $('#vid'); v.srcObject = st; v.play().catch(() => {});
   st.getVideoTracks()[0].addEventListener('ended', () => { if(S.stream === st){ if(kind === 'file'){ S.lastSrc = 'file'; stopSource(); return; } stopSource(); sourceLost(); } }); // نهاية فيديو التجربة مو انقطاع كاميرا
   // تثبيت التركيز بعد ما تستقر الكاميرا، حتى لا «يتنفس» العدسة وتتغير الصورة (يعمل على الأجهزة التي تدعمه)
@@ -358,13 +356,12 @@ function useStream(st, kind){
     if(r){ STAND.applyStand(r.stand, c); }
   }, 3000);
 }
-function startDemo(){ stopSource(true); S.snap = null; S.src = 'demo'; S.demo = new DemoSource(); S.demo.ensureZones(); startLoop(); render(); }
 function stopSource(silent){
   if(S.fileVid){ try{ S.fileVid.pause(); URL.revokeObjectURL(S.fileVid.src); S.fileVid.remove(); }catch(_){} S.fileVid = null; }
   if(!silent && CAM_ID && S.bridgeStop) fetch(bridgeUrl() + '/hb?cam=' + encodeURIComponent(CAM_ID), { method: 'POST' }).catch(() => {}); // إيقاف بإيدك = الحارس ما يرجّعها
   if(S.bridgeStop){ S.bridgeStop(); S.bridgeStop = null; }
   if(S.stream){ S.stream.getTracks().forEach(t => t.stop()); S.stream = null; }
-  S.src = null; S.demo = null; S.running = false; ENG.reset();
+  S.src = null; S.running = false; ENG.reset();
   if(!silent) render();
 }
 // نبضة للحارس بالجسر: طول ما الكاميرا تراقب، الجسر يعرف التبويب حي. لو انسد أو علّك يفتحه من جديد
@@ -378,9 +375,7 @@ function sourceLost(){
 }
 const lastFrame = () => (frameCv && frameCv.width > 1 ? frameCv : null);
 function grabFrame(){
-  let src, w, h;
-  if(isDemo()){ src = S.demo.render(); w = src.width; h = src.height; }
-  else { const v = $('#vid'); if(!v.videoWidth) return null; src = v; w = v.videoWidth; h = v.videoHeight; }
+  const src = $('#vid'); if(!src.videoWidth) return null; const w = src.videoWidth, h = src.videoHeight;
   frameCv.width = AW; frameCv.height = Math.round(AW * h / w);
   frameCv.getContext('2d', { willReadFrequently: true }).drawImage(src, 0, 0, frameCv.width, frameCv.height);
   return frameCv;
@@ -401,18 +396,18 @@ function loop(){
   ENG.deadlines(); VID.tick();
   if(!S.running || busy) return;
   // كشف الإخفاء يحتاج قراءات سريعة (الحركة تستغرق ثانية أو ثانيتين): كل 0.4ث أثناء وجود أشخاص أو حركة، وكل 2ث في الهدوء
-  if(!isCeil() && MP.pose && !isDemo() && now() - (S.poseAt || 0) >= (now() - (S.activeAt || 0) < 8 ? 0.4 : 2)){
+  if(!isCeil() && MP.pose && now() - (S.poseAt || 0) >= (now() - (S.activeAt || 0) < 8 ? 0.4 : 2)){
     busy = true; S.poseAt = now(); try{ const c = grabFrame(); if(c) CONCEAL.tick(c); }catch(e){ console.error(e); } busy = false;
   }
   // تتبّع الأيدي بسرعة (كل نصف ثانية) عند وجود حركة في العارضات: نعرف أين أخذت اليد وأين وضعت
-  if(S.cfg.ai && MP.state === 'ready' && !isDemo() && S.zones.length && now() - (S.handAt || 0) >= 0.5){
+  if(S.cfg.ai && MP.state === 'ready' && S.zones.length && now() - (S.handAt || 0) >= 0.5){
     busy = true; S.handAt = now(); try{ const c = grabFrame(); if(c && quickMotion(c)) mpPeople(c); }catch(e){ console.error(e); } busy = false;
   }
   if(now() - S.lastTick < pollSec() - 0.05) return;
   busy = true;
   try{
     const c = grabFrame();
-    if(c){ const t0 = performance.now(); ENG.process(c, (S.cfg.ai && !isDemo()) ? () => mpPeople(c) : null); S.lastMs = Math.round(performance.now() - t0); S.lastTick = now(); S.frames++; if(S.tab === 'mon') updMon(); }
+    if(c){ const t0 = performance.now(); ENG.process(c, S.cfg.ai ? () => mpPeople(c) : null); S.lastMs = Math.round(performance.now() - t0); S.lastTick = now(); S.frames++; if(S.tab === 'mon') updMon(); }
   }catch(e){ console.error(e); }
   busy = false;
 }
@@ -430,7 +425,7 @@ const ENG = {
   blindFrom(ppl){ return (ppl || []).map(b => ({ x: b.x - b.w * 0.1, y: b.y - b.h * 0.1, w: b.w * 1.2, h: b.h * 1.2, t: now() })); },
   // (فيديوهات حقيقية theft2 / normal3) المرجع أُخذ وكاشف الأشخاص لم يكتمل تحميله بعد (أول ثوانٍ بعد فتح الكاميرا): نحتفظ بنسخة
   // من صورة المرجع ونفحصها حال جاهزية الكاشف، حتى لا يصير «شخص واقف من أول صورة ثم مشى» شيلاً
-  baseTaken(c){ this.chkCv = null; if(S.cfg.ai && !isDemo() && MP.state === 'loading'){ this.chkCv = document.createElement('canvas'); this.chkCv.width = c.width; this.chkCv.height = c.height; this.chkCv.getContext('2d').drawImage(c, 0, 0); } },
+  baseTaken(c){ this.chkCv = null; if(S.cfg.ai && MP.state === 'loading'){ this.chkCv = document.createElement('canvas'); this.chkCv.width = c.width; this.chkCv.height = c.height; this.chkCv.getContext('2d').drawImage(c, 0, 0); } },
   blindLate(){
     const cv = this.chkCv; this.chkCv = null; if(!cv || MP.state !== 'ready') return;
     // من كان في صورة المرجع الأولى، ومن هو «مخبوز» في المرجع الحالي (دخل ووقف أثناء تحميل الكاشف)
@@ -865,7 +860,7 @@ const ENG = {
     }
   }
 };
-function addEvent(e){ if(isDemo()) e.demo = true; if(CAM_ID) e.cam = CAM_ID; if(DBG_CUR && !e.dbg) e.dbg = DBG_CUR; S.events.unshift(e); if(S.running && CLIP.want(e)) CLIP.make(e); DB.put('events', e); if(S.events.length > 3000){ const old = S.events.pop(); DB.del('events', old.id); } refreshSoon(); cloudSync(e); JUDGE.ask(e); GEMINI.ask(e); }
+function addEvent(e){ if(CAM_ID) e.cam = CAM_ID; if(DBG_CUR && !e.dbg) e.dbg = DBG_CUR; S.events.unshift(e); if(S.running && CLIP.want(e)) CLIP.make(e); DB.put('events', e); if(S.events.length > 3000){ const old = S.events.pop(); DB.del('events', old.id); } refreshSoon(); cloudSync(e); JUDGE.ask(e); GEMINI.ask(e); }
 // مقطع فيديو مع كل حدث (مثل Veesion): آخر 8 ثوانٍ في الذاكرة (4 صور/ث بعرض 320)، وعند الحدث تُضاف 4 ثوانٍ بعده ويُصنع ملف فيديو صغير
 // (طلب المستخدم: «ليش دقة الفيديو مو عالية؟») كان المقطع 320 بكسل و4 صور/ث من آخر صورة حلّلها المحرك (تتجدد كل ثانية فقط، فيبدو متقطعاً).
 // الآن: يلتقط مباشرة من الفيديو بقناته الخاصة (لا يلمس صورة المحرك frameCv) بعرض حتى 960 و8 صور/ث وجودة أعلى
@@ -882,7 +877,7 @@ const CLIP = { buf: [], fps: 10, pre: 8, post: 4, keep: 90, last: 0, urls: {}, W
   tick(){
     if(!S.running){ this.buf = []; return; }
     const t = now(); if(t - this.last < 1 / this.fps - 0.01) return;
-    const v = $('#vid'), src = isDemo() ? lastFrame() : (v && v.videoWidth ? v : null); if(!src) return; this.last = t;
+    const v = $('#vid'), src = v && v.videoWidth ? v : null; if(!src) return; this.last = t;
     const sw = src.videoWidth || src.width, sh = src.videoHeight || src.height, w = Math.min(this.W, sw);
     const s = this.cv || (this.cv = document.createElement('canvas')); s.width = w; s.height = Math.round(w * sh / sw) & ~1; s.getContext('2d').drawImage(src, 0, 0, s.width, s.height);
     s.toBlob(b => { if(b) this.buf.push({ t, b }); }, 'image/jpeg', 0.86);   // ثنائي لا نصّ: نصف الذاكرة
@@ -964,7 +959,7 @@ function trySale(e){
 }
 function addSale(zid, qty, ref, source){
   qty = Math.max(1, Math.min(100, parseInt(qty) || 1));
-  const s = { id: rid(), zone: zid, qty, remaining: qty, t: now(), ref: ref || '', source: source || 'يدوي', demo: isDemo() };
+  const s = { id: rid(), zone: zid, qty, remaining: qty, t: now(), ref: ref || '', source: source || 'يدوي' };
   const late = now() - 24 * 3600;
   const evs = S.events.filter(e => e.zone === zid && (e.kind === 'removal') && (e.status === 'pending' || (e.status === 'incident' && e.t_start >= late))).sort((a, b) => a.t_start - b.t_start);
   for(const e of evs.slice(0, qty)){ if(e.status === 'incident') e.note = ((e.note || '') + ' بيع متأخر بعد التنبيه').trim(); e.status = 'sold'; e.t_end = now(); e.sale = s.id; putEvent(e); s.remaining--; }
@@ -1004,7 +999,7 @@ function autoLearn(e, j){
 }
 const JUDGE = { busy: 0, queue: [],
   post(body){ return fetch(judgeUrl(), { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-guard-key': S.cfg.judgeKey }, body: JSON.stringify(body) }); },
-  ready(){ return S.cfg.judge && !isDemo() && judgeUrl() && S.cfg.judgeKey; },
+  ready(){ return S.cfg.judge && judgeUrl() && S.cfg.judgeKey; },
   left(){ const d = new Date().toLocaleDateString('en-CA'), u = LS.get('haris_judge', {}); return (+S.cfg.judgeMax || 400) - (u.d === d ? u.n : 0); },
   count(){ const d = new Date().toLocaleDateString('en-CA'), u = LS.get('haris_judge', {}); LS.set('haris_judge', { d, n: (u.d === d ? u.n : 0) + 1 }); },
   ask(e){
@@ -1598,62 +1593,6 @@ async function tgSend(text, dataUrl, evId){
   }catch(e){ return false; }
 }
 
-/* =================== الكاميرا التجريبية =================== */
-class DemoSource {
-  constructor(){
-    this.W = 1280; this.H = 720; this.present = new Array(12).fill(true); this.person = null; this.t0 = performance.now() / 1000; this.done = new Set(); this.cycle = 0;
-    this.slots = []; for(let r = 0; r < 2; r++) for(let c = 0; c < 6; c++) this.slots.push([70 + c * 200, 70 + r * 320]);
-    this.cols = ['#19191e', '#be282d', '#285aaf', '#ebebeb', '#378c50', '#a07d28', '#782d8c', '#d2781e', '#464650', '#1e788c', '#c83c78', '#64963c'];
-    this.cv = document.createElement('canvas'); this.cv.width = this.W; this.cv.height = this.H;
-    this.zonesReady = false;
-  }
-  ensureZones(){
-    if(this.zonesReady) return; this.zonesReady = true;
-    if(S.zones.some(z => z.demo)) return;
-    const W = this.W, H = this.H;
-    [['رف علوي - يمين', 'الهواتف', 40, 50], ['رف علوي - يسار', 'الهواتف', 640, 50], ['رف سفلي - يمين', 'الحاسبات', 40, 370], ['رف سفلي - يسار', 'الحاسبات', 640, 370]]
-      .forEach(([n, s, x, y]) => S.zones.push({ id: rid(), name: n, section: s, x: x / W, y: y / H, w: 600 / W, h: 270 / H, demo: true }));
-    saveZones();
-  }
-  zoneIdx(i){ const [x, y] = this.slots[i]; return (x < 640 ? 0 : 1) + (y < 300 ? 0 : 2); }
-  zoneId(i){ const dz = S.zones.filter(z => z.demo); return (dz[this.zoneIdx(i)] || {}).id; }
-  step(){
-    const g = grace() * 60, t = performance.now() / 1000 - this.t0, L = 10 * g + 40;
-    if(t > L){ this.t0 += L; this.cycle++; this.done = new Set(); this.present.fill(true); return this.step(); }
-    const a = (this.cycle * 5) % 12, b = (a + 3) % 12, cc = (a + 7) % 12, d1 = (a + 1) % 12, d2 = (a + 8) % 12;
-    const plan = [[5, 'pin'], [9, 'pout'], [12, 'rm', a], [12 + .5 * g, 'ret', a], [2 * g, 'rm', b], [2 * g + 6, 'sale', b],
-      [3.5 * g, 'clean', d1], [3.5 * g + 3, 'rm', d1], [3.5 * g + 4, 'rm', d2], [5 * g, 'ret', d1], [5.1 * g, 'ret', d2],
-      [6.5 * g, 'rm', cc], [8.5 * g, 'ret', cc], [8.5 * g + 6, 'ret', b]];
-    plan.forEach(([at, act, k], i) => {
-      if(t < at || this.done.has(i)) return; this.done.add(i);
-      if(act === 'pin') this.person = 900; else if(act === 'pout') this.person = null;
-      else if(act === 'rm') this.present[k] = false; else if(act === 'ret') this.present[k] = true;
-      else if(act === 'sale'){ const z = this.zoneId(k); if(z) addSale(z, 1, 'محاكاة كاشير', 'تجريبي'); }
-      else if(act === 'clean'){ [d1, d2].forEach(i => { const z = this.zoneId(i); if(z) startCleaning(z, cleanMin()); }); }
-    });
-    if(this.person !== null) this.person = 900 - Math.floor((t - 5) * 120) % 700;
-  }
-  render(){
-    this.ensureZones(); this.step();
-    const x = this.cv.getContext('2d', { willReadFrequently: true }), W = this.W, H = this.H, j = () => Math.round(Math.random() * 2 - 1);
-    x.save(); x.translate(j(), j());
-    x.fillStyle = '#cdcac3'; x.fillRect(-2, -2, W + 4, H + 4); x.fillStyle = '#736455'; x.fillRect(0, 310, W, 22); x.fillRect(0, 630, W, 22); x.fillStyle = '#3c3c46'; x.fillRect(0, 0, W, 30);
-    this.slots.forEach(([px, py], k) => {
-      if(!this.present[k]) return;
-      const col = this.cols[k]; x.fillStyle = col; x.strokeStyle = '#0a0a0a'; x.lineWidth = 5;
-      x.beginPath(); x.roundRect ? x.roundRect(px, py, 150, 230, 16) : x.rect(px, py, 150, 230); x.fill(); x.stroke();
-      x.fillStyle = `rgb(${80 + k * 13 % 120},150,${200 - k * 11 % 120})`; x.fillRect(px + 18, py + 18, 114, 112);
-      x.fillStyle = k === 3 ? '#000' : '#fff'; x.font = '11px monospace'; for(let r = 0; r < 5; r++) x.fillText('MODEL-' + String(k).padStart(2, '0') + '  2026', px + 22, py + 152 + r * 16);
-    });
-    if(this.person !== null){ const p = this.person; x.fillStyle = '#5a463c'; x.beginPath(); x.ellipse(p + 70, 190, 70, 70, 0, 0, 7); x.fill(); x.fillStyle = '#283c6e'; x.fillRect(p - 40, 250, 220, H); }
-    x.restore();
-    const im = x.getImageData(0, 0, W, H), d = im.data, f = 0.97 + Math.random() * 0.06;
-    for(let i = 0; i < d.length; i += 4){ const n = (Math.random() - .5) * 8; d[i] = d[i] * f + n; d[i + 1] = d[i + 1] * f + n; d[i + 2] = d[i + 2] * f + n; }
-    x.putImageData(im, 0, 0);
-    return this.cv;
-  }
-}
-
 /* =================== الواجهة =================== */
 const KIND = { missed: '🚩 فات النظام', weak: 'نقص غير مؤكد', removal: 'نقص', night: 'نقص ليلي', added: 'إضافة', swap: 'تبديل', major: 'تغيّر كبير', tamper: 'عبث بالكاميرا', moved: 'نقل', pick: 'التقاط من الرف', restock: 'تعبئة', conceal: 'اشتباه إخفاء', blocked: '🙈 محجوب' };
 const STA = { pending: ['ضمن المهلة', 't-wa'], incident: ['اختفاء غير مبرر', 't-da'], returned: ['رجع إلى مكانه', 't-ok'], moved: ['نُقل لمكان آخر', 't-ok'], sold: ['مُباع', 't-ok'], resolved: ['تمت المعالجة', 't-mut'], info: ['معلومة', 't-inf'] };
@@ -1770,7 +1709,7 @@ async function accNew(){ try{ $('#am').textContent = '…'; await ACC.create($('
 function header(){
   const c = counts();
   $('#hdr').innerHTML = `<div style="display:flex;align-items:center;gap:8px"><span style="width:34px;flex:none;display:inline-flex">${MIRSAD_ICON}</span><div><b>مِرصاد <span style="font-weight:600;opacity:.7;font-size:.8em">MIRSAD</span></b><small>${esc(S.cfg.site)}</small></div></div><span class="sp"></span>
-    ${S.running ? (isDemo() ? '<span class="badge amber">وضع تجريبي</span>' : '<span class="badge green">المراقبة تعمل</span>') : '<span class="badge red">المراقبة متوقفة</span>'}
+    ${S.running ? '<span class="badge green">المراقبة تعمل</span>' : '<span class="badge red">المراقبة متوقفة</span>'}
     ${isTest() ? `<span class="badge amber">وضع الاختبار: مهلة ${fmtGrace()}</span>` : ''}${isNight() ? '<span class="badge">مراقبة ليلية</span>' : ''}${c.incident ? `<span class="badge red">${c.incident} تنبيه مفتوح</span>` : ''}`;
   const T = SIMPLE ? [['mon', '◉', 'المراقبة'], ['ev', '⚠', 'الحالات'], ['zones', '▦', 'العارضات']] : [['mon', '◉', 'المراقبة'], ['ev', '⚠', 'التنبيهات'], ['zones', '▦', 'العارضات'], ['rep', '📈', 'التقارير']]; // مبسّط بطلب الشركة: الإعدادات والمبيعات والحسابات مخفية (الإعدادات من رابط صغير بآخر التقارير)
   $('#nav').innerHTML = T.map(([k, i, n]) => `<button class="${S.tab === k ? 'on' : ''}" onclick="go('${k}')"><b>${i}</b>${n}${k === 'ev' && c.incident ? `<span class="cnt">${c.incident}</span>` : ''}</button>`).join('');
@@ -1795,8 +1734,7 @@ function vMon(){
     <div class="src" style="margin-top:12px">
       <button class="on" onclick="startCamera(null,'environment')"><b>📷 تشغيل الكاميرا</b><span class="sm mut">على الموبايل تُفتح الكاميرا الخلفية، وعلى الكمبيوتر كاميرا الويب. وجّهها نحو العارضة وثبّتها.</span></button>
       <button onclick="pickBridge()"><b>📡 كاميرا هكفيجن</b><span class="sm mut">عبر «جسر مِرصاد» على كمبيوتر المحل: يسحب البث من جهاز التسجيل (NVR). كل كاميرا بتبويب خاص.</span></button>
-      ${LOCKED && onBridge() ? '' : `<button onclick="pickVideoFile()"><b>🎞 تجربة بفيديو</b><span class="sm mut">بدون كاميرا: اختار مقطع مسجّل (من جهاز التسجيل على فلاشة، أو من الهاتف) ومِرصاد يراقبه كأنه كاميرا حية.</span></button>
-      <button onclick="startDemo()"><b>🧪 تجربة بدون كاميرا</b><span class="sm mut">كاميرا افتراضية تُحاكي زبوناً يمر، وعرضاً لزبون، وبيعاً، وتنظيفاً، واختفاءً بدون بيع.</span></button>`}
+      ${LOCKED && onBridge() ? '' : `<button onclick="pickVideoFile()"><b>🎞 تجربة بفيديو</b><span class="sm mut">بدون كاميرا: اختار مقطع مسجّل (من جهاز التسجيل على فلاشة، أو من الهاتف) ومِرصاد يراقبه كأنه كاميرا حية.</span></button>`}
     </div>
     <div class="row" style="margin-top:8px" ${LOCKED && onBridge() ? "hidden" : ""}><button class="btn sm" onclick="pickCamera()">اختيار كاميرا أخرى (كاميرا USB موصولة بالكمبيوتر)</button></div>
     <div class="card"><h3>قبل أن تبدأ</h3><ul class="sm" style="margin:0;padding-inline-start:18px">
@@ -1805,7 +1743,7 @@ function vMon(){
       <li>إذا كانت الكاميرا موبايلاً: صِله بالشاحن، واترك الصفحة مفتوحة والشاشة تعمل.</li>
       <li>لمس الشاشة أو تحريك الموبايل لا يُحسب شيلاً: يتوقف الحكم لحظات ثم تُعاد معايرة الصورة تلقائياً.</li></ul></div>`;
   const c = counts();
-  return `    <div class="row" style="margin:12px 0 8px"><b>${S.src === 'camera' ? 'الكاميرا' : 'كاميرا تجريبية'}</b><span class="xs mut" id="mstat"></span><span class="xs" id="aistat"></span><span class="sp"></span>${S.src === 'camera' ? '<button class="btn sm" onclick="flipCam()">تبديل الكاميرا</button>' : ''}<button class="btn sm dan" onclick="confirmBox('إيقاف المراقبة؟', () => stopSource())" ${LOCKED ? 'hidden' : ''}>إيقاف</button></div>
+  return `    <div class="row" style="margin:12px 0 8px"><b>${S.src === 'camera' ? 'الكاميرا' : 'فيديو التجربة'}</b><span class="xs mut" id="mstat"></span><span class="xs" id="aistat"></span><span class="sp"></span>${S.src === 'camera' ? '<button class="btn sm" onclick="flipCam()">تبديل الكاميرا</button>' : ''}<button class="btn sm dan" onclick="confirmBox('إيقاف المراقبة؟', () => stopSource())" ${LOCKED ? 'hidden' : ''}>إيقاف</button></div>
     <div class="row" style="margin:-2px 0 8px" ${LOCKED ? 'hidden' : ''}><button class="btn sm ${S.drawMode ? 'pri' : ''}" onclick="toggleDraw()">${S.drawMode ? '✓ إنهاء الرسم' : '✏️ رسم عارضة على الصورة'}</button>${S.drawMode ? '<span class="xs mut">الصورة مجمّدة للرسم. اسحب بإصبعك مربعاً حول العارضة ثم سمّها؛ بعدها تُعاد معايرة الصورة تلقائياً.</span>' : ''}</div>
     <div class="row" style="margin:-2px 0 6px;gap:6px">
       <button class="btn sm" onclick="missedForm()" title="حدث شيء ولم يلاحظه النظام">🚩 فاتني شيء</button>
@@ -1818,14 +1756,13 @@ function vMon(){
     ${S.zones.length && Math.max(...S.zones.map(z => z.w)) < 0.55 ? `<div class="note wa" style="margin-top:8px">📏 العارضة صغيرة في الصورة: كل علبة صارت بضع نقاط فيضعف الكشف. <b>قرّب الموبايل</b> حتى تملأ العارضة أغلب عرض الصورة، ثم احذف العارضة وارسمها من جديد.</div>` : ''}
     <div class="card feed" id="feed"></div>
     ${!LOCKED && !S.zones.length && !S.drawMode ? `<div class="note wa" style="margin-top:10px">المراقبة تشتغل على <b>كل الصورة</b> بدون رسم. إذا تريد تركّز على عارضة معيّنة، اضغط «✏️ رسم عارضة».</div>` : ''}
-    ${!isDemo() && !LOCKED ? `<div class="card" style="padding:10px 14px"><div class="row" style="justify-content:space-between"><div><b class="sm">وضع الاختبار السريع</b><div class="xs mut">${isTest() ? 'مفعّل: المهلة ' + fmtGrace() + '، والتحليل كل ثانية. أطفئه قبل التشغيل الفعلي.' : 'للتجربة فقط: مهلة قصيرة جداً وتحليل كل ثانية.'}</div></div>
+    ${!LOCKED ? `<div class="card" style="padding:10px 14px"><div class="row" style="justify-content:space-between"><div><b class="sm">وضع الاختبار السريع</b><div class="xs mut">${isTest() ? 'مفعّل: المهلة ' + fmtGrace() + '، والتحليل كل ثانية. أطفئه قبل التشغيل الفعلي.' : 'للتجربة فقط: مهلة قصيرة جداً وتحليل كل ثانية.'}</div></div>
       <div class="row">${isTest() ? `<select style="width:auto" onchange="S.cfg.testSec=+this.value;saveCfg();render()">${[5, 10, 15, 30].map(s => `<option value="${s}" ${+S.cfg.testSec === s ? 'selected' : ''}>${s} ثانية</option>`).join('')}</select>` : ''}<button class="sw ${isTest() ? 'on' : ''}" onclick="S.cfg.test=!S.cfg.test;saveCfg();render()"></button></div></div>
       <div class="row" style="justify-content:space-between;margin-top:10px"><div><b class="sm">دقة عالية للقطع الصغيرة</b><div class="xs mut">علكة، شاحن، إكسسوارات صغيرة. ارسم المربع ضيقاً حول مكانها.</div></div><button class="sw ${S.cfg.fine ? 'on' : ''}" onclick="S.cfg.fine=!S.cfg.fine;saveCfg();render()"></button></div>
       <div class="row" style="justify-content:space-between;margin-top:10px"><div><b class="sm">إظهار ما يراه النظام</b><div class="xs mut">يلوّن المربعات الصغيرة التي تغيّرت داخل العارضة ويعرض حالة كل عارضة.</div></div><button class="sw ${S.cfg.debug ? 'on' : ''}" onclick="S.cfg.debug=!S.cfg.debug;saveCfg();render()"></button></div>
       <div class="row" style="margin-top:10px"><button class="btn sm" onclick="ENG.reset();toast('ستُعتمد الصورة الحالية كمرجع جديد')">إعادة ضبط الصورة المرجعية</button><span class="xs mut">استخدمه بعد ما تثبّت الكاميرا وترتّب العارضة.</span></div></div>` : ''}
     <div id="camwarn"></div>
     ${isTest() && S.zones.length ? `<div class="note"><b>طريقة التجربة:</b><ol><li>ثبّت الكاميرا ولا تحركها (اسندها على شيء ثابت).</li><li>شِل قطعة من العارضة وابعد يدك عن الصورة.</li><li>خلال ثانيتين يظهر مربع برتقالي، ويبدأ العد التنازلي (${fmtGrace()}).</li><li>إذا أرجعتها قبل انتهاء العد تختفي الحالة بصمت. وإذا لم ترجعها يصبح المربع أحمر ويصدر صوت التنبيه.</li><li>جرّب أيضاً زر «تنظيف/عرض» قبل الشيل، أو سجّل بيعاً من تبويب المبيعات.</li></ol><div class="xs" style="margin-top:6px">انتبه لحالة العارضة تحت الصورة: «تراقب ✓» يعني جاهزة. إذا بقيت «تنتظر: حركة» أو «تنتظر: شخص» فالكاميرا غير ثابتة أو جسمك ظاهر فوق العارضة.</div></div>` : ''}
-    ${isDemo() ? '<div class="note" style="margin-top:12px"><b>وضع تجريبي:</b> كل بضع دقائق يمر زبون، ويُعرض منتج ويرجع، ويُباع منتج، ويُنظَّف رف، ويختفي منتج بدون بيع. راقب الألوان على الصورة وقسم «التنبيهات».</div>' : ''}
     <div class="kpis">${[['نواقص ضمن المهلة', c.pending, 'var(--wa)'], ['تنبيهات مفتوحة', c.incident, c.incident ? 'var(--da)' : 'var(--ok)'], ['حالات شيل اليوم', c.today], ['رجعت خلال المهلة', c.returned, 'var(--ok)'], ['مُباعة', c.sold, 'var(--ok)'], ['اختفاء غير مبرر اليوم', c.inc, c.inc ? 'var(--da)' : '']].map(([l, n, col]) => `<div class="kpi"><div class="l">${l}</div><div class="v" style="${col ? 'color:' + col : ''}">${n}</div></div>`).join('')}</div>`;
 }
 let liveRaf = 0;
@@ -1835,19 +1772,18 @@ function mountMon(){
   const draw = () => {
     const cv = $('#liveCv'); if(!cv || S.tab !== 'mon') return;
     if(S.drawMode && S.freeze){ if(cv.width !== S.freeze.width){ cv.width = S.freeze.width; cv.height = S.freeze.height; } cv.getContext('2d').drawImage(S.freeze, 0, 0); liveRaf = requestAnimationFrame(draw); return; }
-    const src = isDemo() ? S.demo.cv : $('#vid');
-    const w = isDemo() ? src.width : src.videoWidth, h = isDemo() ? src.height : src.videoHeight;
+    const src = $('#vid');
+    const w = src.videoWidth, h = src.videoHeight;
     if(w){ const W = Math.min(1280, w); if(cv.width !== W){ cv.width = W; cv.height = Math.round(W * h / w); const lv = $('#live'); if(lv) lv.style.setProperty('--ar', w / h); } cv.getContext('2d').drawImage(src, 0, 0, cv.width, cv.height); }
     liveRaf = requestAnimationFrame(draw);
   };
-  if(isDemo()){ const cv = $('#liveCv'); const id = setInterval(() => { if(S.tab !== 'mon' || !$('#liveCv')){ clearInterval(id); return; } const c = S.demo.cv; cv.width = c.width; cv.height = c.height; cv.getContext('2d').drawImage(c, 0, 0); }, 500); }
-  else draw();
+  draw();
   mountDraw();
   updMon();
 }
 function toggleDraw(){
   S.drawMode = !S.drawMode;
-  if(S.drawMode){ const src = isDemo() ? S.demo.cv : $('#vid'), w = isDemo() ? src.width : src.videoWidth, h = isDemo() ? src.height : src.videoHeight;
+  if(S.drawMode){ const src = $('#vid'), w = src.videoWidth, h = src.videoHeight;
     if(w){ const c = document.createElement('canvas'); c.width = Math.min(1280, w); c.height = Math.round(c.width * h / w); c.getContext('2d').drawImage(src, 0, 0, c.width, c.height); S.freeze = c; } }
   else { S.freeze = null; S.touchAt = now(); }
   render();
@@ -1874,7 +1810,7 @@ function updMon(){
   const st = $('#mstat'); if(st) st.textContent = S.lastTick ? ` · آخر تحليل ${ago(S.lastTick)} (${S.lastMs} ms)` : ' · بانتظار أول صورة…';
   const cw = $('#camwarn'); if(cw) cw.innerHTML = (S.camState === 'touch' || S.camState === 'settle') ? '<div class="note" style="margin-top:8px">✋ لمست الشاشة: المراقبة متوقفة لحظات حتى يثبت الموبايل، ثم تُعاد معايرة الصورة تلقائياً.</div>' : S.camState === 'moving' ? '<div class="note da" style="margin-top:8px">⚠️ الكاميرا تتحرك أو تهتز. ثبّتها على حامل حتى يبدأ النظام بالحكم.</div>' : S.camState === 'bumped' ? '<div class="note wa" style="margin-top:8px">الصورة كلها اختلفت (انزاحت الكاميرا أو تغيّرت الإضاءة). جارٍ إعادة الضبط…</div>' : S.camState === 'blind' ? '<div class="note da" style="margin-top:8px">🚫 العدسة مغطاة أو الصورة مظلمة. المراقبة متوقفة، وإذا استمر ذلك يصدر تنبيه «عبث بالكاميرا». عند رجوع الرؤية تُقارن العارضات بالصورة قبل التغطية.</div>' : '';
   const ai = $('#aistat'); if(ai){ const m = { off: '', loading: ' · ⏳ تحميل الذكاء الاصطناعي…', ready: ` · 🤖 الذكاء الاصطناعي يعمل${MP.hand ? ' (أيادٍ + أشخاص + أجسام)' : ' (أشخاص + أجسام)'}`, error: ' · الذكاء الاصطناعي غير متاح (يحتاج إنترنت أول مرة)' };
-    ai.textContent = isDemo() || !S.cfg.ai ? '' : m[MP.state] || ''; ai.style.color = MP.state === 'error' ? 'var(--wa)' : 'var(--ok)'; }
+    ai.textContent = !S.cfg.ai ? '' : m[MP.state] || ''; ai.style.color = MP.state === 'error' ? 'var(--wa)' : 'var(--ok)'; }
   const t = now();
   $('#ov').innerHTML = S.zones.map(z => { const ev = S.events.filter(e => e.zone === z.id && onScreen(e)), inc = ev.some(e => e.status === 'incident'), pen = ev.some(e => e.status === 'pending'), cl = (S.cleaning[z.id] || 0) > t;
     const col = inc ? '#e53e3e' : pen ? '#f0a020' : cl ? '#5b8def' : '#38d0c0';
@@ -1883,7 +1819,7 @@ function updMon(){
         return `<rect x="${e.box.x * 100}" y="${e.box.y * 100}" width="${e.box.w * 100}" height="${e.box.h * 100}" fill="${c2}" fill-opacity=".3" stroke="${c2}" style="stroke-width:3px" vector-effect="non-scaling-stroke"/>`; }).join(''); }).join('')
     + (S.cfg.debug ? S.zones.map(z => { const d = S.diag[z.id]; if(!d || !d.r || !d.r.st) return ''; const r = d.r, col = { rem: '#e53e3e', add: '#38a169', chg: '#f0a020' };
         return r.st.map((s, k) => s === 'same' ? '' : `<rect x="${(r.x0 + (k % r.nx) * r.cs) / r.W * 100}" y="${(r.y0 + ((k / r.nx) | 0) * r.cs) / r.H * 100}" width="${r.cs / r.W * 100}" height="${r.cs / r.H * 100}" fill="${col[s]}" fill-opacity=".45" stroke="none"/>`).join(''); }).join('') : '')
-    + (S.cfg.ai && !isDemo() && MP.state === 'ready' && now() - S.lastTick < 3 ? MP.boxes.map(b => `<rect x="${b.x * 100}" y="${b.y * 100}" width="${b.w * 100}" height="${b.h * 100}" fill="none" stroke="#fff" stroke-dasharray="3 3" style="stroke-width:1.5px" vector-effect="non-scaling-stroke"/>`).join('') : '');
+    + (S.cfg.ai && MP.state === 'ready' && now() - S.lastTick < 3 ? MP.boxes.map(b => `<rect x="${b.x * 100}" y="${b.y * 100}" width="${b.w * 100}" height="${b.h * 100}" fill="none" stroke="#fff" stroke-dasharray="3 3" style="stroke-width:1.5px" vector-effect="non-scaling-stroke"/>`).join('') : '');
   alertBar(); liveLabels(); liveFeed();
   if(SIMPLE) $('#counts').innerHTML = S.zones.map(z => { const k = zoneCount(z);
     return `<div class="cnt-card" onclick="setTotal('${z.id}')"><div class="xs mut">${esc(z.name)}</div>${k.total != null ? `<div class="big">${k.now}<span class="xs mut"> / ${k.total}</span></div>` : '<div class="xs" style="color:var(--inf)">اضغط لإدخال عدد القطع</div>'}
@@ -2044,7 +1980,7 @@ async function pickCamera(){
 
 /* ----- التنبيهات ----- */
 function vEv(){ // قسمين: «تحتاج قرار» = التنبيهات الحمراء بس. والباقي سجل ينسكر وحده وما يحتاج شي من الموظف
-  const L = S.events.filter(e => !e.demo || isDemo()), need = L.filter(e => e.status === 'incident'), rest = L.filter(e => e.status !== 'incident').slice(0, 60);
+  const L = S.events.filter(e => !e.demo), need = L.filter(e => e.status === 'incident'), rest = L.filter(e => e.status !== 'incident').slice(0, 60);
   const pend = rest.filter(e => e.status === 'pending').length;
   return `<h2>التنبيهات</h2>
   <div class="card" style="border-color:${need.length ? 'var(--da)' : 'var(--ok)'}"><b>${need.length ? '🔴 تحتاج قرار: ' + need.length : '✅ ماكو شي يحتاج قرار'}</b>
@@ -2396,12 +2332,12 @@ function vSet(){
 }
 function readSet(){ const g = k => $('#c_' + k) ? $('#c_' + k).value.trim() : S.cfg[k];
   Object.assign(S.cfg, { site: g('site'), open: g('open'), close: g('close'), grace: Math.max(1, +g('grace') || 20), cleaning: Math.max(1, +g('cleaning') || 15), saleWin: Math.max(1, +g('saleWin') || 30),
-    poll: Math.max(2, +g('poll') || 10), pin: g('pin'), tgToken: g('tgToken'), tgChat: g('tgChat'), night: $('#c_night') ? $('#c_night').classList.contains('on') : S.cfg.night, notify: $('#c_notify') ? $('#c_notify').classList.contains('on') : S.cfg.notify, ai: $('#c_ai') ? $('#c_ai').classList.contains('on') : S.cfg.ai,   noSales: $('#c_noSales') ? $('#c_noSales').classList.contains('on') : S.cfg.noSales, repeatBeep: $('#c_repeatBeep') ? $('#c_repeatBeep').classList.contains('on') : S.cfg.repeatBeep, judge: $('#c_judge') ? $('#c_judge').classList.contains('on') : S.cfg.judge, judgeModel: $('#c_judgeModel') ? $('#c_judgeModel').value : S.cfg.judgeModel, judgeUrl: g('judgeUrl'), judgeKey: g('judgeKey'), judgeMax: Math.max(1, +g('judgeMax') || 400) }); if(S.cfg.ai && S.running && !isDemo()){ loadMP(); loadPose(); } }
+    poll: Math.max(2, +g('poll') || 10), pin: g('pin'), tgToken: g('tgToken'), tgChat: g('tgChat'), night: $('#c_night') ? $('#c_night').classList.contains('on') : S.cfg.night, notify: $('#c_notify') ? $('#c_notify').classList.contains('on') : S.cfg.notify, ai: $('#c_ai') ? $('#c_ai').classList.contains('on') : S.cfg.ai,   noSales: $('#c_noSales') ? $('#c_noSales').classList.contains('on') : S.cfg.noSales, repeatBeep: $('#c_repeatBeep') ? $('#c_repeatBeep').classList.contains('on') : S.cfg.repeatBeep, judge: $('#c_judge') ? $('#c_judge').classList.contains('on') : S.cfg.judge, judgeModel: $('#c_judgeModel') ? $('#c_judgeModel').value : S.cfg.judgeModel, judgeUrl: g('judgeUrl'), judgeKey: g('judgeKey'), judgeMax: Math.max(1, +g('judgeMax') || 400) }); if(S.cfg.ai && S.running){ loadMP(); loadPose(); } }
 async function importSettings(f){ try{ const j = JSON.parse(await f.text()); if(j.cfg) S.cfg = Object.assign({}, DEF, j.cfg); if(Array.isArray(j.zones)) S.zones = j.zones; saveCfg(); saveZones(); toast('تم الاستيراد'); render(); }catch(e){ toast('ملف غير صالح'); } }
 
 /* =================== التشغيل =================== */
 document.addEventListener('touchstart', () => { if(S.src === 'camera') S.touchAt = now(); }, { passive: true, capture: true });
-window.addEventListener('beforeunload', e => { if(S.running && !isDemo()){ e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('beforeunload', e => { if(S.running){ e.preventDefault(); e.returnValue = ''; } });
 window.addEventListener('resize', () => { if(S.tab === 'zones') drawEd(); });
 setInterval(() => { header(); if(S.tab === 'mon') updMon();
   // تكرار صوت التنبيه كل 30 ثانية حتى يضغط أحد «تم الاطلاع» أو يعالج التنبيه
