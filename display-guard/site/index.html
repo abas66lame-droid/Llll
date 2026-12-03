@@ -1090,6 +1090,8 @@ const ENG = {
     // تشابه مكان القطعة قبل وبعد (MobileNet، ومع قلب 180°): يُحفظ مع أرقام القرار ويدخل النموذج المدرَّب
     if(e.emb){ const a1 = embCrop(c, box), a2 = DBG_CUR ? embCrop(rot180(c, box), { x: 0, y: 0, w: 1, h: 1 }) : null; if(a1) e.embGone = +embSim(e.emb, a1).toFixed(3); const v = Math.max(a1 ? embSim(e.emb, a1) : 0, a2 ? embSim(e.emb, a2) : 0); if(DBG_CUR && (a1 || a2)) DBG_CUR.emb = +v.toFixed(3); }
     const gg = grayThumb(c, box); if(gg) e.gone = gg; // شكل المكان بعد الشيل: الرجوع يجب أن يعيده أقرب للأصل منه للفراغ
+    // حجم التغيّر نسبةً لهذه العارضة (انظر SCALE): الإزاحة تُحسب قبل إضافة هذا التغيّر نفسه
+    const sc = night ? 0 : SCALE.shift(z.id); if(!night){ if(DBG_CUR && sc) DBG_CUR.sc = sc; SCALE.add(z.id, box); }
     // كاميرا سقف: التغيّر الذي يشبه جزء شخص (فلتر RetailAction) لا يُنذر — يُسجَّل «غير مؤكد» للمراجعة
     if(!night && isCeil() && RA_MODEL && DBG_CUR && !DBG_CUR.hand && DBG_CUR.ra !== undefined && DBG_CUR.ra < (DBG_CUR.raTh || RA_MODEL.th)){ /* يد رُصدت عند المكان = دليل أخذ قوي: لا نخفّضه */ e.kind = 'weak'; e.status = 'info'; e.t_end = t; e.note = (e.note + ' غير مؤكد: فلتر كاميرات السقف' + (DBG_CUR.vis ? ' بالرؤية' : '') + ' يرجّح أنه جزء شخص لا قطعة (' + Math.round(DBG_CUR.ra * 100) + '%).').trim(); addEvent(e); return; }
     // (الجلسة الميدانية 9) يد أخذت القطعة وخرجت حاملة/مخفية لها، والنموذج الخاص القديم خفّضها «غير مؤكد» (6%): دليل اليد القوي يغلب أي نموذج تخفيض
@@ -1097,7 +1099,7 @@ const ENG = {
     // (بيانات المحل الحقيقية، 119 حالة «نقص» صنّفها الموظفون 23–28/11) تغيّر صغير جداً (< 0.4% من الصورة) بدون يد وبدون شخص:
     // 21 من 57 إنذار غلط كانت هيچ، مقابل 1 من 62 سرقة حقيقية. يتسجّل «غير مؤكد» (يبقى بالسجل ويتصنّف)، مو إنذار. بالليل وبالعارضات «دقيقة» ما يطبّق
     const ev = !!(DBG_CUR && DBG_CUR.hand) || !!e.who || /يد|شخص/.test(e.note || '');
-    if(!night && !fineOf(z) && box.w * box.h < 0.004 && !ev){ e.kind = 'weak'; e.status = 'info'; e.t_end = t; e.note = (e.note + ' غير مؤكد: تغيّر صغير جداً بدون يد أو شخص.').trim(); addEvent(e); return; }
+    if(!night && !fineOf(z) && box.w * box.h < 0.004 * Math.exp(sc) && !ev){ e.kind = 'weak'; e.status = 'info'; e.t_end = t; e.note = (e.note + ' غير مؤكد: تغيّر صغير جداً بدون يد أو شخص.').trim(); addEvent(e); return; }
     const pr = night || strongHand ? null : modelP(e, DBG_CUR);
     if(pr !== null){ e.p = pr; if(pr < window.HARIS_MODEL.th){ e.kind = 'weak'; e.status = 'info'; e.t_end = t; e.note = (e.note + ' غير مؤكد: احتمال السرقة ' + Math.round(pr * 100) + '% حسب النموذج.').trim(); addEvent(e); return; } }
     addEvent(e);
@@ -1717,10 +1719,21 @@ function stockRegions(r, rc){
 }
 // أجزاء نفس القطعة قد تظهر منطقتين متلاصقتين بنوعين مختلفين بالملمس (أعلاها كشف علبة خلفها، وأسفلها كشف الخشب).
 // ندمج المتلاصقة التي لها نفس الاتجاه (أخذ مع أخذ، وضع مع وضع) في تغيّر واحد، ونعيد حساب بصمته على المربع الموحّد
+// حجم التغيّر نسبةً لعارضته (تجربة 30 مقطع كاميرا ثابتة بعيدة، 2026-12): النموذج الخاص وقاعدة «تغيّر صغير جداً» تعلّما من كاميرات قريبة
+// أن «الصغير = إنذار غلط»، فكانا يكتمان كل شيل حقيقي في كاميرا بعيدة (القطعة فيها 0.2% من الصورة بدل 0.8%): المحرك رأى 9 من 15 سرقة وأنذر على 3.
+// نحفظ لكل عارضة آخر أحجام تغيّراتها، ونزيح الحجم بوسيطها نحو حجم التدريب. الإزاحة للأصغر فقط (≤ 0): الكاميرات القريبة لا يتغيّر فيها شيء،
+// وبلا تاريخ كافٍ (PRI عيّنات افتراضية بحجم التدريب) لا إزاحة. الإزاحة تُحفظ مع الحدث (dbg.sc) حتى يتعلّم النموذج من نفس الرقم الذي حكم به.
+const SCALE = { REF: -4.83, PRI: 6, MAX: 40, LO: -2.5, st: null,
+  load(){ if(!this.st) this.st = LS.get('haris_scale_' + (CAM_ID || 'web'), {}); return this.st; },
+  shift(zid){ const a = this.load()[zid] || []; if(!a.length) return 0;
+    const v = a.concat(Array(this.PRI).fill(this.REF)).sort((x, y) => x - y), h = v.length >> 1, m = v.length % 2 ? v[h] : (v[h - 1] + v[h]) / 2;
+    return +Math.max(this.LO, Math.min(0, m - this.REF)).toFixed(3); },
+  add(zid, box){ const s = this.load(), a = s[zid] || (s[zid] = []); a.push(+Math.log(box.w * box.h + 1e-6).toFixed(2)); if(a.length > this.MAX) a.shift(); LS.set('haris_scale_' + (CAM_ID || 'web'), s); }
+};
 function modelFeats(e, d){
   const M = window.HARIS_MODEL; if(!M || !d || d.pol === undefined || !e.box) return null;
   const b = e.box, lo = Math.min(b.w, b.h), hi = Math.max(b.w, b.h), ca = d.carry || {};
-  const f = [d.pol, d.self || 0, d.hand ? 1 : 0, d.type === 'rem' ? 1 : 0, /قبل الشيل/.test(e.note || '') ? 1 : 0, ca.take || 0, ca.put || 0, Math.log(b.w * b.h + 1e-6), hi > 3 * Math.max(lo, 1e-6) ? 1 : 0];
+  const f = [d.pol, d.self || 0, d.hand ? 1 : 0, d.type === 'rem' ? 1 : 0, /قبل الشيل/.test(e.note || '') ? 1 : 0, ca.take || 0, ca.put || 0, Math.log(b.w * b.h + 1e-6) - (d.sc || 0), hi > 3 * Math.max(lo, 1e-6) ? 1 : 0];
   if(M.w.length > 9) f.push(d.emb ?? M.mu[9]); // تشابه القطعة قبل/بعد بـ MobileNet (بدون النموذج: قيمة محايدة)
   return f;
 }

@@ -53,6 +53,9 @@ NO_ALARM = lambda ev: not [1 for _, k, st in ev if k in ('removal', 'night') and
 # لا حدث إطلاقاً على القطع (لا شيل ولا إضافة ولا نقل)
 NO_EVENT = lambda ev: not [1 for _, k, _ in ev if k in ('removal', 'night', 'weak', 'added', 'moved', 'swap', 'major')]
 
+# نموذج وهمي يحكم بالحجم فقط (كما تعلّم نموذج المحل الحقيقي): تغيّر بحجم كرة الاختبار (≈ 0.9% من الصورة) = «غير مؤكد» ما لم يُقَس نسبةً لعارضته
+FAR_MODEL = "window.HARIS_MODEL={th:0.5,b:0,w:[0,0,0,0,0,0,0,3,0],mu:[0,0,0,0,0,0,0,-3.9,0],sd:[1,1,1,1,1,1,1,1,1]};"
+
 # (اسم، فيديو، مناطق، مدة بالثواني، دالة تحقق على قائمة [اسم_المنطقة، النوع، الحالة]، كاشف وهمي)
 SCENARIOS = {
     'live':  ('live.y4m',  [{'id': 'z1', 'name': 'عارضة', 'section': '', 'x': .03, 'y': .07, 'w': .47, 'h': .38}], 45,
@@ -131,6 +134,10 @@ SCENARIOS = {
     'takeall_nohand': ('takeall_nohand.y4m', [ZALL], 40, lambda ev: not [1 for _, k, s in ev if k == 'moved' or s == 'moved'] and len([1 for _, k, s in ev if k == 'removal' and s == 'incident']) >= 3, None, {'ai': False}),
     'turn': ('turn.y4m', [GUM, MOUSE], 28, lambda ev: any(k == 'tamper' for _, k, _ in ev) and not [1 for _, k, _ in ev if k == 'removal'], None),
     # الجلسة الميدانية 7
+    # كاميرا بعيدة (تجربة 30 مقطع، 2026-12): نموذج تعلّم على كاميرات قريبة أن «التغيّر الصغير = إنذار غلط» (وزن الحجم هو الأكبر) كان يكتم كل شيل
+    # حقيقي في كاميرا قطعها صغيرة. بلا تاريخ للعارضة يبقى الحكم كما كان («غير مؤكد»)، وفي عارضة وسيط تغيّراتها صغير (≈ -6.4) يُقاس الحجم نسبةً لها فتُنذر
+    'farcam_new': ('farcam.y4m', [ZALL], 24, lambda ev: NO_ALARM(ev) and [k for _, k, _ in ev if k in ('removal', 'weak')] == ['weak'], FAR_MODEL),
+    'farcam': ('farcam.y4m', [ZALL], 24, lambda ev: [s for _, k, s in ev if k == 'removal'] == ['incident'] and not [1 for _, k, _ in ev if k == 'weak'], FAR_MODEL + "SCALE.st = { za: Array(12).fill(-6.4) };"),
     'smallreturn': ('smallreturn.y4m', [ZALL], 50, lambda ev: len([1 for _, k, s in ev if k == 'removal' and s == 'incident']) >= 2 and not [1 for _, k, s in ev if k == 'removal' and s in ('returned', 'resolved')], MOCK_HAND, {'fine': True}),
     'personbase': ('personbase.y4m', [ZALL], 50, lambda ev: any(k == 'tamper' for _, k, _ in ev) and not [1 for _, k, _ in ev if k in ('removal', 'night')], MOCK_PERSON),
     'swallow': ('swallow.y4m', [ZALL], 50, lambda ev: len([1 for _, k, s in ev if k == 'removal' and s == 'incident']) >= 2, MOCK_HAND),
@@ -174,7 +181,7 @@ async def run_one(p, name):
             await pg.wait_for_timeout(2000); print(k*2, await pg.evaluate("(() => { const F = DET.frameFromCanvas(frameCv), h = DET.health(F), b = ENG.hb; return [S.camState, b && b.cells.map(v => +v.toFixed(1)).join(' '), h.cells.map(v => +v.toFixed(1)).join(' '), DET.coverFrac(b, h)]; })()"))
     else: await pg.wait_for_timeout(secs * 1000)
     ev = await pg.evaluate("S.events.map(e => [zoneOf(e.zone).name, e.kind, e.status])")
-    if os.environ.get('DBGEV'): print('  dbg', await pg.evaluate("JSON.stringify(S.events.map(e => [e.kind, e.dbg, e.note]))"))
+    if os.environ.get('DBGEV'): print('  dbg', await pg.evaluate("JSON.stringify(S.events.map(e => [e.kind, e.dbg, e.note, e.box && +(e.box.w * e.box.h).toFixed(5)]))"))
     if name == 'lingerclip':  # أول ظهور لليد مقابل بداية مقطع الشيل
         ck = await pg.evaluate("(() => { const h = (S.handLog || [])[0], e = S.events.filter(e => e.kind === 'removal').pop(); return { h: h && h.t, c: e && e.clip }; })()")
         print('  clip', ck)

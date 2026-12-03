@@ -5,7 +5,7 @@ const fs = require('fs'), vm = require('vm'), path = require('path');
 const SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'page.html'), 'utf8').split('\n');
 const find = re => { const i = SRC.findIndex(l => re.test(l)); if(i < 0) throw new Error('anchor not found: ' + re); return i; };
 const block = (a, b) => { const i = find(a); let j = i; while(!b.test(SRC[j])) j++; return SRC.slice(i, j + 1).join('\n'); };
-const CODE = block(/^function modelFeats/, /^\}/) + '\n' + block(/^function modelP/, /^\}/) + '\n' + block(/^const FLEET = /, /^\};/) + '\n' + block(/^const LEARN = \{/, /^\};/)
+const CODE = block(/^const SCALE = /, /^\};/) + '\n;globalThis.SCALE = SCALE;\n' + block(/^function modelFeats/, /^\}/) + '\n' + block(/^function modelP/, /^\}/) + '\n' + block(/^const FLEET = /, /^\};/) + '\n' + block(/^const LEARN = \{/, /^\};/)
   + '\n;globalThis.LEARN = LEARN;';
 function makeTab(store, opt){
   const T = { toasts: [] };
@@ -16,7 +16,7 @@ function makeTab(store, opt){
   ctx.window = ctx; ctx.globalThis = ctx; vm.createContext(ctx);
   vm.runInContext('const LS = { get(k, d){ try{ const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); }catch(e){ return d; } }, set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} } };', ctx);
   ctx.HARIS_MODEL = JSON.parse(JSON.stringify(opt.model)); vm.runInContext(CODE, ctx); ctx.LEARN.init();
-  T.LEARN = ctx.LEARN; T.S = ctx.S; T.M = () => ctx.HARIS_MODEL; return T;
+  T.LEARN = ctx.LEARN; T.S = ctx.S; T.M = () => ctx.HARIS_MODEL; T.SCALE = ctx.SCALE; T.p = (e, d) => vm.runInContext('modelP', ctx)(e, d); return T;
 }
 let fails = 0; const t = (name, cond, info) => { console.log((cond ? 'PASS ' : 'FAIL ') + name + (info ? '  ' + info : '')); if(!cond) fails++; };
 
@@ -71,4 +71,29 @@ const ZERO = world(Object.assign({}, TRUE, { w: TRUE.w.map(() => 0), b: 0 }), 60
 t('a refit never throws away confirmed thefts', ZERO.worstRec > -0.05, 'accepted ' + Math.round(ZERO.accept * 100) + '%, worst recall change ' + (100 * ZERO.worstRec).toFixed(1) + ' pts (old gate: -34)');
 const FLIP = world(Object.assign({}, TRUE, { w: TRUE.w.map((v, i) => i < 3 ? -v : v) }), 120, 80); // نموذج مشحون سيئ فعلاً: يجب أن يتعلّم
 t('a really bad shipped model does learn (120 labels)', FLIP.accept >= 0.6 && FLIP.gain > 0.05, 'accepted ' + Math.round(FLIP.accept * 100) + '%, true accuracy +' + (100 * FLIP.gain).toFixed(1) + ' pts');
+
+// ---------- 3) حجم التغيّر نسبةً لعارضته (كاميرا بعيدة: القطعة 0.2% من الصورة بدل 0.8%) ----------
+// نموذج المحل الفعلي (v6، 117 حالة): وزن الحجم هو الأكبر (+1.89)، فكل شيل في كاميرا بعيدة كان يُخفَّض «غير مؤكد»
+{ const SHOP = { mu: [-0.14043, 0.33658, 0.5812, 0.79487, 0.55556, -0.01761, -0.01658, -4.82853, 0.2906, 0.4823], sd: [0.14226, 0.3117, 0.49336, 0.4038, 0.4969, 0.19493, 0.07992, 1.87045, 0.45404, 0.23241],
+    w: [-0.4568, -0.74127, -0.20482, 0.1459, 0.8777, -0.18134, 0.4801, 1.89026, 0.01113, -0.28571], b: -0.24407, th: 0.15 };
+  const far = (w, h) => ({ id: 'x', zone: 'z', kind: 'removal', status: 'pending', t_start: 1.8e9, box: { x: .5, y: .45, w, h }, note: '' });
+  const dbg = sc => Object.assign({ pol: -0.05, self: 0.56, hand: false, type: 'rem', emb: 0.51 }, sc ? { sc } : {});   // أرقام الكيس البرتقالي المسروق (مقطع T08): 1498 بكسل من 704×576
+  const bag = far(0.052, 0.071), store = {}, A = makeTab(store, { cam: 'far', model: SHOP });
+  const p0 = A.p(bag, dbg(0));
+  t('before: the shop model mutes a clear take on a far camera', p0 < SHOP.th, 'p=' + p0.toFixed(2));
+  t('no history = no shift (a new camera behaves exactly as before)', A.SCALE.shift('z') === 0);
+  for(let i = 0; i < 5; i++) A.SCALE.add('z', { w: 0.03, h: 0.062 });
+  t('a few samples only move the scale part of the way', A.SCALE.shift('z') > -1.0 && A.SCALE.shift('z') <= 0, 'shift=' + A.SCALE.shift('z'));
+  for(let i = 0; i < 9; i++) A.SCALE.add('z', { w: 0.03, h: 0.062 });   // وسيط هذه العارضة ≈ -6.3 (كما قيس على الكاميرا البعيدة)
+  const sh = A.SCALE.shift('z'), p1 = A.p(bag, dbg(sh));
+  t('with its own history the same take is no longer muted', sh < -1.2 && p1 >= SHOP.th, 'shift=' + sh + ' p=' + p1.toFixed(2));
+  const dust = far(0.012, 0.02), pd = A.p(dust, Object.assign(dbg(sh), { self: 0, emb: 0.76 }));   // تغيّر 97 بكسل (ضجيج) يبقى مكتوماً حتى بعد الإزاحة
+  t('tiny noise on the same far stand stays muted', pd < SHOP.th, 'p=' + pd.toFixed(2));
+  t('an event keeps the shift it was judged with', Math.abs(A.p(bag, dbg(sh)) - p1) < 1e-12 && Math.abs(A.p(bag, dbg(0)) - p0) < 1e-12);
+  const B = makeTab(store, { cam: 'near', model: SHOP }); for(let i = 0; i < 20; i++) B.SCALE.add('z', { w: 0.2, h: 0.2 });
+  t('a close camera is never shifted (alarms are not reduced)', B.SCALE.shift('z') === 0);
+  t('the scale is kept per camera and per stand', makeTab(store, { cam: 'far', model: SHOP }).SCALE.shift('z') === sh && A.SCALE.shift('other') === 0 && JSON.parse(store.haris_scale_near).z.length === 20);
+  for(let i = 0; i < 60; i++) A.SCALE.add('z', { w: 0.001, h: 0.001 });
+  t('the shift is bounded and the history is capped', A.SCALE.shift('z') === A.SCALE.LO && JSON.parse(store.haris_scale_far).z.length === A.SCALE.MAX);
+}
 console.log(fails ? fails + ' FAILED' : 'ALL PASS'); process.exit(fails ? 1 : 0);

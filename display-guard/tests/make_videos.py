@@ -419,6 +419,9 @@ def field7():
     seq = [f(items) for _ in range(24)]; cur = take(seq, f, items, items[0]); seq += [f(cur) for _ in range(64)]
     cur = take(seq, f, cur, cur[0]); seq += [f(cur) for _ in range(110)]
     write_y4m('smallreturn.y4m', seq)
+    # 1ب) كاميرا بعيدة (تجربة 30 مقطع، 2026-12): قطعة صغيرة تختفي بلا يد ظاهرة ولا شخص مرصود (انظر farcam و farcam_new في run_scenarios)
+    rf = np.random.default_rng(191); g = lambda it: noisy(rf, ws(it, None), 3)
+    write_y4m('farcam.y4m', [g(items) for _ in range(24)] + [g(items[1:]) for _ in range(76)])
     # 2) «تحرّك الموبايل والموظف واقف أمام الرف، فلما ذهب نبّه بسرقة»: المشهد يتغيّر كله وشخص واقف يغطي علبة، ثم يذهب — يُفترض: تنبيه العبث فقط، بلا شيل
     rng = np.random.default_rng(92); f = lambda it, h=None, pr=None: noisy(rng, ws(it, h, pr), 3)
     A_ = [('gift', 200, 230), ('ball', 330, 240)]; B_ = [('wbox', 200, 240), ('tray', 430, 220)]
