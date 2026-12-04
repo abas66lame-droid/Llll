@@ -72,10 +72,11 @@ async def main():
             b = await (p.chromium.launch(executable_path=os.environ['CHROME']) if os.environ.get('CHROME') else p.chromium.launch()); ctx = await b.new_context(viewport={'width': 1500, 'height': 900}); errs = []
             await ctx.route(lambda u: 'jsdelivr' in u or 'googleapis' in u, lambda r: r.abort())
             w = await ctx.new_page(); w.on('pageerror', lambda e: errs.append(str(e))); await w.goto(U + '/cameras'); await w.wait_for_selector('.t iframe')
-            await w.click('#rbtn'); await w.wait_for_selector('#rl .rr'); res['ui_list'] = 'موقوفة' in await w.inner_text('#rl') and '✗ 1' in await w.inner_text('#rl')
-            await w.click('#rb .chips button[data-s="2"]'); res['ui_suggest'] = 'سلة' in await w.input_value('#rq')
-            await w.click('#rtry'); await w.wait_for_function("/الجواب/.test(document.getElementById('rt').textContent)", timeout=20000); res['ui_try'] = 'لا' in await w.inner_text('#rt')
-            await w.click('#rsave'); await w.wait_for_function("document.querySelectorAll('#rl .rr').length === 2", timeout=8000)
+            await w.click('#rbtn'); await w.wait_for_selector('#rl .rr'); res['ui_list'] = 'موقوف' in await w.inner_text('#rl') and 'غلط 1' in await w.inner_text('#rl')
+            res['ui_simple'] = await w.locator('#rb input').count() == 0   # بس مربع السؤال: لا اسم ولا مدة ولا «اعتماد»
+            await w.click('#rb .chips button[data-s="2"]'); res['ui_suggest'] = 'سلة' in await w.input_value('#rq')   # المقترح ينسأل فوراً على كل الكاميرات
+            await w.wait_for_selector('#rkeep', timeout=30000); res['ui_try'] = 'الجواب: لا' in await w.inner_text('#rt') and await w.locator('#rt .ra').count() == 2 and await w.locator('#rt .ra img').count() == 2
+            os.environ.get('SHOT') and await w.screenshot(path=os.environ['SHOT']); await w.click('#rkeep'); await w.wait_for_function("document.querySelectorAll('#rl .rr').length === 2", timeout=8000)
             await w.click('#rl .rr >> nth=1 >> button[data-m="on"]'); await w.wait_for_function("document.querySelectorAll('#rl .m.on').length === 1", timeout=8000)
             res['ui_save_approve'] = [r['mode'] for r in get('/rules.json')['rules']] == ['off', 'on']
             await w.click('#rx'); await w.click('#cb'); await w.wait_for_selector('#cs .c')
