@@ -577,6 +577,7 @@ def local_model():
 def local_judge(body):
     model, _ = local_model()
     if not model: return None
+    AI_BUSY['t'] = time.time()
     ctx = body.get('ctx') or {}; ims = (body.get('images') or [])[:4]
     labels = {'before': 'scene before the change (box marks the place)', 'after': 'scene after', 'compare': 'close-up: right = before, left = after', 'hand': 'moment a hand/person was at the display', 'dest': 'where the item may have moved'}
     seq = bool(ctx.get('seq'))   # اشتباه إخفاء: صورة «hand» شريط لقطات متتالية (التعليمات تُبنى هنا كما في خادم Claude)
@@ -594,6 +595,100 @@ def local_judge(body):
     clean = lambda t, n: re.sub(r'\s+', ' ', re.sub(r'[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]+', '', str(t or ''))).strip()[:n]
     return {'verdict': v.get('verdict') if v.get('verdict') in LOCAL_VERDICTS else 'unclear', 'item': clean(v.get('item'), 60), 'summary': clean(v.get('summary'), 300),
             'confidence': max(0.0, min(1.0, float(v.get('confidence') or 0))), 'risk': v.get('risk') if v.get('risk') in ('low', 'medium', 'high') else 'medium', 'model': 'local:' + model}
+
+
+# ----- «وظائف بالعربي» (توجيه الإدارة 2026-12): محرك واحد عام بدل برمجة كل وظيفة رقابية لوحدها؛ الجاهز أولاً؛ تجربة قبل الاعتماد؛
+# نسبة خطأ لكل وظيفة؛ الصور ما تطلع برا الحاسبة؛ والنتيجة «اشتباه للمراجعة» مو اتهام. المشرف يكتب سؤالاً بالعربي جوابه نعم/لا
+# (مثل «هل اكو كراتين بمكان العرض؟»)، والنموذج المحلي المفتوح يفحص لقطة وحدة من كل كاميرا مختارة كل كم دقيقة. «نعم» بثقة كافية =
+# حالة بقائمة التنبيهات بيها ✓/✗، ومن الأحكام تنحسب دقة كل وظيفة. مو لكل إطار ولا سحابي (القاعدة الثابتة): لقطة كل فترة، محلياً.
+RULES_PATH = os.path.join(HERE, 'rules.json'); RULES_LOCK = threading.Lock(); RULE_RUN = {'last': {}, 'sec': 0, 'err': '', 'n': 0, 'at': 0}; AI_BUSY = {'t': 0.0}
+RULE_SYSTEM = """You inspect ONE still image from a fixed CCTV camera in an electronics store in Iraq. A supervisor asks a yes/no question in Arabic.
+Answer only from what is clearly visible in this image. If the image does not show it clearly, answer unclear. Never identify or accuse a person.
+Reply ONLY with JSON: {"answer": "yes"|"no"|"unclear", "confidence": number 0..1, "reason": one short Arabic sentence saying what you see}."""
+ar_clean = lambda t, n: re.sub(r'\s+', ' ', re.sub(r'[぀-ヿ㐀-鿿가-힯]+', '', str(t or ''))).strip()[:n]
+def rules_load():
+    try: L = json.load(open(RULES_PATH, encoding='utf-8'))
+    except Exception: L = []
+    return [r for r in L if isinstance(r, dict) and r.get('id') and r.get('q')] if isinstance(L, list) else []
+def rules_save(L):
+    tmp = RULES_PATH + '.tmp'; json.dump(L, open(tmp, 'w', encoding='utf-8'), ensure_ascii=False, indent=1); os.replace(tmp, RULES_PATH)
+def rule_clean(r, old=None):
+    """وظيفة من الواجهة: نص فقط وحدود ثابتة. الجديدة تبدي «تجربة» دائماً (ما تنبّه إلا بعد الاعتماد)."""
+    q = ar_clean(r.get('q'), 300); name = ar_clean(r.get('name'), 60) or q[:40]
+    if not q: return None
+    try: every = max(2, min(1440, int(r.get('every') or 10)))
+    except Exception: every = 10
+    cams = [str(c)[:40] for c in r.get('cams') or [] if re.fullmatch(r'[\w-]{1,40}', str(c))][:64]
+    mode = r.get('mode') if old and r.get('mode') in ('trial', 'on', 'off') else (old or {}).get('mode', 'trial')
+    return {'id': (old or {}).get('id') or 'r%d' % int(time.time() * 1000), 'name': name, 'q': q, 'every': every, 'cams': cams, 'mode': mode, 't': (old or {}).get('t') or int(time.time())}
+def shrink(jpg, w=1280):
+    """لقطة أصغر للنموذج (أسرع بكثير على المعالج). إذا ffmpeg ما اشتغل ترجع الأصلية."""
+    try:
+        r = subprocess.run([FFMPEG, '-nostdin', '-loglevel', 'error', '-f', 'mjpeg', '-i', 'pipe:0', '-frames:v', '1', '-vf', "scale='min(%d,iw)':-2" % w, '-q:v', '4', '-f', 'image2pipe', '-vcodec', 'mjpeg', '-'], input=jpg, capture_output=True, timeout=12)
+        return r.stdout if r.returncode == 0 and r.stdout[:2] == b'\xff\xd8' else jpg
+    except Exception: return jpg
+def rule_ask(q, jpg):
+    import base64
+    model, _ = local_model()
+    if not model: return None
+    schema = {'type': 'object', 'required': ['answer', 'confidence', 'reason'], 'properties': {'answer': {'type': 'string', 'enum': ['yes', 'no', 'unclear']}, 'confidence': {'type': 'number'}, 'reason': {'type': 'string'}}}
+    req = {'model': model, 'stream': False, 'think': False, 'format': schema, 'options': {'temperature': 0},
+           'messages': [{'role': 'system', 'content': RULE_SYSTEM}, {'role': 'user', 'content': 'Question: ' + q, 'images': [base64.b64encode(jpg).decode()]}]}
+    t0 = time.time(); r = urllib.request.Request(ollama_url() + '/api/chat', data=json.dumps(req).encode(), headers={'Content-Type': 'application/json'})
+    out = json.load(urllib.request.urlopen(r, timeout=300)); c = (out.get('message') or {}).get('content') or '{}'
+    m = re.search(r'\{.*\}', c, re.S); v = json.loads(m.group(0)) if m else {}
+    return {'answer': v.get('answer') if v.get('answer') in ('yes', 'no', 'unclear') else 'unclear', 'confidence': max(0.0, min(1.0, float(v.get('confidence') or 0))),
+            'reason': ar_clean(v.get('reason'), 300), 'model': 'local:' + model, 'sec': round(time.time() - t0, 1)}
+def case_write(e, fp=None):
+    d = os.path.dirname(fp) if fp else os.path.join(HERE, 'نسخة مرصاد', time.strftime('%Y-%m-%d')); os.makedirs(d, exist_ok=True)
+    e['saved_at'] = time.strftime('%Y-%m-%dT%H:%M:%S'); e['sig'] = '|'.join(str(e.get(k) or '') for k in ('status', 'truth', 'resolution'))
+    f = fp or os.path.join(d, 'case_%s.json' % e['id']); tmp = f + '.tmp'; json.dump(e, open(tmp, 'w', encoding='utf-8'), ensure_ascii=False); os.replace(tmp, f)
+def rule_open(rid, cid):
+    """آخر حالة مفتوحة (بلا حكم وما انحلّت) لنفس الوظيفة ونفس الكاميرا بآخر 6 ساعات: ما نكرر التنبيه، نحدّث مدته."""
+    L = [r for r in cases_scan() if r.get('rule') == rid and r.get('cam') == cid and not r.get('truth') and r.get('status') in ('incident', 'info') and not r.get('t_end') and (r.get('t_start') or 0) > time.time() - 6 * 3600]
+    return max(L, key=lambda r: r.get('t_start') or 0) if L else None
+def rule_result(r, cid, name, jpg, v):
+    import base64
+    old = rule_open(r['id'], cid); mins = lambda t: max(1, round((time.time() - t) / 60))
+    if v['answer'] == 'yes' and v['confidence'] >= 0.6:
+        if old:
+            e = json.load(open(old['_fp'], encoding='utf-8')); e['t_last'] = time.time(); e['note'] = '%s (مستمرة من %d دقيقة)' % (e.get('note0') or '', mins(e['t_start'])); return case_write(e, old['_fp'])
+        on = r.get('mode') == 'on'
+        return case_write({'id': 'r%d' % int(time.time() * 1000), 'cam': cid, 'cam_name': name, 'zone_name': '', 'kind': 'rule', 'rule': r['id'], 'rule_name': r['name'], 'trial': not on,
+                           'status': 'incident' if on else 'info', 't_start': time.time(), 'note': v['reason'], 'note0': v['reason'], 'q': r['q'], 'img_a': 'data:image/jpeg;base64,' + base64.b64encode(jpg).decode(),
+                           'ai': {'verdict': 'yes', 'summary': v['reason'], 'confidence': v['confidence'], 'model': v['model']}})
+    if v['answer'] == 'no' and v['confidence'] >= 0.6 and old:   # انحلّت وحدها: نسجل شگد بقت (المدة حتى المعالجة)
+        e = json.load(open(old['_fp'], encoding='utf-8')); e['t_end'] = time.time(); e['status'] = 'resolved'; e['resolution'] = 'cleared'
+        e['note'] = '%s — انحلّت بعد %d دقيقة.' % (e.get('note0') or '', mins(e['t_start'])); return case_write(e, old['_fp'])
+def rules_loop():
+    last = RULE_RUN['last']
+    while True:
+        time.sleep(float(os.environ.get('MIRSAD_RULES_TICK') or 15))
+        try:
+            L = [r for r in rules_load() if r.get('mode') in ('trial', 'on')]
+            if not L or not CAMS or time.time() - AI_BUSY['t'] < 20: continue   # حكم الحالات (السرقة) أولى من الوظائف
+            due = []
+            for r in L:
+                for cid, c in list(CAMS.items()):
+                    if (r.get('cams') and cid not in r['cams']) or not c.frame or time.time() - c.t > 15: continue
+                    t = last.get((r['id'], cid), 0)
+                    if time.time() - t >= r.get('every', 10) * float(os.environ.get('MIRSAD_RULES_UNIT') or 60): due.append((t, r, cid, c))
+            if not due: continue
+            _, r, cid, c = min(due, key=lambda x: x[0])   # فحص واحد بكل دورة: الأقدم
+            jpg = shrink(c.frame); v = rule_ask(r['q'], jpg)
+            if v is None: RULE_RUN['err'] = 'الذكاء المحلي ما جاهز بعد (شوف زر 🧠)'; continue
+            last[(r['id'], cid)] = time.time(); RULE_RUN.update(sec=v['sec'], err='', n=RULE_RUN['n'] + 1, at=time.time())
+            RULE_RUN.setdefault('by', {})[r['id']] = {'t': time.time(), 'cam': c.name, 'answer': v['answer'], 'sec': v['sec']}
+            with RULES_LOCK: rule_result(r, cid, c.name, jpg, v)
+        except Exception as e:
+            RULE_RUN['err'] = 'فحص الوظيفة فشل: %s' % type(e).__name__; time.sleep(30)
+def rules_state():
+    rows = cases_scan(); out = []
+    for r in rules_load():
+        mine = [x for x in rows if x.get('rule') == r['id']]
+        out.append(r | {'ok': sum(1 for x in mine if x.get('truth') and x['truth'] != 'false'), 'bad': sum(1 for x in mine if x.get('truth') == 'false'), 'wait': sum(1 for x in mine if not x.get('truth')),
+                        'last': (RULE_RUN.get('by') or {}).get(r['id'])})
+    return {'rules': out, 'ai': bool(local_model()[0]), 'cams': [{'id': k, 'name': c.name} for k, c in CAMS.items()], 'sec': RULE_RUN['sec'], 'err': RULE_RUN['err']}
 
 
 # ----- نموذج الفيديو المدرَّب (اختياري): «عين» فيديو جاهزة بصيغة ONNX تعمل على المعالج (بلا كرت شاشة) + رأس صغير تدرّب على مقاطع سرقة/عادي.
@@ -790,7 +885,7 @@ def auto_ai(delay=int(os.environ.get('MIRSAD_AUTO_AI_DELAY', 25)), retry=int(os.
 
 
 CASEF, CASES_LOCK, DAY_RE = {}, threading.Lock(), re.compile(r'\d{4}-\d{2}-\d{2}$')
-CASE_KEYS = ('id', 'cam', 'cam_name', 'zone_name', 'kind', 'status', 'truth', 'resolution', 'resolved_by', 't_start', 'note', 'sig')
+CASE_KEYS = ('id', 'cam', 'cam_name', 'zone_name', 'kind', 'status', 'truth', 'resolution', 'resolved_by', 't_start', 'note', 'sig', 'rule', 'rule_name', 'trial', 't_end')
 def cases_scan(days=8):
     # فهرس الحالات بالذاكرة (خلل ميداني 2026-12: القائمة كانت تقرا «أحدث مجلد» بالاسم، ومجلد vid مال بصمات الفيديو يجي قبل مجلدات
     # الأيام فتطلع القائمة فارغة؛ وكانت تعيد قراءة كل الملفات بصورها كل 5 ثواني). هسة: مجلدات الأيام فقط، وكل ملف ينقرا مرة وحدة
@@ -840,7 +935,7 @@ def case_stats(rows, days=1):
             if today: st['day']['wait'] += 1
             continue
         k = 'bad' if tr == 'false' else 'ok'; st['week'][k] += 1
-        st['kinds'].setdefault(r.get('kind') or '?', z())[k] += 1
+        st['kinds'].setdefault('🧩 ' + str(r.get('rule_name') or '') if r.get('kind') == 'rule' else r.get('kind') or '?', z())[k] += 1
         st['cams'].setdefault(r.get('cam_name') or r.get('cam') or '?', z())[k] += 1
         if today: st['day'][k] += 1
     return st
@@ -917,13 +1012,13 @@ def wall_page():
 .bt{display:flex;gap:6px;margin-top:6px}.bt button{flex:1;border:0;border-radius:8px;padding:7px 4px;font:inherit;font-size:13px;font-weight:700;cursor:pointer}.bt .y{background:#22c55e;color:#06142e}.bt .n{background:#7f1d1d;color:#fff}.bt .o{background:#1d2a4d;color:#e8ecf5;border:1px solid #2c3d6b;font-weight:400}
 #vw{position:fixed;inset:0;z-index:40;background:#000d;display:none;align-items:center;justify-content:center;flex-direction:column;gap:10px;padding:14px}#vw.on{display:flex}#vw img{max-width:100%;max-height:calc(100% - 110px);border-radius:10px}#vw p{margin:0;font-size:15px;text-align:center;white-space:pre-line}#vw .bt{width:min(560px,100%)}#vw .bt button{font-size:15px;padding:10px}
 #empty{margin:auto;text-align:center;color:#9fb0d0;font-size:15px;line-height:2}#empty a{color:#7dd3fc}
-#aib{position:fixed;top:44px;left:10px;z-index:45;width:min(420px,92vw);background:#111a33;border:1px solid #2c3d6b;border-radius:12px;padding:12px 14px;font-size:13.5px;line-height:1.7;display:none;box-shadow:0 10px 30px #000a}#aib.on{display:block}#aib p{margin:6px 0}#acb{position:fixed;top:44px;left:10px;z-index:45;width:min(440px,92vw);max-height:84vh;overflow:auto;background:#111a33;border:1px solid #2c3d6b;border-radius:12px;padding:12px 14px;font-size:13.5px;line-height:1.7;display:none;box-shadow:0 10px 30px #000a}#acb.on{display:block}#acb table{width:100%;border-collapse:collapse;margin:8px 0}#acb td,#acb th{padding:3px 6px;border-bottom:1px solid #24345c;text-align:start}#acb th{color:#9fb0d0;font-weight:400;font-size:12.5px}#acb p{margin:6px 0;color:#9fb0d0}.ag{color:#4ade80;font-weight:700}.ar{color:#f87171;font-weight:700}#acc small{color:#9fb0d0}#ch{color:#9fb0d0;font-size:12.5px;margin:0 0 6px}#more{width:100%;margin:10px 0;background:#1d2a4d;color:#e8ecf5;border:1px solid #2c3d6b;border-radius:8px;padding:8px;font:inherit;cursor:pointer}.c .ai{display:block;color:#c4b5fd;font-size:12.5px;margin-top:2px}
+#aib{position:fixed;top:44px;left:10px;z-index:45;width:min(420px,92vw);background:#111a33;border:1px solid #2c3d6b;border-radius:12px;padding:12px 14px;font-size:13.5px;line-height:1.7;display:none;box-shadow:0 10px 30px #000a}#aib.on{display:block}#aib p{margin:6px 0}#acb{position:fixed;top:44px;left:10px;z-index:45;width:min(440px,92vw);max-height:84vh;overflow:auto;background:#111a33;border:1px solid #2c3d6b;border-radius:12px;padding:12px 14px;font-size:13.5px;line-height:1.7;display:none;box-shadow:0 10px 30px #000a}#acb.on{display:block}#rb{position:fixed;top:44px;left:10px;z-index:46;width:min(560px,94vw);max-height:86vh;overflow:auto;background:#111a33;border:1px solid #2c3d6b;border-radius:12px;padding:12px 14px;font-size:13.5px;line-height:1.7;display:none;box-shadow:0 10px 30px #000a}#rb.on{display:block}#rb p{margin:6px 0;color:#9fb0d0}#rb input,#rb textarea,#rb select{width:100%;background:#0b1020;color:#e8ecf5;border:1px solid #2c3d6b;border-radius:8px;padding:7px 9px;font:inherit;font-size:13.5px;margin:3px 0}#rb textarea{height:58px;resize:vertical}#rb .row{display:flex;gap:8px;align-items:center}#rb .row>*{flex:1}#rb .chips{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0}#rb .chips button,#rl .rr button{background:#1d2a4d;color:#e8ecf5;border:1px solid #2c3d6b;border-radius:99px;padding:3px 10px;font:inherit;font-size:12.5px;cursor:pointer}#rl .rr{border-top:1px solid #24345c;padding:7px 0}#rl .rr b{display:block}#rl .rr small{color:#9fb0d0;display:block}#rl .rr .m{display:inline-block;border-radius:99px;padding:0 8px;font-size:12px;margin-inline-start:6px}#rl .m.trial{background:#f5c518;color:#06142e}#rl .m.on{background:#22c55e;color:#06142e}#rl .m.off{background:#33415f}#rt{margin:8px 0;padding:8px 10px;border-radius:8px;background:#0b1020;display:none}#rt.on{display:block}#acb table{width:100%;border-collapse:collapse;margin:8px 0}#acb td,#acb th{padding:3px 6px;border-bottom:1px solid #24345c;text-align:start}#acb th{color:#9fb0d0;font-weight:400;font-size:12.5px}#acb p{margin:6px 0;color:#9fb0d0}.ag{color:#4ade80;font-weight:700}.ar{color:#f87171;font-weight:700}#acc small{color:#9fb0d0}#ch{color:#9fb0d0;font-size:12.5px;margin:0 0 6px}#more{width:100%;margin:10px 0;background:#1d2a4d;color:#e8ecf5;border:1px solid #2c3d6b;border-radius:8px;padding:8px;font:inherit;cursor:pointer}.c .ai{display:block;color:#c4b5fd;font-size:12.5px;margin-top:2px}
 </style></head><body>
 <div id="top"><b>مِرصاد</b><span id="sum">…</span><span id="lg">🟢 طبيعي · 🟡 ضمن المهلة · 🔴 تنبيه</span><span class="sp"></span>
-<button id="ai" title="حالة الذكاء المحلي (يتنصب وحده). اضغط للتفاصيل">🧠 …</button><button id="tst" title="وضع الاختبار السريع: التنبيه يطلع بعد 10 ثواني بدل المهلة الطويلة، حتى تصير حالات أكثر وتصححها. اضغط للتبديل">…</button><button id="acc" title="نسبة الصح والخطأ من تصحيحك للحالات (✓ / ✗) بآخر 24 ساعة. اضغط للتفاصيل لكل كاميرا ولكل نوع">✓ صح — · ✗ خطأ —</button><a href="/pick" id="pk">▦ اختيار الكاميرات</a><button id="cb">🔔 التنبيهات<span id="cn" class="cn" hidden></span></button><button id="snd" title="صوت التنبيه">🔈 الصوت</button><button id="fs" title="ملء الشاشة">⛶</button><button id="pw" title="إيقاف المراقبة كلها">⏻</button></div>
+<button id="ai" title="حالة الذكاء المحلي (يتنصب وحده). اضغط للتفاصيل">🧠 …</button><button id="tst" title="وضع الاختبار السريع: التنبيه يطلع بعد 10 ثواني بدل المهلة الطويلة، حتى تصير حالات أكثر وتصححها. اضغط للتبديل">…</button><button id="acc" title="نسبة الصح والخطأ من تصحيحك للحالات (✓ / ✗) بآخر 24 ساعة. اضغط للتفاصيل لكل كاميرا ولكل نوع">✓ صح — · ✗ خطأ —</button><button id="rbtn" title="وظائف رقابية بالعربي: اكتب سؤال جوابه نعم/لا والذكاء المحلي يفحص الكاميرات كل كم دقيقة">🧩 وظائف</button><a href="/pick" id="pk">▦ اختيار الكاميرات</a><button id="cb">🔔 التنبيهات<span id="cn" class="cn" hidden></span></button><button id="snd" title="صوت التنبيه">🔈 الصوت</button><button id="fs" title="ملء الشاشة">⛶</button><button id="pw" title="إيقاف المراقبة كلها">⏻</button></div>
 <div id="main"><div id="wall"></div><aside id="side"><h2>🔔 تنبيهات كل الكاميرات</h2><div id="ch"></div><div id="cs">…</div></aside></div>
 <div id="vw"><img id="vi" alt=""><p id="vt"></p><div class="bt" id="vb"></div></div>
-<div id="aib"></div><div id="acb"></div>
+<div id="aib"></div><div id="acb"></div><div id="rb"></div>
 <script>
 window.name='mirsad_wall';
 const W=document.getElementById('wall'), PORT=location.port, T={}; let CAMS=[], CASES=[], ZOOM=null, STOP=false, AC=null, RED={}, BEEP=0, Q=0, VIEW=null;
@@ -985,13 +1080,13 @@ async function tick(){ if(STOP) return; let L; try{ L=(await (await fetch('/came
   document.getElementById('sum').textContent=L.length+' كاميرا · '+(mon===L.length?'كلها تراقب':mon+' تراقب')+(bad?' · ⚠ '+bad+' ما متصلة':'')+(red?' · 🔴 '+red+' تنبيه':''); }
 const KN={removal:'نقص',night:'نقص ليلي',weak:'نقص غير مؤكد',added:'إضافة',moved:'نقل',swap:'تبديل',tamper:'عبث بالكاميرا',conceal:'اشتباه إخفاء',blocked:'محجوب'};
 const SN={incident:['🔴','تنبيه مفتوح'],pending:['🟡','ضمن المهلة'],returned:['🟢','رجعت'],sold:['🟢','انباعت'],moved:['🟢','انتقلت'],resolved:['⚪','انحسمت'],info:['⚪','معلومة']};
-const tm=c=>new Date(c.t_start*1000).toLocaleTimeString('ar-IQ',{hour:'2-digit',minute:'2-digit'});
-const ttl=c=>((SN[c.status]||['⚪'])[0])+' '+(KN[c.kind]||c.kind)+' · '+(c.cam_name||c.cam);
+const tm=c=>{ const d=new Date(c.t_start*1000); return (d.toDateString()===new Date().toDateString()?'':d.toLocaleDateString('ar-IQ',{day:'numeric',month:'numeric'})+' ')+d.toLocaleTimeString('ar-IQ',{hour:'2-digit',minute:'2-digit'}); };
+const ttl=c=>((SN[c.status]||['⚪'])[0])+' '+(c.kind==='rule'?'🧩 '+(c.rule_name||'وظيفة')+(c.trial?' (تجربة)':''):(KN[c.kind]||c.kind))+' · '+(c.cam_name||c.cam);
 const sub=c=>(c.zone_name?c.zone_name+' · ':'')+tm(c)+' · '+((SN[c.status]||['',c.status])[1])+(c.truth?(c.truth==='false'?' · ✗ غلط':' · ✓ صحيح'):'');
 // أزرار الحكم تطلع للحالة اللي ما انحكمت وكاميرتها شغّالة بالجدار (الحكم يتنفذ داخل كاميرتها ويتعلم منه النظام)
-const AIV={taken:'أُخذت',moved:'نُقلت',returned:'رجعت',added:'أُضيفت',rearranged:'رُتّبت',concealed:'إخفاء',no_change:'لا تغيير حقيقي',unclear:'غير واضح'};
+const AIV={yes:'نعم',taken:'أُخذت',moved:'نُقلت',returned:'رجعت',added:'أُضيفت',rearranged:'رُتّبت',concealed:'إخفاء',no_change:'لا تغيير حقيقي',unclear:'غير واضح'};
 const aiv=c=>c.ai&&c.ai.verdict?'🧠 '+(AIV[c.ai.verdict]||c.ai.verdict)+(c.ai.confidence?' · '+Math.round(c.ai.confidence*100)+'%':'')+(c.ai.summary?' — '+c.ai.summary:''):'';
-const btns=c=>(!c.truth&&T[c.cam]?'<button class="y" data-ok="1" data-id="'+E(c.id)+'">✓ صحيح</button><button class="n" data-ok="0" data-id="'+E(c.id)+'">✗ غلط</button>':'');
+const btns=c=>(!c.truth&&(c.kind==='rule'||T[c.cam])?'<button class="y" data-ok="1" data-id="'+E(c.id)+'">✓ صحيح</button><button class="n" data-ok="0" data-id="'+E(c.id)+'">✗ غلط</button>':'');
 let SHOW=150, ST=null;
 // القائمة: كل حالة مفتوحة من أي يوم + كل حالات آخر 24 ساعة (الصور تنطلب وحدها وقت ما تبين)، والأقدم بزر «عرض الأقدم»
 async function cases(){ if(STOP) return; let L=[], j; try{ j=await (await fetch('/cases?days=1',{cache:'no-store'})).json(); L=j.cases||[]; }catch(e){ return; }
@@ -1010,12 +1105,38 @@ function accBox(){ const s=ST||{}, d=s.day||{ok:0,bad:0}, w=s.week||{ok:0,bad:0}
   const row=(t,x)=>'<tr><td>'+E(t)+'</td><td class="ag">'+x.ok+'</td><td class="ar">'+x.bad+'</td><td>'+(x.ok+x.bad?pc(x.ok,x.bad)+'%':'—')+'</td></tr>';
   const tb=(o,nm)=>Object.keys(o||{}).sort((a,b)=>(o[b].ok+o[b].bad)-(o[a].ok+o[a].bad)).map(k=>row(nm&&nm[k]||k,o[k])).join('')||'<tr><td colspan="4">—</td></tr>';
   const h='<b>📊 دقة النظام من تصحيحك</b><table><tr><th></th><th>✓ صح</th><th>✗ خطأ</th><th>الدقة</th></tr>'+row('آخر 24 ساعة',d)+row('آخر أسبوع',w)+'<tr><th colspan="4">حسب الكاميرا (آخر أسبوع)</th></tr>'+tb(s.cams)+'<tr><th colspan="4">حسب نوع الحالة (آخر أسبوع)</th></tr>'+tb(s.kinds,KN)+'</table><p>⏳ حالات آخر 24 ساعة اللي بعدها ما مراجَعة: '+(d.wait||0)+(d.miss?' · 🚩 فاتت النظام: '+d.miss:'')+'</p><p>النسبة تنحسب بس من الحالات اللي ضغطت عليها ✓ صحيح أو ✗ غلط.</p><div class="bt"><button class="o" id="acx">✕ إغلاق</button></div>', b=document.getElementById('acb'); if(b._h!==h){ b._h=h; b.innerHTML=h; } }
+// «وظائف بالعربي»: المشرف يكتب سؤال جوابه نعم/لا، والذكاء المحلي يفحص لقطة من الكاميرات كل كم دقيقة. الجديدة «تجربة» حتى تعتمدها.
+const RSUG=[['أرضية وسخة','هل على الأرضية أوساخ أو أوراق أو نفايات واضحة؟'],['كراتين بمكان العرض','هل توجد كراتين موضوعة في مكان العرض أو الممر؟'],['سلة نفايات ممتلئة','هل توجد سلة نفايات ممتلئة أو طافحة؟'],['أغراض شخصية','هل توجد أغراض شخصية (كوب، أكل، حقيبة) على طاولة العرض؟'],['رف فارغ','هل يوجد رف أو مكان عرض فارغ بشكل واضح؟'],['زبون بلا موظف','هل يوجد زبون واقف عند العرض وما يمّه أي موظف؟']];
+let RJ=null, RED_ID='';
+const RM={trial:'تجربة',on:'معتمدة',off:'موقوفة'};
+function rList(){ const j=RJ||{rules:[]}, el=document.getElementById('rl'); if(!el) return;
+  const h=(j.rules.length?j.rules.map(r=>'<div class="rr" data-id="'+E(r.id)+'"><b>'+E(r.name)+'<span class="m '+E(r.mode)+'">'+RM[r.mode]+'</span></b><small>'+E(r.q)+'</small><small>كل '+r.every+' دقيقة · '+(r.cams.length?r.cams.length+' كاميرا':'كل الكاميرات')+' · <span class="ag">✓ '+r.ok+'</span> <span class="ar">✗ '+r.bad+'</span>'+(r.ok+r.bad?' · الدقة '+pc(r.ok,r.bad)+'%':'')+' · ما مراجَعة '+r.wait+(r.last?' · آخر فحص: '+E(r.last.cam)+' ← '+({yes:'نعم',no:'لا',unclear:'غير واضح'})[r.last.answer]+' ('+r.last.sec+' ث)':'')+'</small><div class="chips">'+(r.mode==='on'?'<button data-m="trial">↩ رجّعها تجربة</button>':'<button data-m="on">✅ اعتمدها (تنبّه)</button>')+(r.mode==='off'?'<button data-m="trial">▶ شغّلها</button>':'<button data-m="off">⏸ وقّفها</button>')+'<button data-e="1">✎ تعديل</button><button data-d="1">🗑 حذف</button></div></div>').join(''):'<p>ماكو وظائف بعد. اكتب أول وحدة جوّه أو اختَر مقترح.</p>')+(j.err?'<p>⚠ '+E(j.err)+'</p>':'')+(j.ai?'':'<p>⚠ الذكاء المحلي ما جاهز بعد (شوف زر 🧠). الوظائف تبدي تفحص أول ما يجهز.</p>');
+  if(el._h!==h){ el._h=h; el.innerHTML=h; } }
+async function rLoad(){ try{ RJ=await (await fetch('/rules.json',{cache:'no-store'})).json(); }catch(e){ return; } rList(); }
+async function rPost(o){ try{ const j=await (await fetch('/rules',{method:'POST',body:JSON.stringify(o)})).json(); if(j.rules) RJ=j; rList(); return j; }catch(e){ return {ok:false}; } }
+function rOpen(){ const b=document.getElementById('rb');
+  b.innerHTML='<b>🧩 وظائف رقابية بالعربي</b><p>اكتب سؤال جوابه «نعم» أو «لا». الذكاء المحلي يفحص لقطة من الكاميرا كل كم دقيقة، وإذا الجواب «نعم» تطلع حالة بقائمة التنبيهات وتصححها ✓ / ✗. الصور ما تطلع من الحاسبة، والنتيجة اشتباه للمراجعة مو اتهام.</p><div id="rl"></div><hr style="border:0;border-top:1px solid #2c3d6b;margin:10px 0"><b id="rft">➕ وظيفة جديدة</b><div class="chips">'+RSUG.map((x,i)=>'<button data-s="'+i+'">'+E(x[0])+'</button>').join('')+'</div><input id="rn" maxlength="60" placeholder="اسم الوظيفة (مثلاً: كراتين بمكان العرض)"><textarea id="rq" maxlength="300" placeholder="السؤال بالعربي، جوابه نعم أو لا"></textarea><div class="row"><label>كل <input id="re" type="number" min="2" max="1440" value="10" style="width:80px;display:inline-block"> دقيقة</label><select id="rc"><option value="">كل الكاميرات</option>'+CAMS.map(c=>'<option value="'+E(c.id)+'">'+E(c.name)+' فقط</option>').join('')+'</select></div><div id="rt"></div><div class="bt"><button class="o" id="rtry">🧪 جرّب هسة</button><button class="y" id="rsave">💾 احفظها كتجربة</button><button class="o" id="rx">✕ إغلاق</button></div>';
+  RED_ID=''; rLoad(); }
+document.getElementById('rbtn').onclick=()=>{ const b=document.getElementById('rb'); b.classList.toggle('on'); if(b.classList.contains('on')) rOpen(); };
+setInterval(()=>{ if(document.getElementById('rb').classList.contains('on')) rLoad(); },8000);
+document.getElementById('rb').onclick=async ev=>{ const t=ev.target, g=id=>document.getElementById(id), out=g('rt'), say=h=>{ out.classList.add('on'); out.innerHTML=h; };
+  if(t.id==='rx'){ g('rb').classList.remove('on'); return; }
+  if(t.dataset.s){ const x=RSUG[+t.dataset.s]; g('rn').value=x[0]; g('rq').value=x[1]; return; }
+  const rr=t.closest('.rr'), id=rr&&rr.dataset.id, r=id&&(RJ.rules||[]).find(x=>x.id===id);
+  if(r&&t.dataset.m){ await rPost({op:'mode',id,mode:t.dataset.m}); return; }
+  if(r&&t.dataset.d){ if(confirm('تحذف الوظيفة «'+r.name+'»؟')) await rPost({op:'del',id}); return; }
+  if(r&&t.dataset.e){ RED_ID=id; g('rn').value=r.name; g('rq').value=r.q; g('re').value=r.every; g('rc').value=r.cams.length===1?r.cams[0]:''; g('rft').textContent='✎ تعديل: '+r.name; return; }
+  if(t.id==='rtry'){ const cam=g('rc').value||(CAMS[0]||{}).id, q=g('rq').value.trim(); if(!q){ say('اكتب السؤال أول.'); return; } say('🧪 يفحص هسة… (على حاسبة بدون كرت شاشة ممكن ياخذ دقيقة)'); t.disabled=true;
+    let j={}; try{ j=await (await fetch('/rules/try',{method:'POST',body:JSON.stringify({q,cam})})).json(); }catch(e){ j={error:'ما وصل للجسر'}; } t.disabled=false;
+    say(j.ok?'الجواب: <b>'+({yes:'نعم ⚠',no:'لا ✓',unclear:'غير واضح'})[j.answer]+'</b> · ثقة '+Math.round(j.confidence*100)+'% · '+j.sec+' ثانية<br>'+E(j.reason):'⚠ '+E(j.error||'فشل')); return; }
+  if(t.id==='rsave'){ const q=g('rq').value.trim(), c=g('rc').value; const j=await rPost({op:'save',rule:{id:RED_ID,name:g('rn').value.trim(),q,every:+g('re').value||10,cams:c?[c]:[]}});
+    if(j.ok){ RED_ID=''; g('rn').value=''; g('rq').value=''; g('rft').textContent='➕ وظيفة جديدة'; say('انحفظت كتجربة: نتائجها تطلع بقائمة التنبيهات «(تجربة)» بدون تنبيه. اعتمدها بعد ما تتأكد من دقتها.'); } else say('⚠ '+E(j.error||'ما انحفظت')); } };
 document.getElementById('acc').onclick=()=>{ const b=document.getElementById('acb'); b.classList.toggle('on'); if(b.classList.contains('on')) accBox(); };
 document.getElementById('acb').onclick=ev=>{ if(ev.target.id==='acx') document.getElementById('acb').classList.remove('on'); };
 function view(id){ const c=CASES.find(x=>x.id===id), v=document.getElementById('vw'); VIEW=c?id:null; v.classList.toggle('on',!!c); if(!c) return;
   const im=document.getElementById('vi'); if(im.getAttribute('src')!==c.img) im.src=c.img||''; document.getElementById('vt').textContent=ttl(c)+' — '+sub(c)+(aiv(c)?'\\n'+aiv(c):'');
   const h=btns(c)+(T[c.cam]?'<button class="o" data-cam="'+E(c.cam)+'">🎥 الكاميرا</button>':'')+'<button class="o" data-x="1">✕ إغلاق</button>', b=document.getElementById('vb'); if(b._h!==h){ b._h=h; b.innerHTML=h; } }
-function judge(id,ok){ const c=CASES.find(x=>x.id===id); if(!c||!T[c.cam]) return; post(c.cam,{mirsad:'teach',id,ok:!!ok}); c.truth=ok?'ok':'false'; document.getElementById('cs')._h=''; setTimeout(cases,1200); setTimeout(cases,4000); }
+function judge(id,ok){ const c=CASES.find(x=>x.id===id); if(!c) return; if(c.kind==='rule') fetch('/cases/judge',{method:'POST',body:JSON.stringify({id,ok:!!ok})}).then(cases,()=>{}); else if(!T[c.cam]) return; else post(c.cam,{mirsad:'teach',id,ok:!!ok}); c.truth=ok?'ok':'false'; document.getElementById('cs')._h=''; setTimeout(cases,1200); setTimeout(cases,4000); }
 document.getElementById('cs').onclick=ev=>{ if(ev.target.id==='more'){ SHOW+=150; cases(); return; } const b=ev.target.closest('button[data-id]'); if(b){ judge(b.dataset.id,b.dataset.ok==='1'); b.parentNode.remove(); return; } const c=ev.target.closest('.c'); if(c) view(c.dataset.id); };
 document.getElementById('vw').onclick=ev=>{ const b=ev.target.closest('button'); if(!b){ if(ev.target.id==='vw') view(null); return; }
   if(b.dataset.id){ judge(b.dataset.id,b.dataset.ok==='1'); view(null); } else if(b.dataset.cam){ view(null); zoom(b.dataset.cam); } else view(null); };
@@ -1066,6 +1187,36 @@ class H(BaseHTTPRequestHandler):
                 num = lambda k: int((q.get(k) or ['0'])[0]) if (q.get(k) or ['0'])[0].isdigit() else 0
                 return self.jsend({'ok': True, 'p': round(p, 4), 'id': vid_log(cam, p, min(120, num('w')), 1 if num('cut') else 0)})
             except Exception as e: return self.jsend({'ok': False, 'error': str(e)[:120]})
+        if route in ('rules', 'rules/try', 'cases/judge'):   # وظائف بالعربي: حفظ/حذف/اعتماد، تجربة فورية، والحكم ✓/✗ على حالة وظيفة
+            n = int(self.headers.get('Content-Length', 0) or 0)
+            if n > 64 * 1024 or not self.local_host(): self.rfile.read(n); return self.plain(403)
+            try: j = json.loads(self.rfile.read(n).decode('utf-8'))
+            except Exception: return self.plain(400)
+            if route == 'rules/try':   # «جرّب هسة»: السؤال على لقطة الكاميرا الحالية، بدون حفظ ولا تنبيه (بيئة التجربة قبل الاعتماد)
+                c = CAMS.get(str(j.get('cam') or '')); q = ar_clean(j.get('q'), 300)
+                if not c or not c.frame or not q: return self.jsend({'ok': False, 'error': 'الكاميرا ما بيها صورة هسة' if q else 'اكتب السؤال'})
+                try: v = rule_ask(q, shrink(c.frame))
+                except Exception as e: return self.jsend({'ok': False, 'error': 'الفحص فشل: %s' % type(e).__name__})
+                return self.jsend({'ok': True} | v) if v else self.jsend({'ok': False, 'error': 'الذكاء المحلي ما جاهز بعد (شوف زر 🧠)'})
+            if route == 'cases/judge':
+                with RULES_LOCK:
+                    row = next((r for r in cases_scan() if r['id'] == str(j.get('id') or '') and r.get('kind') == 'rule'), None)
+                    if not row: return self.jsend({'ok': False})
+                    e = json.load(open(row['_fp'], encoding='utf-8')); e['truth'] = 'rule' if j.get('ok') else 'false'
+                    if e.get('status') in ('incident', 'info'): e['status'] = 'resolved'; e['resolution'] = 'confirmed' if j.get('ok') else 'false'; e['t_end'] = e.get('t_end') or time.time()
+                    case_write(e, row['_fp'])
+                return self.jsend({'ok': True})
+            with RULES_LOCK:
+                L = rules_load(); op = j.get('op'); rid = str(j.get('id') or (j.get('rule') or {}).get('id') or ''); old = next((r for r in L if r['id'] == rid), None)
+                if op == 'del': L = [r for r in L if r['id'] != rid]
+                elif op == 'mode' and old and j.get('mode') in ('trial', 'on', 'off'): old['mode'] = j['mode']
+                elif op == 'save' and len(L) < 60 + bool(old):
+                    r = rule_clean(j.get('rule') or {}, old)
+                    if not r: return self.jsend({'ok': False, 'error': 'اكتب السؤال'})
+                    L = [r if x['id'] == r['id'] else x for x in L] if old else L + [r]
+                else: return self.jsend({'ok': False})
+                rules_save(L)
+            return self.jsend({'ok': True} | rules_state())
         if route == 'ai/retry':   # «أعد المحاولة هسة» من الجدار: ما ننتظر العشر دقايق
             self.rfile.read(int(self.headers.get('Content-Length', 0) or 0))
             if not AUTO['on'] and cfg_auto_ai(): AUTO['on'] = True; threading.Thread(target=auto_ai, args=(0,), daemon=True).start()
@@ -1282,6 +1433,7 @@ class H(BaseHTTPRequestHandler):
             self.head(404, 'text/plain; charset=utf-8'); self.wfile.write('ضع mirsad.html بجانب الجسر'.encode()); return
         if path == 'vid/status':   # هل نموذج الفيديو المدرَّب جاهز على هذه الحاسبة؟
             ok = vid_load(); return self.jsend({'ok': ok, 'th': (VID['head'] or {}).get('th', 0.5) if ok else None, 'error': VID['err']})
+        if path == 'rules.json': return self.jsend(rules_state())
         if path == 'ai/status':
             m, tags = local_model(); g = gpu_info()
             return self.jsend({'ok': bool(m), 'model': m or '', 'installed': tags[:20], 'ollama': ollama_up(), 'gpu': g, 'suggest': pick_model(g['vram_gb']), 'pull': PULL, 'inst': INST, 'win': os.name == 'nt', 'auto': AUTO['state'], 'auto_on': AUTO['on'], 'err': AUTO['err']})
@@ -1498,6 +1650,7 @@ def main():
         except Exception: pass
     store_load(); threading.Thread(target=store_saver, daemon=True).start()
     keep_awake(); threading.Thread(target=watchdog, args=(port,), daemon=True).start()
+    threading.Thread(target=rules_loop, daemon=True).start()   # وظائف بالعربي (ما تسوي شي إذا ماكو وظائف)
     if (BUNDLE or os.environ.get('MIRSAD_AUTO_AI')) and cfg_auto_ai(): threading.Thread(target=auto_ai, daemon=True).start()   # الذكاء المحلي يتنصب وحده
     if BUNDLE or '--open' in sys.argv:   # ملف exe: يفتح جدار الكاميرات وحده (هو الواجهة ومنه تشتغل كل الكاميرات)، وإذا ماكو كاميرات يفتح الإعداد
         threading.Timer(1.5, lambda: webbrowser.open('http://127.0.0.1:%d/%s' % (port, 'pick?auto=1' if cfg.get('cameras') else 'setup'))).start()

@@ -17,3 +17,5 @@ display-guard/bridge/store.json.tmp
 display-guard/bridge/ollama/
 display-guard/bridge/ollama.new/
 display-guard/bridge/ollama.zip.part
+display-guard/bridge/rules.json
+display-guard/bridge/rules.json.tmp
