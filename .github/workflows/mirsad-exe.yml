@@ -1,4 +1,4 @@
-# يبني Mirsad.exe لويندوز: ملف واحد فيه الجسر + Python + ffmpeg + صفحة مِرصاد (haris.html العامة، بلا مفاتيح) + نموذج الفيديو (mirsad_video.onnx).
+# يبني Mirsad.exe لويندوز: ملف واحد فيه الجسر + Python + ffmpeg + صفحة مِرصاد (haris.html العامة، بلا مفاتيح) + ذكاء الصفحة (mp/، يشتغل بلا إنترنت) + نموذج الفيديو (mirsad_video.onnx).
 # المستخدم ينزّله من تبويب Actions (Artifacts) ويشغّله بدبل كلك — لا تثبيت ولا أوامر.
 name: Build Mirsad.exe
 on:
@@ -32,6 +32,13 @@ jobs:
           mv\Scripts\python -m pip install torch==2.15.0 transformers==5.24.0 onnx==1.23.2 onnxruntime==1.29.0 numpy==2.5.3
           mv\Scripts\python display-guard/bridge/make_vid_model.py mirsad_video.onnx
           if ($LASTEXITCODE -ne 0) { throw 'video model build failed' }
+      # «ذكاء الصفحة» (MediaPipe ونماذجه، نسخ وبصمات مثبّتة في ai_ref.json): يدخل البرنامج حتى يشتغل مِرصاد بلا إنترنت
+      - uses: actions/cache@v4
+        with:
+          path: mp
+          key: mpfiles-${{ hashFiles('display-guard/bridge/get_ai.py', 'display-guard/bridge/ai_ref.json') }}
+      - name: On-device AI files (pinned versions, checked against ai_ref.json)
+        run: python display-guard/bridge/get_ai.py mp
       - name: ffmpeg (essentials build, gyan.dev)
         shell: pwsh
         run: |
@@ -46,7 +53,7 @@ jobs:
           Copy-Item (Get-ChildItem ff -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName ffmpeg.exe
           .\ffmpeg.exe -version | Select-Object -First 1
       - name: Build
-        run: python -m PyInstaller --onefile --name Mirsad --add-binary "ffmpeg.exe;." --add-data "display-guard/haris.html;." --add-data "display-guard/bridge/help.html;." --add-data "display-guard/bridge/vid_head.json;." --add-data "mirsad_video.onnx;." --collect-all numpy --collect-all onnxruntime display-guard/bridge/mirsad_bridge.py
+        run: python -m PyInstaller --onefile --name Mirsad --add-binary "ffmpeg.exe;." --add-data "display-guard/haris.html;." --add-data "display-guard/bridge/help.html;." --add-data "display-guard/bridge/vid_head.json;." --add-data "mirsad_video.onnx;." --add-data "mp;mp" --collect-all numpy --collect-all onnxruntime display-guard/bridge/mirsad_bridge.py
       - name: Smoke test (starts, serves /setup, video model answers)
         shell: pwsh
         run: |
@@ -56,6 +63,10 @@ jobs:
           if (-not $r -or $r.StatusCode -ne 200) { throw 'setup page not served' }
           $a = Invoke-WebRequest -Uri http://127.0.0.1:8765/app -UseBasicParsing
           if ($a.Content.Length -lt 100000) { throw 'app not bundled' }
+          $m = Invoke-WebRequest -Uri http://127.0.0.1:8765/mp/ok.json -UseBasicParsing
+          if ($m.Content -notmatch '"ok": *true') { throw ('on-device AI files not built in: ' + $m.Content) }
+          $w = Invoke-WebRequest -Uri http://127.0.0.1:8765/mp/wasm/vision_wasm_internal.wasm -UseBasicParsing
+          if ($w.RawContentLength -lt 5000000) { throw 'on-device AI wasm not served' }
           $v = Invoke-WebRequest -Uri http://127.0.0.1:8765/vid/status -UseBasicParsing -TimeoutSec 120
           if ($v.Content -notmatch '"ok": *true') { throw ('video model not built in: ' + $v.Content) }
           $px = New-Object byte[] (8 * 224 * 224 * 3)

@@ -603,7 +603,14 @@ function isNight(){
    - كشف الأجسام: تسمية القطعة التي اختفت (موبايل، لابتوب، تلفزيون...). */
 const MPV = '0.10.14';
 const MP_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MPV}/vision_bundle.mjs`, MP_WASM = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MPV}/wasm`;
-const MP_MODELS = 'https://storage.googleapis.com/mediapipe-models/';
+let MP_MODELS = 'https://storage.googleapis.com/mediapipe-models/';
+// (طلب المستخدم 2026-12: «خليه يتحمل مع البرنامج بحيث أقدر أشغله بدون إنترنت») Mirsad.exe يحمل المكتبة والنماذج وياه (/mp/): إذا موجودة
+// نحمّل منها (أسرع، وبلا إنترنت)، وإلا من الإنترنت كما كان
+let MP_SRC = { url: MP_URL, wasm: MP_WASM, local: false };
+async function mpLocal(){
+  if(MP_SRC.local || typeof onBridge !== 'function' || !onBridge()) return;
+  try{ const j = await (await fetch('/mp/ok.json', { cache: 'no-store' })).json(); if(j && j.ok){ MP_SRC = { url: location.origin + '/mp/vision_bundle.mjs', wasm: location.origin + '/mp/wasm', local: true }; MP_MODELS = location.origin + '/mp/models/'; } }catch(e){}
+}
 const OBJ_AR = {person:'شخص',bicycle:'دراجة',car:'سيارة',motorcycle:'دراجة نارية',backpack:'حقيبة ظهر',umbrella:'مظلة',handbag:'حقيبة يد',tie:'ربطة عنق',suitcase:'حقيبة سفر','sports ball':'كرة',bottle:'قنينة','wine glass':'كأس',cup:'كوب',fork:'شوكة',knife:'سكين',spoon:'ملعقة',bowl:'صحن',chair:'كرسي',couch:'كنبة','potted plant':'نبتة',bed:'سرير','dining table':'طاولة',tv:'تلفزيون / شاشة',laptop:'لابتوب',mouse:'ماوس',remote:'ريموت',keyboard:'كيبورد','cell phone':'موبايل',microwave:'مايكرويف',oven:'فرن',toaster:'محمصة',sink:'مغسلة',refrigerator:'ثلاجة',book:'كتاب',clock:'ساعة',vase:'مزهرية',scissors:'مقص','teddy bear':'دمية','hair drier':'مجفف شعر',toothbrush:'فرشاة أسنان'};
 const MP = { state: 'off', err: '', obj: null, hand: null, ms: 0, boxes: [] };
 async function loadMP(){
@@ -611,8 +618,9 @@ async function loadMP(){
   MP.state = 'loading'; MP.err = ''; refreshSoon();
   const to = (pr, ms) => Promise.race([pr, new Promise((_, rej) => setTimeout(() => rej(new Error('انتهت المهلة')), ms))]);
   try{
-    const mp = await to(import(MP_URL), 30000);
-    const fs = await to(mp.FilesetResolver.forVisionTasks(MP_WASM), 30000);
+    await mpLocal();
+    const mp = await to(import(MP_SRC.url), 30000);
+    const fs = await to(mp.FilesetResolver.forVisionTasks(MP_SRC.wasm), 30000);
     MP.mp = mp; MP.fs = fs;
     const make = MP.make = async (Cls, opts) => { let last; for(const delegate of (window.MP_CPU ? ['CPU'] : ['GPU', 'CPU'])){ try{ return await to(Cls.createFromOptions(fs, Object.assign({}, opts, { baseOptions: Object.assign({}, opts.baseOptions, { delegate }) })), 45000); }catch(e){ last = e; } } throw last; };
     MP.obj = await objDetector(isCeil());

@@ -122,6 +122,15 @@ def snapshot(host, user, pw, ch, http=80):
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 SOI, EOI = b'\xff\xd8', b'\xff\xd9'
+# «ذكاء الصفحة» المبني مع البرنامج (bridge/get_ai.py ينزّله ويفحص بصمته): نفس القائمة في ai_ref.json
+MP_FILES = ('vision_bundle.mjs', 'wasm/vision_wasm_internal.js', 'wasm/vision_wasm_internal.wasm', 'wasm/vision_wasm_nosimd_internal.js', 'wasm/vision_wasm_nosimd_internal.wasm',
+            'models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite', 'models/object_detector/efficientdet_lite2/float16/1/efficientdet_lite2.tflite',
+            'models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task', 'models/image_embedder/mobilenet_v3_small/float32/1/mobilenet_v3_small.tflite',
+            'models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task')
+def mp_dir():
+    for d in ([os.path.join(BUNDLE, 'mp')] if BUNDLE else []) + [os.path.join(HERE, 'mp'), os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp')]:
+        if os.path.isdir(d): return d
+    return None
 QUAL = {'light': {'stream': 2, 'fps': 6, 'width': 1280}, 'high': {'stream': 1, 'fps': 12, 'width': 1920}}
 PROG_LINE = re.compile(rb'^[a-z_0-9]+=')
 HW_LINE = re.compile(rb'AVHWDeviceContext|Device creation failed|hwaccel|Failed setup for format')
@@ -854,6 +863,19 @@ class H(BaseHTTPRequestHandler):
             return
         if path == 'setup':
             self.head(200, 'text/html; charset=utf-8'); self.wfile.write(setup_page()); return
+        if path == 'mp/ok.json':   # هل «ذكاء الصفحة» (MediaPipe ونماذجه) موجود مع البرنامج؟ إذا نعم الصفحة تحمّله من هنا ولا تحتاج إنترنت
+            d = mp_dir(); miss = [f for f in MP_FILES if not (d and os.path.isfile(os.path.join(d, *f.split('/'))))]
+            return self.jsend({'ok': not miss, 'missing': miss})
+        if path.startswith('mp/'):
+            d = mp_dir(); rel = path[3:]
+            if not d or rel not in MP_FILES: self.head(404, 'text/plain'); return   # قائمة ثابتة: لا يُقرأ أي ملف آخر من القرص
+            fp = os.path.join(d, *rel.split('/'))
+            if not os.path.isfile(fp): self.head(404, 'text/plain'); return
+            ct = 'text/javascript' if rel.endswith(('.mjs', '.js')) else 'application/wasm' if rel.endswith('.wasm') else 'application/octet-stream'
+            self.send_response(200); self.send_header('Content-Type', ct); self.send_header('Content-Length', str(os.path.getsize(fp)))
+            self.send_header('Access-Control-Allow-Origin', '*'); self.send_header('Cache-Control', 'public, max-age=604800'); self.end_headers()
+            with open(fp, 'rb') as f: shutil.copyfileobj(f, self.wfile)
+            return
         if path == 'help':   # دليل قسم تقنية المعلومات
             for fp in [os.path.join(HERE, 'help.html')] + ([os.path.join(BUNDLE, 'help.html')] if BUNDLE else []):
                 if os.path.exists(fp):
