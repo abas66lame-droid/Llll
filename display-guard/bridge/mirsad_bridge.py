@@ -658,27 +658,73 @@ def pick_model(vram):
     if vram >= 10: return 'qwen3.5:9b'
     if vram >= 6: return 'qwen3.5:4b'
     return 'gemma4:e4b'   # بدون كرت مناسب: الأصغر، يشتغل على المعالج بس أبطأ
-INST = {'status': '', 'pct': 0, 'done': False, 'error': ''}
+INST, INST_LOCK = {'status': '', 'pct': 0, 'done': False, 'error': ''}, threading.Lock()
+def fetch_resume(url, dst, hook=lambda have, total: None, tries=10, pause=3):
+    """تنزيل ملف كبير على نت يقطع: كل انقطاع يكمل من نفس المكان (Range) بدل ما يبدي من الأول. يرجّع True إذا وصل الحجم الكامل
+    (أو الخادم ما گال الحجم: المنادي يتأكد من سلامة الملف)، و False إذا بقى ناقص."""
+    for _ in range(tries):
+        have = os.path.getsize(dst) if os.path.exists(dst) else 0
+        try: r = urllib.request.urlopen(urllib.request.Request(url, headers=dict({'User-Agent': 'Mozilla/5.0'}, **({'Range': 'bytes=%d-' % have} if have else {}))), timeout=60)
+        except urllib.error.HTTPError as e:
+            if e.code == 416 and have: return True   # الملف كامل أصلاً
+            if 400 <= e.code < 500: return False     # الرابط نفسه مو موجود: لا فائدة من الإعادة
+            time.sleep(pause); continue
+        except Exception: time.sleep(pause); continue
+        if have and r.status != 206: have = 0   # الخادم ما يدعم التكملة: من الأول
+        n = r.headers.get('Content-Length'); total = have + int(n) if n and n.isdigit() else 0
+        try:
+            with open(dst, 'ab' if have else 'wb') as f:
+                while True:
+                    b = r.read(1 << 20)
+                    if not b: break
+                    f.write(b); have += len(b); hook(have, total)
+        except Exception: pass
+        if not total or have >= total: return True
+        time.sleep(pause)
+    return False
+OLLAMA_ZIPS = ('https://github.com/ollama/ollama/releases/latest/download/ollama-windows-amd64.zip', 'https://ollama.com/download/ollama-windows-amd64.zip')
+NEED_FREE = 8 * 2 ** 30   # مساحة فارغة لازمة للذكاء المحلي (البرنامج + أصغر نموذج)
+def ollama_exe():
+    """برنامج الذكاء اللي نزّله مِرصاد لمجلده (مجلد ollama يمّ البرنامج)."""
+    root = os.path.join(HERE, 'ollama'); name = 'ollama.exe' if os.name == 'nt' else 'ollama'
+    for d, _, fs in os.walk(root):
+        if name in fs: return os.path.join(d, name)
+        if d.count(os.sep) - root.count(os.sep) >= 2: break
+    return None
 def install_ollama():
-    """تنصيب Ollama من داخل مِرصاد (ويندوز): ننزّل المنصّب الرسمي ونشغّله بصمت. ما يحتاج المستخدم يطلع برّا البرنامج."""
-    INST.update(status='يحمّل برنامج Ollama…', pct=0, done=False, error='')
+    """برنامج الذكاء (Ollama) ينزل وحده لمجلد يمّ مِرصاد ويشتغل، بلا منصّب وبلا أي نافذة.
+    (ميداني: منصّب OllamaSetup.exe نزل ناقص وطلّع نافذة «The setup files are corrupted») الآن ننزّل النسخة المضغوطة الرسمية بدل المنصّب:
+    التنزيل يكمل من مكان الانقطاع، والملف المضغوط يفحص نفسه (CRC) وقت الفك؛ إذا ناقص أو متخرب ينحذف وتنعاد المحاولة لاحقاً بصمت."""
+    if not INST_LOCK.acquire(blocking=False): return   # تنصيب واحد فقط بنفس الوقت (ملف واحد ما ينكتب مرتين)
+    import zipfile
     try:
-        dst = os.path.join(HERE, 'OllamaSetup.exe')
-        def hook(n, bs, total):
-            if total > 0: INST['pct'] = min(99, int(100 * n * bs / total))
-        urllib.request.urlretrieve('https://ollama.com/download/OllamaSetup.exe', dst, hook)
-        INST.update(status='ينصّب… (ممكن ويندوز يسأل موافقة: نعم)', pct=99)
-        # (تجربة ميدانية) المنصّب علّك ساعة على 99%: ما ننتظره يخلص. نشغّله وننتظر Ollama نفسه يرد، بحد أقصى 10 دقايق
-        proc = subprocess.Popen([dst, '/VERYSILENT', '/NORESTART', '/SUPPRESSMSGBOXES'])
-        t0 = time.time()
-        while time.time() - t0 < 600 and not ollama_up(): time.sleep(3)
-        if ollama_up(): INST.update(status='انتصب ✓', pct=100)
-        else:
-            try: proc.kill()
-            except Exception: pass
-            INST['error'] = 'ما اكتمل التنصيب خلال 10 دقايق. مو ضروري: مِرصاد يشتغل بدونه. إذا تريدونه، نصّبوا OllamaSetup.exe (موجود بمجلد مِرصاد) بإيدكم'
+        INST.update(status='يحمّل برنامج الذكاء…', pct=0, done=False, error='')
+        if shutil.disk_usage(HERE).free < NEED_FREE: INST['error'] = 'المساحة الفارغة بالقرص أقل من 8 غيغا: الذكاء المحلي يحتاج مساحة. المراقبة شغّالة طبيعي بدونه'; return
+        zp, tmp, dst = os.path.join(HERE, 'ollama.zip.part'), os.path.join(HERE, 'ollama.new'), os.path.join(HERE, 'ollama'); ok = False
+        def hook(have, total):
+            if total > 0: INST['pct'] = min(98, int(100 * have / total))
+        for url in OLLAMA_ZIPS:
+            if not fetch_resume(url, zp, hook): continue
+            INST.update(status='يفك الملفات ويتأكد منها…', pct=99)
+            try:
+                shutil.rmtree(tmp, ignore_errors=True)
+                with zipfile.ZipFile(zp) as z:
+                    if not any(n.replace('\\', '/').lower().rsplit('/', 1)[-1] in ('ollama.exe', 'ollama') for n in z.namelist()): raise ValueError('no ollama')
+                    z.extractall(tmp)   # كل ملف ينفحص (CRC): ملف متخرب يوگف هنا
+                ok = True; break
+            except Exception:
+                shutil.rmtree(tmp, ignore_errors=True)
+                try: os.remove(zp)
+                except OSError: pass
+        if not ok: INST['error'] = 'ملف الذكاء ما نزل كامل (النت قطع). مِرصاد يعيد المحاولة وحده، والمراقبة شغّالة طبيعي'; return
+        shutil.rmtree(dst, ignore_errors=True); os.replace(tmp, dst)
+        try: os.remove(zp)
+        except OSError: pass
+        INST.update(status='يشغّل الذكاء…', pct=99)
+        if start_ollama(): INST.update(status='انتصب ✓', pct=100)
+        else: INST['error'] = 'برنامج الذكاء نزل بس ما اشتغل. مِرصاد يعيد المحاولة وحده، والمراقبة شغّالة طبيعي'
     except Exception as e: INST['error'] = 'ما انتصب: %s' % type(e).__name__
-    INST['done'] = True
+    finally: INST['done'] = True; INST_LOCK.release()
 
 
 def ollama_up():
@@ -701,7 +747,7 @@ def pull_model(model):
 AUTO = {'state': ''}
 def start_ollama():
     """Ollama منصّب بس مو شغّال (بعد إعادة تشغيل الحاسبة مثلاً): نشغّله بالخلفية بدون نافذة."""
-    c = [shutil.which('ollama')] + ([os.path.join(os.environ.get('LOCALAPPDATA', ''), 'Programs', 'Ollama', 'ollama.exe')] if os.name == 'nt' else [])
+    c = [shutil.which('ollama')] + ([os.path.join(os.environ.get('LOCALAPPDATA', ''), 'Programs', 'Ollama', 'ollama.exe')] if os.name == 'nt' else []) + [ollama_exe()]
     exe = next((x for x in c if x and os.path.exists(x)), None)
     if not exe: return False
     try: subprocess.Popen([exe, 'serve'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **({'creationflags': 0x08000000} if os.name == 'nt' else {}))
@@ -828,7 +874,7 @@ function tstShow(){ const b=document.getElementById('tst'), on=!!CFG.test; b.cla
 document.getElementById('tst').onclick=()=>cfgSet({test:!CFG.test,testSec:10});
 // الذكاء المحلي يتنصب وحده بالخلفية: هنا بس نگول وين وصل
 async function aiShow(){ let t=''; try{ const j=await (await fetch('/ai/status',{cache:'no-store'})).json(), p=j.pull||{}, i=j.inst||{};
-    t=j.ok?'🧠 الذكاء جاهز':j.auto==='pull'?'🧠 ينزّل النموذج '+(p.pct||0)+'%':j.auto==='install'?'🧠 ينصّب الذكاء '+(i.pct||0)+'%':j.auto==='start'?'🧠 يشغّل الذكاء…':j.auto==='wait'?'🧠 الذكاء: ينتظر الإنترنت':''; }catch(e){}
+    t=j.ok?'🧠 الذكاء جاهز':j.auto==='pull'?'🧠 ينزّل النموذج '+(p.pct||0)+'%':j.auto==='install'?'🧠 ينصّب الذكاء '+(i.pct||0)+'%':j.auto==='start'?'🧠 يشغّل الذكاء…':j.auto==='wait'?'🧠 الذكاء: يعيد المحاولة بعد شوي':''; }catch(e){}
   document.getElementById('ai').textContent=t; }
 function fit(){ const n=W.querySelectorAll('.t').length; if(!n) return; const w=W.clientWidth, h=W.clientHeight; let best=1, bs=0;
   for(let c=1;c<=n;c++){ const tw=Math.min(w/c,(h/Math.ceil(n/c))*16/9); if(tw>bs+0.5){ bs=tw; best=c; } }

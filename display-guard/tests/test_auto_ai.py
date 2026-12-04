@@ -38,4 +38,31 @@ finally: br.terminate(); br.wait()
 br = run(BR + 4, 'http://127.0.0.1:9')   # ماكو Ollama
 try: st = status(BR + 4, lambda s: s.get('auto') in ('no_ollama', 'wait', 'install'), 60); res['no_ollama_ok'] = st.get('ok') is False and st.get('auto') in (('no_ollama',) if not shutil.which('ollama') else ('no_ollama', 'wait')) and len(PULLED) == 1
 finally: br.terminate(); br.wait()
+# (ميداني: نافذة «The setup files are corrupted» من منصّب نزل ناقص) برنامج الذكاء ينزل مضغوطاً ويفحص نفسه، بلا منصّب:
+#   4) النت يقطع بنص التنزيل ← يكمل من نفس المكان والملفات تطلع سليمة   5) ملف متخرب ← ما ينفك ولا يشتغل شي، وينحذف، والمحاولة الجاية تنجح
+import io, zipfile, importlib.util
+spec = importlib.util.spec_from_file_location('mb', os.path.join(ROOT, 'bridge', 'mirsad_bridge.py')); mb = importlib.util.module_from_spec(spec); spec.loader.exec_module(mb)
+buf = io.BytesIO(); body = os.urandom(600_000)
+with zipfile.ZipFile(buf, 'w', zipfile.ZIP_STORED) as z: z.writestr('ollama.exe', b'MZ' + body); z.writestr('lib/ollama/x.dll', body[::-1])
+GOOD = buf.getvalue(); BAD = bytearray(GOOD); BAD[300_000] ^= 0xFF; BAD = bytes(BAD); HITS = {'cut': 0, 'range': 0}
+class Zip(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        data = BAD if 'bad' in self.path else GOOD; rg = self.headers.get('Range'); start = int(rg.split('=')[1].rstrip('-')) if rg else 0
+        if '404' in self.path: self.send_response(404); self.end_headers(); return
+        if start >= len(data): self.send_response(416); self.end_headers(); return
+        self.send_response(206 if rg else 200); self.send_header('Content-Length', str(len(data) - start)); self.end_headers(); HITS['range'] += 1 if rg else 0
+        if 'cut' in self.path and HITS['cut'] < 2: HITS['cut'] += 1; self.wfile.write(data[start:start + 200_000]); self.wfile.flush(); self.connection.close(); return   # النت يقطع مرتين
+        self.wfile.write(data[start:])
+zs = ThreadingHTTPServer(('127.0.0.1', OL + 1), Zip); threading.Thread(target=zs.serve_forever, daemon=True).start(); Z = 'http://127.0.0.1:%d/' % (OL + 1)
+h = tempfile.mkdtemp(); mb.HERE = h; started = []; mb.start_ollama = lambda: started.append(mb.ollama_exe()) or True
+real = os.name != 'nt'   # اسم الملف التنفيذي خارج ويندوز «ollama»
+def tree(): return sorted(os.path.relpath(os.path.join(dp, f), h).replace(os.sep, '/') for dp, _, fs in os.walk(h) for f in fs)
+mb.NEED_FREE = 2 ** 60; mb.OLLAMA_ZIPS = (Z + 'good.zip',); mb.install_ollama(); res['low_disk'] = tree() == [] and 'المساحة' in mb.INST['error'] and not started   # قرص ممتلي: ما ينزّل شي
+mb.NEED_FREE = 0; mb.OLLAMA_ZIPS = (Z + '404.zip', Z + 'cut.zip'); mb.install_ollama()
+got = open(os.path.join(h, 'ollama', 'ollama.exe'), 'rb').read() if os.path.exists(os.path.join(h, 'ollama', 'ollama.exe')) else b''
+res['resume'] = got == b'MZ' + body and HITS['cut'] == 2 and HITS['range'] >= 2 and tree() == ['ollama/lib/ollama/x.dll', 'ollama/ollama.exe'] and mb.INST['error'] == '' and mb.INST['pct'] == 100 and len(started) == 1
+h2 = tempfile.mkdtemp(); mb.HERE = h = h2; n0 = len(started); mb.OLLAMA_ZIPS = (Z + 'bad.zip',); mb.install_ollama()
+res['corrupt_not_run'] = tree() == [] and len(started) == n0 and 'يعيد المحاولة' in mb.INST['error'] and mb.INST['done']
+mb.OLLAMA_ZIPS = (Z + 'bad.zip', Z + 'good.zip'); mb.install_ollama(); res['next_try_ok'] = tree() == ['ollama/lib/ollama/x.dll', 'ollama/ollama.exe'] and mb.INST['error'] == '' and len(started) == n0 + 1
 ok = all(res.values()); print('PASS' if ok else 'FAIL', 'auto local AI', res, PULLED); sys.exit(0 if ok else 1)

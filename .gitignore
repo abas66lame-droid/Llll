@@ -14,3 +14,6 @@ display-guard/bridge/نسخة مرصاد/
 display-guard/bridge/mp/
 display-guard/bridge/store.json
 display-guard/bridge/store.json.tmp
+display-guard/bridge/ollama/
+display-guard/bridge/ollama.new/
+display-guard/bridge/ollama.zip.part
