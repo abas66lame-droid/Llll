@@ -23,6 +23,13 @@ async def main():
     still = os.path.join(d, 'still.y4m')   # مشهد ثابت (أول صورة من مقطع العارضة): لا أحداث طبيعية تخربط الألوان
     subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-i', os.path.join(HERE, 'out', 'carrytake.y4m'), '-vf', 'select=eq(n\\,0),loop=239:1:0,setpts=N/12/TB', '-r', '12', '-frames:v', '240', still], check=True)
     json.dump({'port': PORT, 'fps': 6, 'quality': 'light', 'cameras': [{'id': 'c%d' % i, 'name': 'كاميرا %d' % i, 'file': still} for i in range(N)]}, open(os.path.join(d, 'cameras.json'), 'w'))
+    # (خلل ميداني) حالات مرصودة وما تطلع بقائمة التنبيهات: مجلد بصمات الفيديو vid كان ينقرا كأنه «أحدث يوم» فتفرغ القائمة،
+    # وتنبيه مفتوح من يوم سابق (بلاطته حمراء) ما كان يطلع لأن القائمة «اليوم» فقط
+    import base64, io; from PIL import Image
+    bk = os.path.join(d, 'نسخة مرصاد'); os.makedirs(os.path.join(bk, 'vid')); open(os.path.join(bk, 'vid', '2026-12-04.jsonl'), 'w').write('{}\n'); os.makedirs(os.path.join(bk, '2026-11-30'))
+    bio = io.BytesIO(); Image.new('RGB', (32, 18), (200, 30, 30)).save(bio, 'JPEG'); JPG = 'data:image/jpeg;base64,' + base64.b64encode(bio.getvalue()).decode()
+    json.dump({'id': 'old1', 'cam': 'c3', 'cam_name': 'كاميرا 3', 'zone_name': 'رف', 'kind': 'removal', 'status': 'incident', 't_start': time.time() - 4 * 86400, 'img_a': JPG}, open(os.path.join(bk, '2026-11-30', 'case_old1.json'), 'w', encoding='utf-8'))
+    json.dump({'id': 'old2', 'cam': 'c3', 'cam_name': 'كاميرا 3', 'kind': 'removal', 'status': 'returned', 't_start': time.time() - 4 * 86400}, open(os.path.join(bk, '2026-11-30', 'case_old2.json'), 'w', encoding='utf-8'))
     br = subprocess.Popen([sys.executable, os.path.join(d, 'mirsad_bridge.py'), os.path.join(d, 'cameras.json')], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); res = {}
     try:
         for _ in range(40):
@@ -79,12 +86,25 @@ async def main():
                 f = glob.glob(os.path.join(d, 'نسخة مرصاد', '*', 'case_w1.json')); return bool(f) and json.load(open(f[0], encoding='utf-8')).get('resolution') == 'theft'
             res['backup'] = bool(await until(backed, 15, 0.5))
             r = await fr(7).evaluate("fetch('/backup?name=' + encodeURIComponent('../evil.json'), { method: 'POST', body: 'x' }).then(r => r.json())"); res['safe_name'] = not r['ok']
+            # القائمة: التنبيه المفتوح القديم موجود والمسكّر القديم لا؛ الصور ما تنرسل ويا القائمة بل تنطلب وحدها؛ ومؤشر الصح/الخطأ يم زر الاختبار
+            cj = json.load(urllib.request.urlopen(U + '/cases?days=1', timeout=5)); ids = [c['id'] for c in cj['cases']]
+            res['list_old_open'] = 'old1' in ids and 'old2' not in ids and 'w1' in ids and bool(await until(lambda: wall.evaluate("!!document.querySelector('#cs .c[data-id=old1]') && /حالة/.test(document.getElementById('ch').textContent)"), 12))
+            im = urllib.request.urlopen(U + [c for c in cj['cases'] if c['id'] == 'old1'][0]['img'], timeout=5)
+            res['list_light'] = 'data:' not in json.dumps(cj) and im.headers['Content-Type'] == 'image/jpeg' and im.read()[:2] == b'\xff\xd8'
+            res['acc_pill'] = bool(await until(lambda: wall.evaluate("/صح 100%/.test(document.getElementById('acc').textContent) && /1 حالة/.test(document.getElementById('acc').textContent)"), 12))
+            await fr(7).evaluate("() => { const e = { id: 'w2', cam: CAM_ID, zone: S.zones[0].id, kind: 'removal', status: 'incident', t_start: now(), box: { x: .5, y: .2, w: .1, h: .1 } }; S.events.unshift(e); putEvent(e); }")
+            await until(lambda: wall.evaluate("document.querySelectorAll('#cs .c[data-id=w2] .bt button').length === 2"), 12); await wall.click('#cs .c[data-id=w2] button[data-ok="0"]')   # ✗ غلط
+            res['acc_half'] = bool(await until(lambda: wall.evaluate("/صح 50%/.test(document.getElementById('acc').textContent) && /خطأ 50%/.test(document.getElementById('acc').textContent)"), 12))
+            await wall.click('#acc'); res['acc_box'] = await wall.evaluate("document.getElementById('acb').classList.contains('on') && /كاميرا 7/.test(document.getElementById('acb').textContent) && /نقص/.test(document.getElementById('acb').textContent)"); await wall.click('#acx')
+            # حالة ضاعت من الجسر (ما وصلت أو انمسح ملفها): الإطار يعيد إرسالها وحده
+            for f in glob.glob(os.path.join(bk, '*', 'case_w1.json')): os.remove(f)
             # ضغطة على بلاطة تكبّرها، وEsc يرجّع
             await wall.mouse.click(1000, 300); res['click_zoom'] = bool(await until(lambda: wall.evaluate("!!document.querySelector('.t.zoom')"), 5, 0.25))
             await wall.keyboard.press('Escape'); await wall.wait_for_timeout(300)
             if await wall.evaluate("!!document.querySelector('.t.zoom')"): await wall.evaluate("zoom(null)")
             # ثبات: بعد 25 ثانية نفس الترتيب ونفس الإطارات (ما انبنت من جديد) وكلهن بعدهن يراقبن، والحجم الكامل انطفى
             await wall.wait_for_timeout(25000)
+            res['resync'] = bool(await until(lambda: asyncio.sleep(0, bool(glob.glob(os.path.join(bk, '*', 'case_w1.json')))), 75, 1))
             res['stable'] = await order() == ','.join('t_c%d' % i for i in range(N)) and await wall.evaluate("[...document.querySelectorAll('.t iframe')].every((f, i) => f._mark === i)") and bool(await all_run())
             res['full_off'] = not any(c['full'] for c in cams()); st = cams()
             res['bridge'] = all(c['ok'] and c['quality'] == 'high' and c['hb'] is not None and c['hb'] < 60 for c in st)

@@ -1454,12 +1454,27 @@ function putEvent(e){ DB.put('events', e); refreshSoon(); cloudSync(e); }
 // كل حالة تنحفظ بالخادم (صورها وحالتها وقرارها) حتى لو الحاسبة انطفت أو انمسح المتصفح، وتنسحب كلها بعد أسبوع من أي مكان
 const SYNCED = {}, SYNC_T = {};
 // نسخة محلية بحاسبة المتابعة (مجلد «نسخة مرصاد» يمّ Mirsad.exe)، حتى لو الخادم ما وصل
-const LOCAL = {}, onBridge = () => BR_ORIGIN;
+const LOCAL = {}, LOCAL_OK = {}, LOCAL_T = {}, onBridge = () => BR_ORIGIN;
 function localBackup(e){
-  if(!onBridge() || !e || !e.id || e.demo) return; const sig = syncSig(e); if(LOCAL[e.id] === sig) return; LOCAL[e.id] = sig;
-  const o = Object.assign({}, e, { zone_name: zoneOf(e.zone).name, cam_name: XCAM.label(), saved_at: new Date().toISOString() });
-  fetch('/backup?name=' + encodeURIComponent('case_' + e.id + '.json'), { method: 'POST', body: JSON.stringify(o) }).catch(() => { LOCAL[e.id] = ''; });
+  if(!onBridge() || !e || !e.id || e.demo) return; const sig = syncSig(e); if(LOCAL[e.id] === sig) return; LOCAL[e.id] = sig; LOCAL_T[e.id] = now();
+  const o = Object.assign({}, e, { zone_name: zoneOf(e.zone).name, cam_name: XCAM.label(), saved_at: new Date().toISOString(), sig });
+  const bad = () => { if(LOCAL[e.id] === sig) LOCAL[e.id] = ''; };   // ما وصلت للجسر: تنعاد بالمحاولة الجاية (كانت تضيع من قائمة التنبيهات)
+  fetch('/backup?name=' + encodeURIComponent('case_' + e.id + '.json'), { method: 'POST', body: JSON.stringify(o) }).then(r => r.ok ? r.json() : null).then(j => { if(j && j.ok) LOCAL_OK[e.id] = sig; else bad(); }).catch(bad);
 }
+// (خلل ميداني 2026-12) حالات رصدها النظام وما طلعت بقائمة التنبيهات: كل ربع دقيقة نسأل الجسر شنو واصله من حالات هذي الكاميرا،
+// ونعيد إرسال كل حالة مفتوحة (من أي يوم) أو من آخر 24 ساعة ما وصلت أو تغيّرت — شوية شوية حتى ما نثقّل.
+let HAVE_AT = 0;
+async function localResync(){
+  if(!onBridge() || !CAM_ID || !S.events.length) return;
+  if(now() - HAVE_AT > 45){ try{ const j = await (await fetch('/cases/have?cam=' + encodeURIComponent(CAM_ID), { cache: 'no-store' })).json(); HAVE_AT = now(); for(const k in LOCAL_OK) delete LOCAL_OK[k]; Object.assign(LOCAL_OK, j.have || {}); }catch(_){ return; } }
+  const lim = now() - 86400; let n = 0;
+  for(const e of S.events){
+    if(e.demo || !(e.status === 'pending' || e.status === 'incident' || e.t_start >= lim)) continue;
+    if(LOCAL_OK[e.id] === syncSig(e) || now() - (LOCAL_T[e.id] || 0) < 30) continue;
+    LOCAL[e.id] = ''; localBackup(e); if(++n >= 4) break;
+  }
+}
+setInterval(localResync, 15000);
 function cloudSync(e){
   localBackup(e);
   if(!window.SB_URL || !e || !e.id || e.demo || e.kind === 'tamper' && e.status === 'info') return;

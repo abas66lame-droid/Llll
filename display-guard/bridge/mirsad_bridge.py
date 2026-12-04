@@ -789,19 +789,71 @@ def auto_ai(delay=int(os.environ.get('MIRSAD_AUTO_AI_DELAY', 25)), retry=int(os.
         ai_state('wait', err or 'ما اكتمل'); AUTO_WAKE.wait(retry); AUTO_WAKE.clear()
 
 
-def cases_summary(days=1, limit=400):
-    root = os.path.join(HERE, 'نسخة مرصاد'); out = []
-    if not os.path.isdir(root): return out
-    for day in sorted(os.listdir(root), reverse=True)[:days]:
-        d = os.path.join(root, day)
-        if not os.path.isdir(d): continue
-        for fn in os.listdir(d):
-            if not (fn.startswith('case_') and fn.endswith('.json')): continue
-            try: e = json.load(open(os.path.join(d, fn), encoding='utf-8'))
-            except Exception: continue
-            out.append({k: e.get(k) for k in ('id', 'cam', 'cam_name', 'zone_name', 'kind', 'status', 'truth', 'resolution', 'resolved_by', 't_start', 'note')} | {'img': e.get('img_c') or e.get('img_a') or '',
-                        'ai': {k: (e.get('ai') or {}).get(k) for k in ('verdict', 'summary', 'confidence', 'model')} if isinstance(e.get('ai'), dict) else None})
+CASEF, CASES_LOCK, DAY_RE = {}, threading.Lock(), re.compile(r'\d{4}-\d{2}-\d{2}$')
+CASE_KEYS = ('id', 'cam', 'cam_name', 'zone_name', 'kind', 'status', 'truth', 'resolution', 'resolved_by', 't_start', 'note', 'sig')
+def cases_scan(days=8):
+    # فهرس الحالات بالذاكرة (خلل ميداني 2026-12: القائمة كانت تقرا «أحدث مجلد» بالاسم، ومجلد vid مال بصمات الفيديو يجي قبل مجلدات
+    # الأيام فتطلع القائمة فارغة؛ وكانت تعيد قراءة كل الملفات بصورها كل 5 ثواني). هسة: مجلدات الأيام فقط، وكل ملف ينقرا مرة وحدة
+    # (إلا إذا تغيّر)، والصور ما تنرسل ويا القائمة بل تنطلب وحدها من /cases/img. نفس الحالة بمجلدين = الأحدث.
+    root = os.path.join(HERE, 'نسخة مرصاد'); seen = set()
+    with CASES_LOCK:
+        try: dirs = sorted((x for x in os.listdir(root) if DAY_RE.match(x)), reverse=True)[:days]
+        except OSError: dirs = []
+        for day in dirs:
+            d = os.path.join(root, day)
+            try: names = os.listdir(d)
+            except OSError: continue
+            for fn in names:
+                if not (fn.startswith('case_') and fn.endswith('.json')): continue
+                f = os.path.join(d, fn); seen.add(f)
+                try: mt = os.stat(f).st_mtime_ns
+                except OSError: continue
+                if f in CASEF and CASEF[f]['_mt'] == mt: continue
+                try: e = json.load(open(f, encoding='utf-8'))
+                except Exception: continue
+                if not isinstance(e, dict) or not e.get('id'): continue
+                ai = e.get('ai')
+                CASEF[f] = {k: e.get(k) for k in CASE_KEYS} | {'img': ('/cases/img?id=%s&v=%d' % (urllib.parse.quote(str(e['id'])), mt // 1000000)) if (e.get('img_c') or e.get('img_a')) else '',
+                            'ai': {k: ai.get(k) for k in ('verdict', 'summary', 'confidence', 'model')} if isinstance(ai, dict) else None, '_fp': f, '_mt': mt}
+        for f in [f for f in CASEF if f not in seen]: del CASEF[f]
+        by = {}
+        for r in CASEF.values():
+            if r['id'] not in by or by[r['id']]['_mt'] < r['_mt']: by[r['id']] = r
+        return list(by.values())
+def case_row(r): return {k: v for k, v in r.items() if k[0] != '_'}
+def cases_summary(days=1, limit=1500, rows=None):
+    # القائمة = كل حالة مفتوحة (تنبيه أو ضمن المهلة) من أي يوم بآخر أسبوع + كل حالات آخر 24 ساعة. (كانت «اليوم» فقط: بلاطة حمراء
+    # على تنبيه من البارحة وما إله أثر بالقائمة.)
+    lim = time.time() - days * 86400
+    out = [case_row(r) for r in (cases_scan() if rows is None else rows) if (r.get('t_start') or 0) >= lim or r.get('status') in ('incident', 'pending')]
     out.sort(key=lambda c: -(c.get('t_start') or 0)); return out[:limit]
+def case_stats(rows, days=1):
+    # مؤشر الصح والخطأ: من أحكام الموظف (✓ / ✗) على الحالات. اليوم (24 ساعة) وآخر أسبوع، ولكل كاميرا ولكل نوع (تقرير نسبة الخطأ لكل وظيفة).
+    lim = time.time() - days * 86400; z = lambda: {'ok': 0, 'bad': 0}
+    st = {'day': z() | {'wait': 0, 'miss': 0}, 'week': z(), 'cams': {}, 'kinds': {}}
+    for r in rows:
+        today = (r.get('t_start') or 0) >= lim; tr = r.get('truth')
+        if r.get('kind') == 'missed':
+            if today: st['day']['miss'] += 1
+            continue
+        if not tr:
+            if today: st['day']['wait'] += 1
+            continue
+        k = 'bad' if tr == 'false' else 'ok'; st['week'][k] += 1
+        st['kinds'].setdefault(r.get('kind') or '?', z())[k] += 1
+        st['cams'].setdefault(r.get('cam_name') or r.get('cam') or '?', z())[k] += 1
+        if today: st['day'][k] += 1
+    return st
+def case_img(cid):
+    import base64
+    for r in cases_scan():
+        if r['id'] == cid:
+            try:
+                e = json.load(open(r['_fp'], encoding='utf-8')); u = e.get('img_c') or e.get('img_a') or ''
+                m = re.match(r'data:(image/[\w.+-]+);base64,', u)
+                return (m.group(1), base64.b64decode(u[m.end():])) if m else None
+            except Exception: return None
+    return None
 
 
 def pick_page():
@@ -865,13 +917,13 @@ def wall_page():
 .bt{display:flex;gap:6px;margin-top:6px}.bt button{flex:1;border:0;border-radius:8px;padding:7px 4px;font:inherit;font-size:13px;font-weight:700;cursor:pointer}.bt .y{background:#22c55e;color:#06142e}.bt .n{background:#7f1d1d;color:#fff}.bt .o{background:#1d2a4d;color:#e8ecf5;border:1px solid #2c3d6b;font-weight:400}
 #vw{position:fixed;inset:0;z-index:40;background:#000d;display:none;align-items:center;justify-content:center;flex-direction:column;gap:10px;padding:14px}#vw.on{display:flex}#vw img{max-width:100%;max-height:calc(100% - 110px);border-radius:10px}#vw p{margin:0;font-size:15px;text-align:center;white-space:pre-line}#vw .bt{width:min(560px,100%)}#vw .bt button{font-size:15px;padding:10px}
 #empty{margin:auto;text-align:center;color:#9fb0d0;font-size:15px;line-height:2}#empty a{color:#7dd3fc}
-#aib{position:fixed;top:44px;left:10px;z-index:45;width:min(420px,92vw);background:#111a33;border:1px solid #2c3d6b;border-radius:12px;padding:12px 14px;font-size:13.5px;line-height:1.7;display:none;box-shadow:0 10px 30px #000a}#aib.on{display:block}#aib p{margin:6px 0}.c .ai{display:block;color:#c4b5fd;font-size:12.5px;margin-top:2px}
+#aib{position:fixed;top:44px;left:10px;z-index:45;width:min(420px,92vw);background:#111a33;border:1px solid #2c3d6b;border-radius:12px;padding:12px 14px;font-size:13.5px;line-height:1.7;display:none;box-shadow:0 10px 30px #000a}#aib.on{display:block}#aib p{margin:6px 0}#acb{position:fixed;top:44px;left:10px;z-index:45;width:min(440px,92vw);max-height:84vh;overflow:auto;background:#111a33;border:1px solid #2c3d6b;border-radius:12px;padding:12px 14px;font-size:13.5px;line-height:1.7;display:none;box-shadow:0 10px 30px #000a}#acb.on{display:block}#acb table{width:100%;border-collapse:collapse;margin:8px 0}#acb td,#acb th{padding:3px 6px;border-bottom:1px solid #24345c;text-align:start}#acb th{color:#9fb0d0;font-weight:400;font-size:12.5px}#acb p{margin:6px 0;color:#9fb0d0}.ag{color:#4ade80;font-weight:700}.ar{color:#f87171;font-weight:700}#acc small{color:#9fb0d0}#ch{color:#9fb0d0;font-size:12.5px;margin:0 0 6px}#more{width:100%;margin:10px 0;background:#1d2a4d;color:#e8ecf5;border:1px solid #2c3d6b;border-radius:8px;padding:8px;font:inherit;cursor:pointer}.c .ai{display:block;color:#c4b5fd;font-size:12.5px;margin-top:2px}
 </style></head><body>
 <div id="top"><b>مِرصاد</b><span id="sum">…</span><span id="lg">🟢 طبيعي · 🟡 ضمن المهلة · 🔴 تنبيه</span><span class="sp"></span>
-<button id="ai" title="حالة الذكاء المحلي (يتنصب وحده). اضغط للتفاصيل">🧠 …</button><button id="tst" title="وضع الاختبار السريع: التنبيه يطلع بعد 10 ثواني بدل المهلة الطويلة، حتى تصير حالات أكثر وتصححها. اضغط للتبديل">…</button><a href="/pick" id="pk">▦ اختيار الكاميرات</a><button id="cb">🔔 التنبيهات<span id="cn" class="cn" hidden></span></button><button id="snd" title="صوت التنبيه">🔈 الصوت</button><button id="fs" title="ملء الشاشة">⛶</button><button id="pw" title="إيقاف المراقبة كلها">⏻</button></div>
-<div id="main"><div id="wall"></div><aside id="side"><h2>🔔 تنبيهات كل الكاميرات (اليوم)</h2><div id="cs">…</div></aside></div>
+<button id="ai" title="حالة الذكاء المحلي (يتنصب وحده). اضغط للتفاصيل">🧠 …</button><button id="tst" title="وضع الاختبار السريع: التنبيه يطلع بعد 10 ثواني بدل المهلة الطويلة، حتى تصير حالات أكثر وتصححها. اضغط للتبديل">…</button><button id="acc" title="نسبة الصح والخطأ من تصحيحك للحالات (✓ / ✗) بآخر 24 ساعة. اضغط للتفاصيل لكل كاميرا ولكل نوع">✓ صح — · ✗ خطأ —</button><a href="/pick" id="pk">▦ اختيار الكاميرات</a><button id="cb">🔔 التنبيهات<span id="cn" class="cn" hidden></span></button><button id="snd" title="صوت التنبيه">🔈 الصوت</button><button id="fs" title="ملء الشاشة">⛶</button><button id="pw" title="إيقاف المراقبة كلها">⏻</button></div>
+<div id="main"><div id="wall"></div><aside id="side"><h2>🔔 تنبيهات كل الكاميرات</h2><div id="ch"></div><div id="cs">…</div></aside></div>
 <div id="vw"><img id="vi" alt=""><p id="vt"></p><div class="bt" id="vb"></div></div>
-<div id="aib"></div>
+<div id="aib"></div><div id="acb"></div>
 <script>
 window.name='mirsad_wall';
 const W=document.getElementById('wall'), PORT=location.port, T={}; let CAMS=[], CASES=[], ZOOM=null, STOP=false, AC=null, RED={}, BEEP=0, Q=0, VIEW=null;
@@ -940,16 +992,31 @@ const sub=c=>(c.zone_name?c.zone_name+' · ':'')+tm(c)+' · '+((SN[c.status]||['
 const AIV={taken:'أُخذت',moved:'نُقلت',returned:'رجعت',added:'أُضيفت',rearranged:'رُتّبت',concealed:'إخفاء',no_change:'لا تغيير حقيقي',unclear:'غير واضح'};
 const aiv=c=>c.ai&&c.ai.verdict?'🧠 '+(AIV[c.ai.verdict]||c.ai.verdict)+(c.ai.confidence?' · '+Math.round(c.ai.confidence*100)+'%':'')+(c.ai.summary?' — '+c.ai.summary:''):'';
 const btns=c=>(!c.truth&&T[c.cam]?'<button class="y" data-ok="1" data-id="'+E(c.id)+'">✓ صحيح</button><button class="n" data-ok="0" data-id="'+E(c.id)+'">✗ غلط</button>':'');
-async function cases(){ if(STOP) return; let L=[]; try{ L=(await (await fetch('/cases?days=1',{cache:'no-store'})).json()).cases||[]; }catch(e){ return; }
+let SHOW=150, ST=null;
+// القائمة: كل حالة مفتوحة من أي يوم + كل حالات آخر 24 ساعة (الصور تنطلب وحدها وقت ما تبين)، والأقدم بزر «عرض الأقدم»
+async function cases(){ if(STOP) return; let L=[], j; try{ j=await (await fetch('/cases?days=1',{cache:'no-store'})).json(); L=j.cases||[]; }catch(e){ return; }
+  ST=j.stats||null; accShow();
   const o={incident:0,pending:1}; L.sort((a,b)=>((o[a.status]??2)-(o[b.status]??2))||b.t_start-a.t_start); CASES=L;
-  const n=L.filter(c=>c.status==='incident').length, cn=document.getElementById('cn'); cn.hidden=!n; cn.textContent=n;
-  const cs=document.getElementById('cs'), h=L.length?L.slice(0,60).map(c=>'<div class="c" data-id="'+E(c.id)+'">'+(c.img?'<img src="'+E(c.img)+'" alt="">':'')+'<b>'+E(ttl(c))+'</b><small>'+E(sub(c))+'</small>'+(aiv(c)?'<span class="ai">'+E(aiv(c))+'</span>':'')+(btns(c)?'<div class="bt">'+btns(c)+'</div>':'')+'</div>').join(''):'ماكو تنبيهات اليوم.';
+  const n=L.filter(c=>c.status==='incident').length, pn=L.filter(c=>c.status==='pending').length, wn=L.filter(c=>!c.truth).length, cn=document.getElementById('cn'); cn.hidden=!n; cn.textContent=n;
+  document.getElementById('ch').textContent=L.length?L.length+' حالة · 🔴 '+n+' تنبيه · 🟡 '+pn+' ضمن المهلة · '+wn+' ما مراجَعة':'';
+  const cs=document.getElementById('cs'), h=L.length?L.slice(0,SHOW).map(c=>'<div class="c" data-id="'+E(c.id)+'">'+(c.img?'<img loading="lazy" src="'+E(c.img)+'" alt="">':'')+'<b>'+E(ttl(c))+'</b><small>'+E(sub(c))+'</small>'+(aiv(c)?'<span class="ai">'+E(aiv(c))+'</span>':'')+(btns(c)?'<div class="bt">'+btns(c)+'</div>':'')+'</div>').join('')+(L.length>SHOW?'<button id="more">عرض الأقدم ('+(L.length-SHOW)+')</button>':''):'ماكو تنبيهات.';
   if(cs._h!==h){ cs._h=h; cs.innerHTML=h; } if(VIEW) view(VIEW); }   // ما ننعيد رسم القائمة إلا إذا تغيّرت (حتى الضغطة ما تضيع)
+// مؤشر الصح والخطأ يم زر الاختبار: من أحكامك (✓ / ✗) بآخر 24 ساعة، والتفاصيل لكل كاميرا ولكل نوع حالة
+const pc=(a,b)=>a+b?Math.round(a*100/(a+b)):0;
+function accShow(){ const d=(ST||{}).day||{ok:0,bad:0}, n=d.ok+d.bad;
+  document.getElementById('acc').innerHTML=n?'<span class="ag">✓ صح '+pc(d.ok,d.bad)+'%</span> · <span class="ar">✗ خطأ '+(100-pc(d.ok,d.bad))+'%</span> <small>('+n+' حالة)</small>':'✓ صح — · ✗ خطأ —';
+  if(document.getElementById('acb').classList.contains('on')) accBox(); }
+function accBox(){ const s=ST||{}, d=s.day||{ok:0,bad:0}, w=s.week||{ok:0,bad:0};
+  const row=(t,x)=>'<tr><td>'+E(t)+'</td><td class="ag">'+x.ok+'</td><td class="ar">'+x.bad+'</td><td>'+(x.ok+x.bad?pc(x.ok,x.bad)+'%':'—')+'</td></tr>';
+  const tb=(o,nm)=>Object.keys(o||{}).sort((a,b)=>(o[b].ok+o[b].bad)-(o[a].ok+o[a].bad)).map(k=>row(nm&&nm[k]||k,o[k])).join('')||'<tr><td colspan="4">—</td></tr>';
+  const h='<b>📊 دقة النظام من تصحيحك</b><table><tr><th></th><th>✓ صح</th><th>✗ خطأ</th><th>الدقة</th></tr>'+row('آخر 24 ساعة',d)+row('آخر أسبوع',w)+'<tr><th colspan="4">حسب الكاميرا (آخر أسبوع)</th></tr>'+tb(s.cams)+'<tr><th colspan="4">حسب نوع الحالة (آخر أسبوع)</th></tr>'+tb(s.kinds,KN)+'</table><p>⏳ حالات آخر 24 ساعة اللي بعدها ما مراجَعة: '+(d.wait||0)+(d.miss?' · 🚩 فاتت النظام: '+d.miss:'')+'</p><p>النسبة تنحسب بس من الحالات اللي ضغطت عليها ✓ صحيح أو ✗ غلط.</p><div class="bt"><button class="o" id="acx">✕ إغلاق</button></div>', b=document.getElementById('acb'); if(b._h!==h){ b._h=h; b.innerHTML=h; } }
+document.getElementById('acc').onclick=()=>{ const b=document.getElementById('acb'); b.classList.toggle('on'); if(b.classList.contains('on')) accBox(); };
+document.getElementById('acb').onclick=ev=>{ if(ev.target.id==='acx') document.getElementById('acb').classList.remove('on'); };
 function view(id){ const c=CASES.find(x=>x.id===id), v=document.getElementById('vw'); VIEW=c?id:null; v.classList.toggle('on',!!c); if(!c) return;
   const im=document.getElementById('vi'); if(im.getAttribute('src')!==c.img) im.src=c.img||''; document.getElementById('vt').textContent=ttl(c)+' — '+sub(c)+(aiv(c)?'\\n'+aiv(c):'');
   const h=btns(c)+(T[c.cam]?'<button class="o" data-cam="'+E(c.cam)+'">🎥 الكاميرا</button>':'')+'<button class="o" data-x="1">✕ إغلاق</button>', b=document.getElementById('vb'); if(b._h!==h){ b._h=h; b.innerHTML=h; } }
 function judge(id,ok){ const c=CASES.find(x=>x.id===id); if(!c||!T[c.cam]) return; post(c.cam,{mirsad:'teach',id,ok:!!ok}); c.truth=ok?'ok':'false'; document.getElementById('cs')._h=''; setTimeout(cases,1200); setTimeout(cases,4000); }
-document.getElementById('cs').onclick=ev=>{ const b=ev.target.closest('button[data-id]'); if(b){ judge(b.dataset.id,b.dataset.ok==='1'); b.parentNode.remove(); return; } const c=ev.target.closest('.c'); if(c) view(c.dataset.id); };
+document.getElementById('cs').onclick=ev=>{ if(ev.target.id==='more'){ SHOW+=150; cases(); return; } const b=ev.target.closest('button[data-id]'); if(b){ judge(b.dataset.id,b.dataset.ok==='1'); b.parentNode.remove(); return; } const c=ev.target.closest('.c'); if(c) view(c.dataset.id); };
 document.getElementById('vw').onclick=ev=>{ const b=ev.target.closest('button'); if(!b){ if(ev.target.id==='vw') view(null); return; }
   if(b.dataset.id){ judge(b.dataset.id,b.dataset.ok==='1'); view(null); } else if(b.dataset.cam){ view(null); zoom(b.dataset.cam); } else view(null); };
 document.getElementById('cb').onclick=()=>{ document.getElementById('side').classList.toggle('on'); fit(); cases(); };
@@ -1044,7 +1111,11 @@ class H(BaseHTTPRequestHandler):
             if n > 60 * 1024 * 1024: self.rfile.read(n); return self.jsend({'ok': False})
             body = self.rfile.read(n); name = (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('name') or [''])[0]
             if not re.fullmatch(r'[\w-]{1,80}\.(json|webm|mp4)', name): return self.jsend({'ok': False})
-            day = time.strftime('%Y-%m-%d'); d = os.path.join(HERE, 'نسخة مرصاد', day); os.makedirs(d, exist_ok=True)
+            day = time.strftime('%Y-%m-%d'); d = os.path.join(HERE, 'نسخة مرصاد', day)
+            if name.startswith('case_') and name.endswith('.json'):   # حالة انفتحت بيوم سابق تنحدّث بمكانها (ما تتكرر بمجلدين)
+                old = [r['_fp'] for r in cases_scan() if r['id'] == name[5:-5] and os.path.isfile(r['_fp'])]
+                if old: d = os.path.dirname(old[0]); day = os.path.basename(d)
+            os.makedirs(d, exist_ok=True)
             tmp = os.path.join(d, name + '.tmp'); open(tmp, 'wb').write(body); os.replace(tmp, os.path.join(d, name))
             return self.jsend({'ok': True, 'dir': os.path.join('نسخة مرصاد', day)})
         if route == 'hb':   # إيقاف باليد: كاميرا وحدة، أو المراقبة كلها من زر ⏻ بالجدار (الحارس ما يرجّع الجدار)
@@ -1216,7 +1287,16 @@ class H(BaseHTTPRequestHandler):
             return self.jsend({'ok': bool(m), 'model': m or '', 'installed': tags[:20], 'ollama': ollama_up(), 'gpu': g, 'suggest': pick_model(g['vram_gb']), 'pull': PULL, 'inst': INST, 'win': os.name == 'nt', 'auto': AUTO['state'], 'auto_on': AUTO['on'], 'err': AUTO['err']})
         if path == 'cases':   # كل حالات كل الكاميرات (من النسخة المحلية): للجدار والتقرير اليومي
             days = max(1, min(31, int((qs.get('days') or ['1'])[0] or 1) if (qs.get('days') or ['1'])[0].isdigit() else 1))
-            return self.jsend({'cases': cases_summary(days)})
+            rows = cases_scan(); return self.jsend({'cases': cases_summary(days, rows=rows), 'stats': case_stats(rows, days), 'total': len(rows)})
+        if path == 'cases/have':   # شنو محفوظ من حالات هذي الكاميرا: الإطار يعيد إرسال اللي ما وصل
+            cam = (qs.get('cam') or [''])[0]; return self.jsend({'have': {r['id']: r.get('sig') or '' for r in cases_scan() if (r.get('cam') or '') == cam}})
+        if path == 'cases/img':
+            im = case_img((qs.get('id') or [''])[0])
+            if not im: return self.plain(404)
+            self.send_response(200); self.send_header('Content-Type', im[0]); self.send_header('Content-Length', str(len(im[1]))); self.send_header('Cache-Control', 'max-age=86400'); self.end_headers()
+            try: self.wfile.write(im[1])
+            except OSError: pass
+            return
         if path == 'cameras' and 'text/html' in (self.headers.get('Accept') or ''):
             self.head(200, 'text/html; charset=utf-8'); self.wfile.write(wall_page()); return
         if path in ('', 'cameras', 'cameras.json'):
