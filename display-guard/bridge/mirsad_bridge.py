@@ -656,8 +656,7 @@ def pick_model(vram):
     """أقوى نموذج يفهم الصور ويدخل بذاكرة الكرت (أرقام تقريبية بضغط 4-بت، من البحث العميق)."""
     if vram >= 22: return 'qwen3.5:27b'
     if vram >= 10: return 'qwen3.5:9b'
-    if vram >= 6: return 'qwen3.5:4b'
-    return 'gemma4:e4b'   # بدون كرت مناسب: الأصغر، يشتغل على المعالج بس أبطأ
+    return 'qwen3.5:4b'   # كرت صغير أو بدون كرت: الأصغر اللي يشوف صور (تنزيله 3.3 غيغا؛ gemma4:e4b كان 9.6 غيغا وما يكمل على نت ضعيف)
 INST, INST_LOCK = {'status': '', 'pct': 0, 'done': False, 'error': ''}, threading.Lock()
 def fetch_resume(url, dst, hook=lambda have, total: None, tries=10, pause=3):
     """تنزيل ملف كبير على نت يقطع: كل انقطاع يكمل من نفس المكان (Range) بدل ما يبدي من الأول. يرجّع True إذا وصل الحجم الكامل
@@ -683,7 +682,7 @@ def fetch_resume(url, dst, hook=lambda have, total: None, tries=10, pause=3):
         time.sleep(pause)
     return False
 OLLAMA_ZIPS = ('https://github.com/ollama/ollama/releases/latest/download/ollama-windows-amd64.zip', 'https://ollama.com/download/ollama-windows-amd64.zip')
-NEED_FREE = 8 * 2 ** 30   # مساحة فارغة لازمة للذكاء المحلي (البرنامج + أصغر نموذج)
+NEED_FREE = 12 * 2 ** 30   # مساحة فارغة لازمة للذكاء المحلي (البرنامج + أصغر نموذج)
 def ollama_exe():
     """برنامج الذكاء اللي نزّله مِرصاد لمجلده (مجلد ollama يمّ البرنامج)."""
     root = os.path.join(HERE, 'ollama'); name = 'ollama.exe' if os.name == 'nt' else 'ollama'
@@ -699,9 +698,10 @@ def install_ollama():
     import zipfile
     try:
         INST.update(status='يحمّل برنامج الذكاء…', pct=0, done=False, error='')
-        if shutil.disk_usage(HERE).free < NEED_FREE: INST['error'] = 'المساحة الفارغة بالقرص أقل من 8 غيغا: الذكاء المحلي يحتاج مساحة. المراقبة شغّالة طبيعي بدونه'; return
+        if shutil.disk_usage(HERE).free < NEED_FREE: INST['error'] = 'المساحة الفارغة بالقرص أقل من 12 غيغا: الذكاء المحلي يحتاج مساحة. المراقبة شغّالة طبيعي بدونه'; return
         zp, tmp, dst = os.path.join(HERE, 'ollama.zip.part'), os.path.join(HERE, 'ollama.new'), os.path.join(HERE, 'ollama'); ok = False
         def hook(have, total):
+            INST['mb'] = [have >> 20, total >> 20]
             if total > 0: INST['pct'] = min(98, int(100 * have / total))
         for url in OLLAMA_ZIPS:
             if not fetch_resume(url, zp, hook): continue
@@ -744,7 +744,16 @@ def pull_model(model):
     except Exception as e: PULL['error'] = 'ما نزل: %s' % type(e).__name__
     PULL['done'] = True
 
-AUTO = {'state': ''}
+AUTO, AUTO_WAKE = {'state': '', 'on': False, 'err': ''}, threading.Event()
+def cfg_auto_ai(): return CFG.get('auto_ai', True) is not False
+def ai_log(msg):
+    """سجل صغير يمّ البرنامج (mirsad_ai.log): شنو صار بتنصيب الذكاء، حتى المستخدم يرسله إذا علّگ."""
+    try:
+        with open(os.path.join(HERE, 'mirsad_ai.log'), 'a', encoding='utf-8') as f: f.write('%s  %s\n' % (time.strftime('%Y-%m-%d %H:%M:%S'), msg))
+    except Exception: pass
+def ai_state(st, err=''):
+    if AUTO['state'] != st or err: ai_log(st + (' | ' + err if err else ''))
+    AUTO['state'] = st; AUTO['err'] = err
 def start_ollama():
     """Ollama منصّب بس مو شغّال (بعد إعادة تشغيل الحاسبة مثلاً): نشغّله بالخلفية بدون نافذة."""
     c = [shutil.which('ollama')] + ([os.path.join(os.environ.get('LOCALAPPDATA', ''), 'Programs', 'Ollama', 'ollama.exe')] if os.name == 'nt' else []) + [ollama_exe()]
@@ -758,22 +767,26 @@ def start_ollama():
 def auto_ai(delay=int(os.environ.get('MIRSAD_AUTO_AI_DELAY', 25)), retry=int(os.environ.get('MIRSAD_AUTO_AI_RETRY', 600))):
     """(طلب المستخدم: «النموذج ما يتنصب تلقائي، أريده تلقائي بالكامل») كل ما البرنامج يشتغل: إذا الذكاء المحلي جاهز ما نسوي شي؛
     وإلا نشغّل Ollama، وإذا مو منصّب ننصّبه (ويندوز)، وننزّل النموذج اللي يناسب كرت الحاسبة. بلا إنترنت نعيد المحاولة كل 10 دقايق. والصفحة تلكاه وحدها."""
-    time.sleep(delay)   # البث يشتغل أول
+    AUTO['on'] = True; time.sleep(delay)   # البث يشتغل أول
     while True:
+        err = ''
         try:
             m, _ = local_model()
-            if m: AUTO['state'] = 'ready'; return
+            if m: ai_state('ready'); ai_log('model ' + m); return
             if not ollama_up():
-                AUTO['state'] = 'start'
+                ai_state('start')
                 if not start_ollama():
-                    if os.name != 'nt': AUTO['state'] = 'no_ollama'; return
-                    AUTO['state'] = 'install'; install_ollama()
+                    if os.name != 'nt': ai_state('no_ollama'); return
+                    ai_state('install'); install_ollama(); err = INST['error']
             if ollama_up():
                 m, _ = local_model()
-                if not m: AUTO['state'] = 'pull'; pull_model(CFG.get('local_model') or pick_model(gpu_info()['vram_gb']))
-                if local_model()[0]: AUTO['state'] = 'ready'; return
-        except Exception: pass
-        AUTO['state'] = 'wait'; time.sleep(retry)
+                if not m:
+                    ai_state('pull'); want = CFG.get('local_model') or pick_model(gpu_info()['vram_gb']); ai_log('pull ' + want); pull_model(want); err = PULL['error']
+                m, _ = local_model()
+                if m: ai_state('ready'); ai_log('model ' + m); return
+            elif not err: err = 'برنامج الذكاء ما اشتغل'
+        except Exception as e: err = 'خطأ: %s' % type(e).__name__
+        ai_state('wait', err or 'ما اكتمل'); AUTO_WAKE.wait(retry); AUTO_WAKE.clear()
 
 
 def cases_summary(days=1, limit=400):
@@ -786,7 +799,8 @@ def cases_summary(days=1, limit=400):
             if not (fn.startswith('case_') and fn.endswith('.json')): continue
             try: e = json.load(open(os.path.join(d, fn), encoding='utf-8'))
             except Exception: continue
-            out.append({k: e.get(k) for k in ('id', 'cam', 'cam_name', 'zone_name', 'kind', 'status', 'truth', 'resolution', 'resolved_by', 't_start', 'note')} | {'img': e.get('img_c') or e.get('img_a') or ''})
+            out.append({k: e.get(k) for k in ('id', 'cam', 'cam_name', 'zone_name', 'kind', 'status', 'truth', 'resolution', 'resolved_by', 't_start', 'note')} | {'img': e.get('img_c') or e.get('img_a') or '',
+                        'ai': {k: (e.get('ai') or {}).get(k) for k in ('verdict', 'summary', 'confidence', 'model')} if isinstance(e.get('ai'), dict) else None})
     out.sort(key=lambda c: -(c.get('t_start') or 0)); return out[:limit]
 
 
@@ -849,13 +863,15 @@ def wall_page():
 #side{width:340px;flex:none;background:#111a33;overflow:auto;padding:8px;display:none}#side.on{display:block}#side h2{font-size:14px;margin:2px 0 8px}
 .c{padding:8px 0;border-top:1px solid #24345c;font-size:13px}.c img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px;display:block;cursor:zoom-in;background:#000}.c b{display:block;margin-top:5px;font-size:13.5px}.c small{color:#9fb0d0}
 .bt{display:flex;gap:6px;margin-top:6px}.bt button{flex:1;border:0;border-radius:8px;padding:7px 4px;font:inherit;font-size:13px;font-weight:700;cursor:pointer}.bt .y{background:#22c55e;color:#06142e}.bt .n{background:#7f1d1d;color:#fff}.bt .o{background:#1d2a4d;color:#e8ecf5;border:1px solid #2c3d6b;font-weight:400}
-#vw{position:fixed;inset:0;z-index:40;background:#000d;display:none;align-items:center;justify-content:center;flex-direction:column;gap:10px;padding:14px}#vw.on{display:flex}#vw img{max-width:100%;max-height:calc(100% - 110px);border-radius:10px}#vw p{margin:0;font-size:15px;text-align:center}#vw .bt{width:min(560px,100%)}#vw .bt button{font-size:15px;padding:10px}
+#vw{position:fixed;inset:0;z-index:40;background:#000d;display:none;align-items:center;justify-content:center;flex-direction:column;gap:10px;padding:14px}#vw.on{display:flex}#vw img{max-width:100%;max-height:calc(100% - 110px);border-radius:10px}#vw p{margin:0;font-size:15px;text-align:center;white-space:pre-line}#vw .bt{width:min(560px,100%)}#vw .bt button{font-size:15px;padding:10px}
 #empty{margin:auto;text-align:center;color:#9fb0d0;font-size:15px;line-height:2}#empty a{color:#7dd3fc}
+#aib{position:fixed;top:44px;left:10px;z-index:45;width:min(420px,92vw);background:#111a33;border:1px solid #2c3d6b;border-radius:12px;padding:12px 14px;font-size:13.5px;line-height:1.7;display:none;box-shadow:0 10px 30px #000a}#aib.on{display:block}#aib p{margin:6px 0}.c .ai{display:block;color:#c4b5fd;font-size:12.5px;margin-top:2px}
 </style></head><body>
-<div id="top"><b>مِرصاد</b><span id="sum">…</span><span id="lg">🟢 طبيعي · 🟡 ضمن المهلة · 🔴 تنبيه</span><span id="ai" style="color:#9fb0d0;font-size:12.5px;white-space:nowrap"></span><span class="sp"></span>
-<button id="tst" title="وضع الاختبار السريع: التنبيه يطلع بعد 10 ثواني بدل المهلة الطويلة، حتى تصير حالات أكثر وتصححها. اضغط للتبديل">…</button><a href="/pick" id="pk">▦ اختيار الكاميرات</a><button id="cb">🔔 التنبيهات<span id="cn" class="cn" hidden></span></button><button id="snd" title="صوت التنبيه">🔈 الصوت</button><button id="fs" title="ملء الشاشة">⛶</button><button id="pw" title="إيقاف المراقبة كلها">⏻</button></div>
+<div id="top"><b>مِرصاد</b><span id="sum">…</span><span id="lg">🟢 طبيعي · 🟡 ضمن المهلة · 🔴 تنبيه</span><span class="sp"></span>
+<button id="ai" title="حالة الذكاء المحلي (يتنصب وحده). اضغط للتفاصيل">🧠 …</button><button id="tst" title="وضع الاختبار السريع: التنبيه يطلع بعد 10 ثواني بدل المهلة الطويلة، حتى تصير حالات أكثر وتصححها. اضغط للتبديل">…</button><a href="/pick" id="pk">▦ اختيار الكاميرات</a><button id="cb">🔔 التنبيهات<span id="cn" class="cn" hidden></span></button><button id="snd" title="صوت التنبيه">🔈 الصوت</button><button id="fs" title="ملء الشاشة">⛶</button><button id="pw" title="إيقاف المراقبة كلها">⏻</button></div>
 <div id="main"><div id="wall"></div><aside id="side"><h2>🔔 تنبيهات كل الكاميرات (اليوم)</h2><div id="cs">…</div></aside></div>
 <div id="vw"><img id="vi" alt=""><p id="vt"></p><div class="bt" id="vb"></div></div>
+<div id="aib"></div>
 <script>
 window.name='mirsad_wall';
 const W=document.getElementById('wall'), PORT=location.port, T={}; let CAMS=[], CASES=[], ZOOM=null, STOP=false, AC=null, RED={}, BEEP=0, Q=0, VIEW=null;
@@ -872,10 +888,23 @@ async function cfgLoad(){ try{ const j=await (await fetch('/store.json',{cache:'
 async function cfgSet(o,extra){ if(!await cfgLoad()) return; Object.assign(CFG,o); try{ await fetch('/store',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({src:'wall',set:Object.assign({haris_cfg:JSON.stringify(CFG)},extra||{})})}); }catch(e){} tstShow(); }
 function tstShow(){ const b=document.getElementById('tst'), on=!!CFG.test; b.classList.toggle('amb',on); b.textContent=on?'⚡ اختبار: مهلة '+(CFG.testSec||10)+' ث':'⏱ المهلة '+(CFG.grace||20)+' د'; }
 document.getElementById('tst').onclick=()=>cfgSet({test:!CFG.test,testSec:10});
-// الذكاء المحلي يتنصب وحده بالخلفية: هنا بس نگول وين وصل
-async function aiShow(){ let t=''; try{ const j=await (await fetch('/ai/status',{cache:'no-store'})).json(), p=j.pull||{}, i=j.inst||{};
-    t=j.ok?'🧠 الذكاء جاهز':j.auto==='pull'?'🧠 ينزّل النموذج '+(p.pct||0)+'%':j.auto==='install'?'🧠 ينصّب الذكاء '+(i.pct||0)+'%':j.auto==='start'?'🧠 يشغّل الذكاء…':j.auto==='wait'?'🧠 الذكاء: يعيد المحاولة بعد شوي':''; }catch(e){}
-  document.getElementById('ai').textContent=t; }
+// الذكاء المحلي يتنصب وحده بالخلفية: الزر دائماً يگول وين وصل، والضغط عليه يعرض التفاصيل والسبب إذا فشل، وزر «أعد المحاولة هسة»
+let AI={};
+async function aiShow(){ let j={}; try{ j=await (await fetch('/ai/status',{cache:'no-store'})).json(); }catch(e){ return; } AI=j; const p=j.pull||{}, i=j.inst||{}, b=document.getElementById('ai');
+  const t=j.ok?'🧠 الذكاء شغّال':j.auto==='pull'?'🧠 ينزّل النموذج '+(p.pct||0)+'%':j.auto==='install'?'🧠 ينزّل برنامج الذكاء '+(i.pct||0)+'%':j.auto==='start'?'🧠 يشغّل الذكاء…':j.auto==='wait'?'🧠 الذكاء: فشل، يعيد':j.auto_on?'🧠 الذكاء يتجهّز…':'🧠 بدون ذكاء محلي';
+  b.textContent=t; b.classList.toggle('on',!!j.ok); b.classList.toggle('amb',!j.ok&&j.auto==='wait'); if(document.getElementById('aib').classList.contains('on')) aiBox(); }
+function aiBox(){ const j=AI, p=j.pull||{}, i=j.inst||{}, mb=i.mb||[0,0], L=[];
+  if(j.ok) L.push('✅ النموذج شغّال ومدموج: '+E(j.model)+'. كل حالة جديدة تنسأل إله، وحكمه يطلع بقائمة التنبيهات «🧠».');
+  else if(j.auto==='install') L.push('⬇ ينزّل برنامج الذكاء: '+(i.pct||0)+'% ('+mb[0]+' من '+(mb[1]||'؟')+' ميغا). '+E(i.status||''));
+  else if(j.auto==='pull') L.push('⬇ ينزّل النموذج '+E(p.model||j.suggest)+': '+(p.pct||0)+'%. '+E(p.status||''));
+  else if(j.auto==='start') L.push('يشغّل برنامج الذكاء…');
+  else if(j.auto==='wait') L.push('⚠ ما اكتمل: '+E(j.err||'')+'<br>يعيد المحاولة وحده كل 10 دقايق.');
+  else L.push(j.auto_on?'يتجهّز (يبدي بعد نص دقيقة من تشغيل البرنامج).':'الذكاء المحلي مو مفعّل بهذا التشغيل.');
+  if(!j.ok) L.push('التنزيل كله حوالي 5 غيغا (برنامج 1.5 + نموذج 3.3) مرة وحدة، ويكمل من مكان الانقطاع. المراقبة شغّالة طبيعي بدونه.');
+  L.push('كرت الشاشة: '+E((j.gpu||{}).name||'ماكو (يشتغل على المعالج، أبطأ)'));
+  document.getElementById('aib').innerHTML='<b>🧠 الذكاء المحلي</b><p>'+L.join('</p><p>')+'</p><div class="bt">'+(j.ok?'':'<button class="y" id="air">↻ أعد المحاولة هسة</button>')+'<button class="o" id="aix">✕ إغلاق</button></div>'; }
+document.getElementById('ai').onclick=()=>{ const b=document.getElementById('aib'); b.classList.toggle('on'); if(b.classList.contains('on')) aiBox(); };
+document.getElementById('aib').onclick=async ev=>{ if(ev.target.id==='aix') document.getElementById('aib').classList.remove('on'); if(ev.target.id==='air'){ ev.target.disabled=true; try{ await fetch('/ai/retry',{method:'POST',body:''}); }catch(e){} setTimeout(aiShow,1500); } };
 function fit(){ const n=W.querySelectorAll('.t').length; if(!n) return; const w=W.clientWidth, h=W.clientHeight; let best=1, bs=0;
   for(let c=1;c<=n;c++){ const tw=Math.min(w/c,(h/Math.ceil(n/c))*16/9); if(tw>bs+0.5){ bs=tw; best=c; } }
   W.style.gridTemplateColumns='repeat('+best+',1fr)'; W.style.gridTemplateRows='repeat('+Math.ceil(n/best)+',1fr)'; }
@@ -908,14 +937,16 @@ const tm=c=>new Date(c.t_start*1000).toLocaleTimeString('ar-IQ',{hour:'2-digit',
 const ttl=c=>((SN[c.status]||['⚪'])[0])+' '+(KN[c.kind]||c.kind)+' · '+(c.cam_name||c.cam);
 const sub=c=>(c.zone_name?c.zone_name+' · ':'')+tm(c)+' · '+((SN[c.status]||['',c.status])[1])+(c.truth?(c.truth==='false'?' · ✗ غلط':' · ✓ صحيح'):'');
 // أزرار الحكم تطلع للحالة اللي ما انحكمت وكاميرتها شغّالة بالجدار (الحكم يتنفذ داخل كاميرتها ويتعلم منه النظام)
+const AIV={taken:'أُخذت',moved:'نُقلت',returned:'رجعت',added:'أُضيفت',rearranged:'رُتّبت',concealed:'إخفاء',no_change:'لا تغيير حقيقي',unclear:'غير واضح'};
+const aiv=c=>c.ai&&c.ai.verdict?'🧠 '+(AIV[c.ai.verdict]||c.ai.verdict)+(c.ai.confidence?' · '+Math.round(c.ai.confidence*100)+'%':'')+(c.ai.summary?' — '+c.ai.summary:''):'';
 const btns=c=>(!c.truth&&T[c.cam]?'<button class="y" data-ok="1" data-id="'+E(c.id)+'">✓ صحيح</button><button class="n" data-ok="0" data-id="'+E(c.id)+'">✗ غلط</button>':'');
 async function cases(){ if(STOP) return; let L=[]; try{ L=(await (await fetch('/cases?days=1',{cache:'no-store'})).json()).cases||[]; }catch(e){ return; }
   const o={incident:0,pending:1}; L.sort((a,b)=>((o[a.status]??2)-(o[b.status]??2))||b.t_start-a.t_start); CASES=L;
   const n=L.filter(c=>c.status==='incident').length, cn=document.getElementById('cn'); cn.hidden=!n; cn.textContent=n;
-  const cs=document.getElementById('cs'), h=L.length?L.slice(0,60).map(c=>'<div class="c" data-id="'+E(c.id)+'">'+(c.img?'<img src="'+E(c.img)+'" alt="">':'')+'<b>'+E(ttl(c))+'</b><small>'+E(sub(c))+'</small>'+(btns(c)?'<div class="bt">'+btns(c)+'</div>':'')+'</div>').join(''):'ماكو تنبيهات اليوم.';
+  const cs=document.getElementById('cs'), h=L.length?L.slice(0,60).map(c=>'<div class="c" data-id="'+E(c.id)+'">'+(c.img?'<img src="'+E(c.img)+'" alt="">':'')+'<b>'+E(ttl(c))+'</b><small>'+E(sub(c))+'</small>'+(aiv(c)?'<span class="ai">'+E(aiv(c))+'</span>':'')+(btns(c)?'<div class="bt">'+btns(c)+'</div>':'')+'</div>').join(''):'ماكو تنبيهات اليوم.';
   if(cs._h!==h){ cs._h=h; cs.innerHTML=h; } if(VIEW) view(VIEW); }   // ما ننعيد رسم القائمة إلا إذا تغيّرت (حتى الضغطة ما تضيع)
 function view(id){ const c=CASES.find(x=>x.id===id), v=document.getElementById('vw'); VIEW=c?id:null; v.classList.toggle('on',!!c); if(!c) return;
-  const im=document.getElementById('vi'); if(im.getAttribute('src')!==c.img) im.src=c.img||''; document.getElementById('vt').textContent=ttl(c)+' — '+sub(c);
+  const im=document.getElementById('vi'); if(im.getAttribute('src')!==c.img) im.src=c.img||''; document.getElementById('vt').textContent=ttl(c)+' — '+sub(c)+(aiv(c)?'\\n'+aiv(c):'');
   const h=btns(c)+(T[c.cam]?'<button class="o" data-cam="'+E(c.cam)+'">🎥 الكاميرا</button>':'')+'<button class="o" data-x="1">✕ إغلاق</button>', b=document.getElementById('vb'); if(b._h!==h){ b._h=h; b.innerHTML=h; } }
 function judge(id,ok){ const c=CASES.find(x=>x.id===id); if(!c||!T[c.cam]) return; post(c.cam,{mirsad:'teach',id,ok:!!ok}); c.truth=ok?'ok':'false'; document.getElementById('cs')._h=''; setTimeout(cases,1200); setTimeout(cases,4000); }
 document.getElementById('cs').onclick=ev=>{ const b=ev.target.closest('button[data-id]'); if(b){ judge(b.dataset.id,b.dataset.ok==='1'); b.parentNode.remove(); return; } const c=ev.target.closest('.c'); if(c) view(c.dataset.id); };
@@ -968,6 +999,10 @@ class H(BaseHTTPRequestHandler):
                 num = lambda k: int((q.get(k) or ['0'])[0]) if (q.get(k) or ['0'])[0].isdigit() else 0
                 return self.jsend({'ok': True, 'p': round(p, 4), 'id': vid_log(cam, p, min(120, num('w')), 1 if num('cut') else 0)})
             except Exception as e: return self.jsend({'ok': False, 'error': str(e)[:120]})
+        if route == 'ai/retry':   # «أعد المحاولة هسة» من الجدار: ما ننتظر العشر دقايق
+            self.rfile.read(int(self.headers.get('Content-Length', 0) or 0))
+            if not AUTO['on'] and cfg_auto_ai(): AUTO['on'] = True; threading.Thread(target=auto_ai, args=(0,), daemon=True).start()
+            AUTO_WAKE.set(); return self.jsend({'ok': True})
         if route == 'ai/install':   # تنصيب Ollama من داخل مِرصاد
             self.rfile.read(int(self.headers.get('Content-Length', 0) or 0))
             if os.name != 'nt': return self.jsend({'ok': False, 'error': 'التنصيب التلقائي لويندوز بس'})
@@ -1178,7 +1213,7 @@ class H(BaseHTTPRequestHandler):
             ok = vid_load(); return self.jsend({'ok': ok, 'th': (VID['head'] or {}).get('th', 0.5) if ok else None, 'error': VID['err']})
         if path == 'ai/status':
             m, tags = local_model(); g = gpu_info()
-            return self.jsend({'ok': bool(m), 'model': m or '', 'installed': tags[:20], 'ollama': ollama_up(), 'gpu': g, 'suggest': pick_model(g['vram_gb']), 'pull': PULL, 'inst': INST, 'win': os.name == 'nt', 'auto': AUTO['state']})
+            return self.jsend({'ok': bool(m), 'model': m or '', 'installed': tags[:20], 'ollama': ollama_up(), 'gpu': g, 'suggest': pick_model(g['vram_gb']), 'pull': PULL, 'inst': INST, 'win': os.name == 'nt', 'auto': AUTO['state'], 'auto_on': AUTO['on'], 'err': AUTO['err']})
         if path == 'cases':   # كل حالات كل الكاميرات (من النسخة المحلية): للجدار والتقرير اليومي
             days = max(1, min(31, int((qs.get('days') or ['1'])[0] or 1) if (qs.get('days') or ['1'])[0].isdigit() else 1))
             return self.jsend({'cases': cases_summary(days)})
@@ -1383,7 +1418,7 @@ def main():
         except Exception: pass
     store_load(); threading.Thread(target=store_saver, daemon=True).start()
     keep_awake(); threading.Thread(target=watchdog, args=(port,), daemon=True).start()
-    if (BUNDLE or os.environ.get('MIRSAD_AUTO_AI')) and cfg.get('auto_ai', True): threading.Thread(target=auto_ai, daemon=True).start()   # الذكاء المحلي يتنصب وحده
+    if (BUNDLE or os.environ.get('MIRSAD_AUTO_AI')) and cfg_auto_ai(): threading.Thread(target=auto_ai, daemon=True).start()   # الذكاء المحلي يتنصب وحده
     if BUNDLE or '--open' in sys.argv:   # ملف exe: يفتح جدار الكاميرات وحده (هو الواجهة ومنه تشتغل كل الكاميرات)، وإذا ماكو كاميرات يفتح الإعداد
         threading.Timer(1.5, lambda: webbrowser.open('http://127.0.0.1:%d/%s' % (port, 'pick?auto=1' if cfg.get('cameras') else 'setup'))).start()
     srv.serve_forever()

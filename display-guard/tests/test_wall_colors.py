@@ -56,12 +56,16 @@ async def main():
             await fr(1).evaluate("() => { S.cfg.site = 'فرع جديد'; saveCfg(); TG.bc.postMessage({ probe: 7 }); }")
             res['shared'] = bool(await until(lambda: fr(2).evaluate("LS.get('haris_cfg', {}).site === 'فرع جديد' && window._st > 0 && window._bc && window._bc.probe === 7"), 6, 0.25))
             # تنبيه بكاميرا 7: بلاطتها حمراء والبقية لا
-            await fr(7).evaluate("() => { const e = { id: 'w1', cam: CAM_ID, zone: S.zones[0].id, kind: 'removal', status: 'incident', t_start: now(), box: { x: .2, y: .2, w: .1, h: .1 } }; S.events.unshift(e); putEvent(e); }")
+            await fr(7).evaluate("() => { const e = { id: 'w1', cam: CAM_ID, zone: S.zones[0].id, kind: 'removal', status: 'incident', t_start: now(), box: { x: .2, y: .2, w: .1, h: .1 }, ai: { verdict: 'taken', summary: 'شخص أخذ علبة', confidence: .9, model: 'local:x' } }; S.events.unshift(e); putEvent(e); }")
             cls = lambda i: wall.evaluate("document.getElementById('t_c%d').className" % i)
             res['red'] = bool(await until(lambda: wall.evaluate("document.getElementById('t_c7').classList.contains('a-red') && document.querySelectorAll('.t.a-red').length === 1"), 12))
             # البلاطة فيديو فقط: شريط التنبيه ما يطلع فوگ الكاميرا (الإطار الأحمر هو اللي يحچي)، والتنبيه بقائمة وحدة لكل الكاميرات وبيه ✓ / ✗
             res['tile_clean'] = await fr(7).evaluate("[...document.querySelectorAll('.alertbar, .toast, header, nav.tabs')].every(e => getComputedStyle(e).display === 'none')")
             await wall.click('#cb'); res['wall_case'] = bool(await until(lambda: wall.evaluate("document.querySelectorAll('#cs .c[data-id=w1] .bt button').length === 2"), 12))
+            # حكم الذكاء يطلع داخل التنبيه، وزر «🧠» يگول حالة الذكاء المحلي دائماً ويفتح تفاصيلها
+            res['ai_verdict'] = 'أُخذت' in await wall.inner_text('#cs .c[data-id=w1] .ai') and '90%' in await wall.inner_text('#cs .c[data-id=w1] .ai')
+            res['ai_button'] = bool(await until(lambda: wall.evaluate("/🧠 (بدون ذكاء محلي|الذكاء)/.test(document.getElementById('ai').textContent)"), 12, 0.5))
+            await wall.click('#ai'); res['ai_box'] = await wall.evaluate("document.getElementById('aib').classList.contains('on') && /5 غيغا/.test(document.getElementById('aib').textContent)"); await wall.click('#aix')
             await wall.click('#cs .c[data-id=w1] b')   # الضغط على التنبيه يكبّر صورته، ومنه «🎥 الكاميرا» يكبّر كاميرته
             res['case_opens'] = await wall.evaluate("document.getElementById('vw').classList.contains('on')")
             await wall.click('#vb button[data-cam]'); res['case_opens'] = res['case_opens'] and bool(await until(lambda: fr(7).evaluate("ZOOMED && S.tab === 'mon'"), 6, 0.25)) and 'zoom' in await cls(7)
@@ -71,8 +75,9 @@ async def main():
             await wall.click('#cs .c[data-id=w1] button[data-ok="1"]')   # ✓ صحيح من قائمة الجدار: الحكم يتنفذ داخل كاميرتها
             res['after_ok'] = bool(await until(lambda: wall.evaluate("document.getElementById('t_c7').classList.contains('a-green')"), 12))
             res['resolved'] = await fr(7).evaluate("S.events.find(e => e.id === 'w1').resolution")
-            await wall.wait_for_timeout(1500); f = glob.glob(os.path.join(d, 'نسخة مرصاد', '*', 'case_w1.json'))
-            res['backup'] = bool(f) and json.load(open(f[0], encoding='utf-8'))['resolution'] == 'theft'
+            async def backed():   # النسخة المحلية تنحفظ من داخل الإطار (ننتظرها بدل وقت ثابت: 9 كاميرات على حاسبة الاختبار بطيئة)
+                f = glob.glob(os.path.join(d, 'نسخة مرصاد', '*', 'case_w1.json')); return bool(f) and json.load(open(f[0], encoding='utf-8')).get('resolution') == 'theft'
+            res['backup'] = bool(await until(backed, 15, 0.5))
             r = await fr(7).evaluate("fetch('/backup?name=' + encodeURIComponent('../evil.json'), { method: 'POST', body: 'x' }).then(r => r.json())"); res['safe_name'] = not r['ok']
             # ضغطة على بلاطة تكبّرها، وEsc يرجّع
             await wall.mouse.click(1000, 300); res['click_zoom'] = bool(await until(lambda: wall.evaluate("!!document.querySelector('.t.zoom')"), 5, 0.25))
