@@ -1466,12 +1466,12 @@ function localBackup(e){
 let HAVE_AT = 0;
 async function localResync(){
   if(!onBridge() || !CAM_ID || !S.events.length) return;
-  if(now() - HAVE_AT > 45){ try{ const j = await (await fetch('/cases/have?cam=' + encodeURIComponent(CAM_ID), { cache: 'no-store' })).json(); HAVE_AT = now(); for(const k in LOCAL_OK) delete LOCAL_OK[k]; Object.assign(LOCAL_OK, j.have || {}); }catch(_){ return; } }
+  if(now() - HAVE_AT > 45){ try{ const j = await (await fetch('/cases/have?cam=' + encodeURIComponent(CAM_ID), { cache: 'no-store' })).json(); if(!j.ready) return; HAVE_AT = now(); for(const k in LOCAL_OK) delete LOCAL_OK[k]; Object.assign(LOCAL_OK, j.have || {}); }catch(_){ return; } }   // الجسر بعده يفهرس ملفاته: ما نعيد إرسال شي (كان يثقّل على البث)
   const lim = now() - 86400; let n = 0;
   for(const e of S.events){
     if(e.demo || !(e.status === 'pending' || e.status === 'incident' || e.t_start >= lim)) continue;
     if(LOCAL_OK[e.id] === syncSig(e) || now() - (LOCAL_T[e.id] || 0) < 30) continue;
-    LOCAL[e.id] = ''; localBackup(e); if(++n >= 4) break;
+    LOCAL[e.id] = ''; localBackup(e); if(++n >= 2) break;
   }
 }
 setInterval(localResync, 15000);

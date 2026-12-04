@@ -331,6 +331,7 @@ class Cam:
         while self.alive and p.poll() is None:
             time.sleep(2)
             if time.time() - max(self.t, t0) > STALL:
+                self.stalled = True
                 try: p.kill()
                 except Exception: pass
                 return
@@ -346,6 +347,7 @@ class Cam:
             if self.delay: time.sleep(self.delay); self.delay = 0   # الكاميرات تتصل بجهاز التسجيل وحدة ورا وحدة، مو كلها بنفس اللحظة
             if not self.alive: return
             try:
+                t_run, n_run, self.stalled = time.time(), self.n, False
                 p = self.proc = subprocess.Popen(self.cmd(), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                 if not self.alive: p.kill()   # stop() وصل أثناء إنشاء العملية: لا نترك ffmpeg يتيماً
                 tail = collections.deque(maxlen=30); self.prog.clear(); self.slow = False
@@ -366,6 +368,8 @@ class Cam:
                 self.err = str(e)[:200]
             if not self.alive: return
             self.restarts += 1
+            try: cam_log('[%s] فصلت بعد %d ث و%d صورة — %s — %s' % (self.id, time.time() - t_run, self.n - n_run, 'تجمّد البث %d ث بلا صورة' % STALL if getattr(self, 'stalled', False) else 'ffmpeg طلع', safe(self.err)))
+            except Exception: pass
             print('[%s] %s — إعادة المحاولة بعد 5 ث' % (self.id, safe(self.err)), flush=True)
             time.sleep(5)
 
@@ -597,6 +601,34 @@ def local_judge(body):
             'confidence': max(0.0, min(1.0, float(v.get('confidence') or 0))), 'risk': v.get('risk') if v.get('risk') in ('low', 'medium', 'high') else 'medium', 'model': 'local:' + model}
 
 
+# ----- سجل البث (mirsad_cams.log يمّ البرنامج): سبب كل فصلة لكل كاميرا + إذا الجسر نفسه تأخر. المستخدم يفتح «🩺» ويرسل النص. -----
+T_START = time.time(); LAG = {'max': 0.0, 'n': 0}
+def cam_log(msg):
+    try:
+        f = os.path.join(HERE, 'mirsad_cams.log')
+        if os.path.exists(f) and os.path.getsize(f) > 600000:   # نخلي آخر 200KB
+            b = open(f, 'rb').read()[-200000:]; open(f, 'wb').write(b[b.find(b'\n') + 1:])
+        with open(f, 'a', encoding='utf-8') as fh: fh.write('%s  %s\n' % (time.strftime('%m-%d %H:%M:%S'), msg))
+    except Exception: pass
+def lag_loop():
+    # إذا هذا الخيط نام نص ثانية وگعد بعد أكثر من ثانيتين، فالحاسبة أو الجسر مخنوگ (والبث راح يتأخر بنفس اللحظة)
+    while True:
+        t = time.time(); time.sleep(0.5); d = time.time() - t - 0.5
+        if d > 1.5: LAG['n'] += 1; LAG['max'] = max(LAG['max'], d); cam_log('الجسر تأخر %.1f ث (الحاسبة مضغوطة)' % d)
+def diag_text():
+    L = ['تشخيص مِرصاد — %s — شغّال من %d دقيقة' % (time.strftime('%Y-%m-%d %H:%M:%S'), (time.time() - T_START) / 60), '']
+    for c in list(CAMS.values()):
+        st = c.status()
+        L.append('%s | %s | %s | فصلات: %d | آخر صورة قبل %s ث | %dx عرض، %s صورة/ث%s%s' % (c.id, c.name, 'شغّالة' if st.get('ok') else 'ما متصلة', c.restarts, '—' if st.get('age') is None else round(st['age'], 1), c.width, c.fps or 'كل', ' | بطيئة' if c.slow else '', (' | ' + safe(c.err)) if c.err else ''))
+    g = gpu_info(); m = local_model()[0]
+    L += ['', 'الكاميرات الشغّالة: %d | تأخر الجسر: %d مرة (أطول شي %.1f ث)' % (len(CAMS), LAG['n'], LAG['max']),
+          'كرت الشاشة: %s (%s غيغا) | الذكاء المحلي: %s | الحالات بالفهرس: %d%s' % (g.get('name') or 'ماكو', g.get('vram_gb'), m or 'ما جاهز', len(CASEF), '' if IDX['ready'] else ' (بعده يفهرس)'),
+          'المعالج: %s نواة' % os.cpu_count(), '', '— آخر أحداث البث —']
+    try: L += open(os.path.join(HERE, 'mirsad_cams.log'), encoding='utf-8', errors='replace').read().splitlines()[-120:]
+    except Exception: L.append('(ماكو أحداث مسجلة)')
+    return '\n'.join(L)
+
+
 # ----- تدريب نموذج الفيديو على كاميرات الشركة نفسها (طلب المستخدم 2026-12: «ندربه ببرنامجنا على الكاميرات والأماكن اللي أبثها») -----
 # كل زيارة للعارضة تنحفظ «بصمتها» (vid_log). هنا نربط البصمات بتصحيح الموظف: حالة ✓ بنفس الكاميرا ونفس الوقت = «أخذ/سرقة»،
 # حالة ✗ = «عادي» مؤكد، وزيارة بلا أي حالة = «عادي» على الأغلب. ندرّب الرأس الصغير فقط (512 رقماً) بادئين من الرأس الحالي وقريبين
@@ -621,6 +653,7 @@ def vt_data():
                 if f.size == 512 and np.isfinite(f).all(): fps.append((j['id'], j.get('cam', ''), float(j['t']), float(j.get('w') or 30), f))
             except Exception: continue
     by = {}
+    cases_refresh(old_every=0)
     for r in cases_scan(31): by.setdefault(r.get('cam') or '', []).append(r)
     TAKE = ('conceal', 'removal', 'night', 'weak'); X, y, wt = [], [], []; np_, nn_, nw_ = 0, 0, 0
     for vid, cam, t, w, f in fps:
@@ -751,7 +784,7 @@ def rule_ask(q, jpg):
 def case_write(e, fp=None):
     d = os.path.dirname(fp) if fp else os.path.join(HERE, 'نسخة مرصاد', time.strftime('%Y-%m-%d')); os.makedirs(d, exist_ok=True)
     e['saved_at'] = time.strftime('%Y-%m-%dT%H:%M:%S'); e['sig'] = '|'.join(str(e.get(k) or '') for k in ('status', 'truth', 'resolution'))
-    f = fp or os.path.join(d, 'case_%s.json' % e['id']); tmp = f + '.tmp'; json.dump(e, open(tmp, 'w', encoding='utf-8'), ensure_ascii=False); os.replace(tmp, f); SCAN_T.pop(d, None)
+    f = fp or os.path.join(d, 'case_%s.json' % e['id']); tmp = f + '.tmp'; json.dump(e, open(tmp, 'w', encoding='utf-8'), ensure_ascii=False); os.replace(tmp, f); case_put(e, f)
 def rule_open(rid, cid):
     """آخر حالة مفتوحة (بلا حكم وما انحلّت) لنفس الوظيفة ونفس الكاميرا بآخر 6 ساعات: ما نكرر التنبيه، نحدّث مدته."""
     L = [r for r in cases_scan() if r.get('rule') == rid and r.get('cam') == cid and not r.get('truth') and r.get('status') in ('incident', 'info') and not r.get('t_end') and (r.get('t_start') or 0) > time.time() - 6 * 3600]
@@ -993,36 +1026,72 @@ def auto_ai(delay=int(os.environ.get('MIRSAD_AUTO_AI_DELAY', 25)), retry=int(os.
         ai_state('wait', err or 'ما اكتمل'); AUTO_WAKE.wait(retry); AUTO_WAKE.clear()
 
 
-CASEF, CASES_LOCK, DAY_RE, SCAN_T = {}, threading.Lock(), re.compile(r'\d{4}-\d{2}-\d{2}$'), {}
+CASEF, CASES_LOCK, DAY_RE, SCAN_T, IDX = {}, threading.Lock(), re.compile(r'\d{4}-\d{2}-\d{2}$'), {}, {'ready': False}
 CASE_KEYS = ('id', 'cam', 'cam_name', 'zone_name', 'kind', 'status', 'truth', 'resolution', 'resolved_by', 't_start', 'note', 'sig', 'rule', 'rule_name', 'trial', 't_end', 'vidId')
-def cases_scan(days=31):
-    # فهرس الحالات بالذاكرة (خلل ميداني 2026-12: القائمة كانت تقرا «أحدث مجلد» بالاسم، ومجلد vid مال بصمات الفيديو يجي قبل مجلدات
-    # الأيام فتطلع القائمة فارغة؛ وكانت تعيد قراءة كل الملفات بصورها كل 5 ثواني). هسة: مجلدات الأيام فقط، وكل ملف ينقرا مرة وحدة
-    # (إلا إذا تغيّر)، والصور ما تنرسل ويا القائمة بل تنطلب وحدها من /cases/img. نفس الحالة بمجلدين = الأحدث.
-    root = os.path.join(HERE, 'نسخة مرصاد'); seen = set()
-    with CASES_LOCK:
-        try: dirs = sorted((x for x in os.listdir(root) if DAY_RE.match(x)), reverse=True)[:days]
-        except OSError: dirs = []
-        for day in dirs:
-            d = os.path.join(root, day)
-            if day != dirs[0] and time.time() - SCAN_T.get(d, 0) < 60:   # يوم سابق: ما يتغيّر إلا نادراً (واللي يغيّره يصفّر SCAN_T)
-                seen.update(f for f in CASEF if os.path.dirname(f) == d); continue
-            SCAN_T[d] = time.time()
-            try: names = os.listdir(d)
+# فهرس الحالات بالذاكرة. (خلل ميداني 2026-12) القائمة كانت تقرا «أحدث مجلد» بالاسم ومجلد vid يجي قبل الأيام فتفرغ، وكانت تعيد قراءة
+# كل الملفات بصورها كل 5 ثواني. و(خلل ميداني ثاني، نفس اليوم) قراءة ملفات الحالات الكبيرة داخل الجسر تاخذ وقت المعالجة من خيوط البث
+# فالكاميرات تتأخر وتنعاد. لذلك: الطلبات ما تلمس القرص أبداً (تقرا الذاكرة فقط)؛ كل حالة ينكتب يمّها ملف صغير «‎.idx» (ملخص بلا صور)
+# وصورة «‎.jpg»، فما ينقرا الملف الكبير إلا مرة وحدة بالعمر، وبالخلفية وبتمهّل (ملف ثم استراحة).
+def case_put(e, f, mt=None, side=True):
+    """يدخّل حالة مقروءة للفهرس، ويكتب ملفّيها الصغيرين. يرجّع السطر."""
+    import base64
+    if not isinstance(e, dict) or not e.get('id'): return None
+    if mt is None:
+        try: mt = os.stat(f).st_mtime_ns
+        except OSError: return None
+    ai = e.get('ai'); u = e.get('img_c') or e.get('img_a') or ''; m = re.match(r'data:(image/[\w.+-]+);base64,', u) if isinstance(u, str) else None
+    clip = e.get('clip') if isinstance(e.get('clip'), dict) else {}
+    row = {k: e.get(k) for k in CASE_KEYS} | {'img': ('/cases/img?id=%s&v=%d' % (urllib.parse.quote(str(e['id'])), mt // 1000000)) if m else '',
+           'ai': {k: ai.get(k) for k in ('verdict', 'summary', 'confidence', 'model')} if isinstance(ai, dict) else None}
+    row['sig'] = e.get('sig') or '|'.join(str(v or '') for v in (e.get('status'), e.get('truth'), e.get('resolution'), clip.get('path')))   # نفس توقيع الصفحة: ملف قديم بلا توقيع ما ينعاد إرساله
+    if side:
+        try:
+            if m: open(f[:-5] + '.jpg', 'wb').write(base64.b64decode(u[m.end():]))
+            tmp = f[:-5] + '.idx.tmp'; json.dump(row | {'mt': mt}, open(tmp, 'w', encoding='utf-8'), ensure_ascii=False); os.replace(tmp, f[:-5] + '.idx')
+        except Exception: pass
+    row = row | {'_fp': f, '_mt': mt}
+    with CASES_LOCK: CASEF[f] = row
+    return row
+def cases_refresh(days=31, old_every=300, pause=0.03):
+    """يطابق الفهرس مع القرص: مجلد اليوم كل مرة، والأيام السابقة كل 5 دقايق. الملف الكبير ينقرا فقط إذا ماكو ملخص «‎.idx» مطابق."""
+    root = os.path.join(HERE, 'نسخة مرصاد')
+    try: dirs = sorted((x for x in os.listdir(root) if DAY_RE.match(x)), reverse=True)[:days]
+    except OSError: dirs = []
+    keep = set(os.path.join(root, x) for x in dirs)
+    for n, day in enumerate(dirs):
+        d = os.path.join(root, day)
+        if n and time.time() - SCAN_T.get(d, 0) < old_every: continue
+        SCAN_T[d] = time.time(); seen = set()
+        try: names = os.listdir(d)
+        except OSError: continue
+        for fn in names:
+            if not (fn.startswith('case_') and fn.endswith('.json')): continue
+            f = os.path.join(d, fn); seen.add(f)
+            try: mt = os.stat(f).st_mtime_ns
             except OSError: continue
-            for fn in names:
-                if not (fn.startswith('case_') and fn.endswith('.json')): continue
-                f = os.path.join(d, fn); seen.add(f)
-                try: mt = os.stat(f).st_mtime_ns
-                except OSError: continue
-                if f in CASEF and CASEF[f]['_mt'] == mt: continue
-                try: e = json.load(open(f, encoding='utf-8'))
-                except Exception: continue
-                if not isinstance(e, dict) or not e.get('id'): continue
-                ai = e.get('ai')
-                CASEF[f] = {k: e.get(k) for k in CASE_KEYS} | {'img': ('/cases/img?id=%s&v=%d' % (urllib.parse.quote(str(e['id'])), mt // 1000000)) if (e.get('img_c') or e.get('img_a')) else '',
-                            'ai': {k: ai.get(k) for k in ('verdict', 'summary', 'confidence', 'model')} if isinstance(ai, dict) else None, '_fp': f, '_mt': mt}
-        for f in [f for f in CASEF if f not in seen]: del CASEF[f]
+            if f in CASEF and CASEF[f]['_mt'] == mt: continue
+            try:
+                r = json.load(open(f[:-5] + '.idx', encoding='utf-8'))
+                if r.get('mt') == mt and r.get('id'):
+                    r.pop('mt', None)
+                    with CASES_LOCK: CASEF[f] = r | {'_fp': f, '_mt': mt}
+                    continue
+            except Exception: pass
+            try: case_put(json.load(open(f, encoding='utf-8')), f, mt)
+            except Exception: pass
+            if pause: time.sleep(pause)   # ما نخنگ خيوط البث
+        with CASES_LOCK:
+            for f in [f for f in CASEF if os.path.dirname(f) == d and f not in seen]: del CASEF[f]
+    with CASES_LOCK:
+        for f in [f for f in CASEF if os.path.dirname(f) not in keep]: del CASEF[f]
+    IDX['ready'] = True
+def cases_loop():
+    while True:
+        try: cases_refresh()
+        except Exception: pass
+        time.sleep(float(os.environ.get('MIRSAD_CASES_TICK') or 20))
+def cases_scan(days=31):
+    with CASES_LOCK:
         by = {}
         for r in CASEF.values():
             if r['id'] not in by or by[r['id']]['_mt'] < r['_mt']: by[r['id']] = r
@@ -1055,6 +1124,8 @@ def case_img(cid):
     import base64
     for r in cases_scan():
         if r['id'] == cid:
+            try: return ('image/jpeg', open(r['_fp'][:-5] + '.jpg', 'rb').read())
+            except OSError: pass
             try:
                 e = json.load(open(r['_fp'], encoding='utf-8')); u = e.get('img_c') or e.get('img_a') or ''
                 m = re.match(r'data:(image/[\w.+-]+);base64,', u)
@@ -1127,7 +1198,7 @@ def wall_page():
 #aib{position:fixed;top:44px;left:10px;z-index:45;width:min(420px,92vw);background:#111a33;border:1px solid #2c3d6b;border-radius:12px;padding:12px 14px;font-size:13.5px;line-height:1.7;display:none;box-shadow:0 10px 30px #000a}#aib.on{display:block}#aib p{margin:6px 0}#acb{position:fixed;top:44px;left:10px;z-index:45;width:min(440px,92vw);max-height:84vh;overflow:auto;background:#111a33;border:1px solid #2c3d6b;border-radius:12px;padding:12px 14px;font-size:13.5px;line-height:1.7;display:none;box-shadow:0 10px 30px #000a}#acb.on{display:block}#rb{position:fixed;top:44px;left:10px;z-index:46;width:min(560px,94vw);max-height:86vh;overflow:auto;background:#111a33;border:1px solid #2c3d6b;border-radius:12px;padding:12px 14px;font-size:13.5px;line-height:1.7;display:none;box-shadow:0 10px 30px #000a}#rb.on{display:block}#rb p{margin:6px 0;color:#9fb0d0}#rb input,#rb textarea,#rb select{width:100%;background:#0b1020;color:#e8ecf5;border:1px solid #2c3d6b;border-radius:8px;padding:7px 9px;font:inherit;font-size:13.5px;margin:3px 0}#rb textarea{height:58px;resize:vertical}#rb .row{display:flex;gap:8px;align-items:center}#rb .row>*{flex:1}#rb .chips{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0}#rb .chips button,#rl .rr button{background:#1d2a4d;color:#e8ecf5;border:1px solid #2c3d6b;border-radius:99px;padding:3px 10px;font:inherit;font-size:12.5px;cursor:pointer}#rl .rr{border-top:1px solid #24345c;padding:7px 0}#rl .rr b{display:block}#rl .rr small{color:#9fb0d0;display:block}#rl .rr .m{display:inline-block;border-radius:99px;padding:0 8px;font-size:12px;margin-inline-start:6px}#rl .m.trial{background:#f5c518;color:#06142e}#rl .m.on{background:#22c55e;color:#06142e}#rl .m.off{background:#33415f}#rt{margin:8px 0;padding:8px 10px;border-radius:8px;background:#0b1020;display:none}#rt.on{display:block}#acb table{width:100%;border-collapse:collapse;margin:8px 0}#acb td,#acb th{padding:3px 6px;border-bottom:1px solid #24345c;text-align:start}#acb th{color:#9fb0d0;font-weight:400;font-size:12.5px}#acb p{margin:6px 0;color:#9fb0d0}.ag{color:#4ade80;font-weight:700}.ar{color:#f87171;font-weight:700}#acc small{color:#9fb0d0}#ch{color:#9fb0d0;font-size:12.5px;margin:0 0 6px}#more{width:100%;margin:10px 0;background:#1d2a4d;color:#e8ecf5;border:1px solid #2c3d6b;border-radius:8px;padding:8px;font:inherit;cursor:pointer}.c .ai{display:block;color:#c4b5fd;font-size:12.5px;margin-top:2px}
 </style></head><body>
 <div id="top"><b>مِرصاد</b><span id="sum">…</span><span id="lg">🟢 طبيعي · 🟡 ضمن المهلة · 🔴 تنبيه</span><span class="sp"></span>
-<button id="ai" title="حالة الذكاء المحلي (يتنصب وحده). اضغط للتفاصيل">🧠 …</button><button id="tst" title="وضع الاختبار السريع: التنبيه يطلع بعد 10 ثواني بدل المهلة الطويلة، حتى تصير حالات أكثر وتصححها. اضغط للتبديل">…</button><button id="acc" title="نسبة الصح والخطأ من تصحيحك للحالات (✓ / ✗) بآخر 24 ساعة. اضغط للتفاصيل لكل كاميرا ولكل نوع">✓ صح — · ✗ خطأ —</button><button id="rbtn" title="وظائف رقابية بالعربي: اكتب سؤال جوابه نعم/لا والذكاء المحلي يفحص الكاميرات كل كم دقيقة">🧩 وظائف</button><a href="/pick" id="pk">▦ اختيار الكاميرات</a><button id="cb">🔔 التنبيهات<span id="cn" class="cn" hidden></span></button><button id="snd" title="صوت التنبيه">🔈 الصوت</button><button id="fs" title="ملء الشاشة">⛶</button><button id="pw" title="إيقاف المراقبة كلها">⏻</button></div>
+<button id="ai" title="حالة الذكاء المحلي (يتنصب وحده). اضغط للتفاصيل">🧠 …</button><button id="tst" title="وضع الاختبار السريع: التنبيه يطلع بعد 10 ثواني بدل المهلة الطويلة، حتى تصير حالات أكثر وتصححها. اضغط للتبديل">…</button><button id="acc" title="نسبة الصح والخطأ من تصحيحك للحالات (✓ / ✗) بآخر 24 ساعة. اضغط للتفاصيل لكل كاميرا ولكل نوع">✓ صح — · ✗ خطأ —</button><a href="/diag.txt" target="_blank" id="dg" title="تشخيص: سبب كل فصلة لكل كاميرا. افتحه وانسخ النص وأرسله">🩺</a><button id="rbtn" title="وظائف رقابية بالعربي: اكتب سؤال جوابه نعم/لا والذكاء المحلي يفحص الكاميرات كل كم دقيقة">🧩 وظائف</button><a href="/pick" id="pk">▦ اختيار الكاميرات</a><button id="cb">🔔 التنبيهات<span id="cn" class="cn" hidden></span></button><button id="snd" title="صوت التنبيه">🔈 الصوت</button><button id="fs" title="ملء الشاشة">⛶</button><button id="pw" title="إيقاف المراقبة كلها">⏻</button></div>
 <div id="main"><div id="wall"></div><aside id="side"><h2>🔔 تنبيهات كل الكاميرات</h2><div id="ch"></div><div id="cs">…</div></aside></div>
 <div id="vw"><img id="vi" alt=""><p id="vt"></p><div class="bt" id="vb"></div></div>
 <div id="aib"></div><div id="acb"></div><div id="rb"></div>
@@ -1386,7 +1457,10 @@ class H(BaseHTTPRequestHandler):
                 old = [r['_fp'] for r in cases_scan() if r['id'] == name[5:-5] and os.path.isfile(r['_fp'])]
                 if old: d = os.path.dirname(old[0]); day = os.path.basename(d)
             os.makedirs(d, exist_ok=True)
-            tmp = os.path.join(d, name + '.tmp'); open(tmp, 'wb').write(body); os.replace(tmp, os.path.join(d, name)); SCAN_T.pop(d, None)
+            tmp = os.path.join(d, name + '.tmp'); open(tmp, 'wb').write(body); os.replace(tmp, os.path.join(d, name))
+            if name.startswith('case_') and name.endswith('.json'):
+                try: case_put(json.loads(body.decode('utf-8')), os.path.join(d, name))
+                except Exception: pass
             return self.jsend({'ok': True, 'dir': os.path.join('نسخة مرصاد', day)})
         if route == 'hb':   # إيقاف باليد: كاميرا وحدة، أو المراقبة كلها من زر ⏻ بالجدار (الحارس ما يرجّع الجدار)
             self.rfile.read(int(self.headers.get('Content-Length', 0) or 0)); q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
@@ -1552,6 +1626,11 @@ class H(BaseHTTPRequestHandler):
             self.head(404, 'text/plain; charset=utf-8'); self.wfile.write('ضع mirsad.html بجانب الجسر'.encode()); return
         if path == 'vid/status':   # هل نموذج الفيديو المدرَّب جاهز على هذه الحاسبة؟
             ok = vid_load(); return self.jsend({'ok': ok, 'th': (VID['head'] or {}).get('th', 0.5) if ok else None, 'error': VID['err']})
+        if path == 'diag.txt':
+            b = diag_text().encode('utf-8'); self.send_response(200); self.send_header('Content-Type', 'text/plain; charset=utf-8'); self.send_header('Content-Length', str(len(b))); self.send_header('Cache-Control', 'no-store'); self.end_headers()
+            try: self.wfile.write(b)
+            except OSError: pass
+            return
         if path == 'rules.json': return self.jsend(rules_state())
         if path == 'vid/train.json': return self.jsend(vt_state() | {'busy': VT['busy'], 'need': list(VT_MIN)})
         if path == 'ai/status':
@@ -1561,7 +1640,7 @@ class H(BaseHTTPRequestHandler):
             days = max(1, min(31, int((qs.get('days') or ['1'])[0] or 1) if (qs.get('days') or ['1'])[0].isdigit() else 1))
             rows = cases_scan(); return self.jsend({'cases': cases_summary(days, rows=rows), 'stats': case_stats(rows, days), 'total': len(rows)})
         if path == 'cases/have':   # شنو محفوظ من حالات هذي الكاميرا: الإطار يعيد إرسال اللي ما وصل
-            cam = (qs.get('cam') or [''])[0]; return self.jsend({'have': {r['id']: r.get('sig') or '' for r in cases_scan() if (r.get('cam') or '') == cam}})
+            cam = (qs.get('cam') or [''])[0]; return self.jsend({'ready': IDX['ready'], 'have': {r['id']: r.get('sig') or '' for r in cases_scan() if (r.get('cam') or '') == cam}})
         if path == 'cases/img':
             im = case_img((qs.get('id') or [''])[0])
             if not im: return self.plain(404)
@@ -1770,6 +1849,8 @@ def main():
         except Exception: pass
     store_load(); threading.Thread(target=store_saver, daemon=True).start()
     keep_awake(); threading.Thread(target=watchdog, args=(port,), daemon=True).start()
+    threading.Thread(target=cases_loop, daemon=True).start()   # فهرس الحالات بالخلفية (الطلبات ما تلمس القرص)
+    threading.Thread(target=lag_loop, daemon=True).start()
     threading.Thread(target=vt_loop, daemon=True).start()   # تدريب نموذج الفيديو على كاميرات الشركة (مرة باليوم، وما يبدّل إلا إذا صار أدق)
     threading.Thread(target=rules_loop, daemon=True).start()   # وظائف بالعربي (ما تسوي شي إذا ماكو وظائف)
     if (BUNDLE or os.environ.get('MIRSAD_AUTO_AI')) and cfg_auto_ai(): threading.Thread(target=auto_ai, daemon=True).start()   # الذكاء المحلي يتنصب وحده

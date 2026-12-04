@@ -90,7 +90,8 @@ async def main():
             cj = json.load(urllib.request.urlopen(U + '/cases?days=1', timeout=5)); ids = [c['id'] for c in cj['cases']]
             res['list_old_open'] = 'old1' in ids and 'old2' not in ids and 'w1' in ids and bool(await until(lambda: wall.evaluate("!!document.querySelector('#cs .c[data-id=old1]') && /حالة/.test(document.getElementById('ch').textContent)"), 12))
             im = urllib.request.urlopen(U + [c for c in cj['cases'] if c['id'] == 'old1'][0]['img'], timeout=5)
-            res['list_light'] = 'data:' not in json.dumps(cj) and im.headers['Content-Type'] == 'image/jpeg' and im.read()[:2] == b'\xff\xd8'
+            dg = urllib.request.urlopen(U + '/diag.txt', timeout=8).read().decode('utf-8'); res['diag'] = 'كاميرا 7' in dg and 'فصلات: 0' in dg and 'الحالات بالفهرس' in dg   # «🩺»: حالة كل كاميرا وسبب الفصلات
+            res['list_light'] = 'data:' not in json.dumps(cj) and os.path.exists(os.path.join(bk, '2026-11-30', 'case_old1.idx')) and im.headers['Content-Type'] == 'image/jpeg' and im.read()[:2] == b'\xff\xd8'
             res['acc_pill'] = bool(await until(lambda: wall.evaluate("/صح 100%/.test(document.getElementById('acc').textContent) && /1 حالة/.test(document.getElementById('acc').textContent)"), 12))
             await fr(7).evaluate("() => { const e = { id: 'w2', cam: CAM_ID, zone: S.zones[0].id, kind: 'removal', status: 'incident', t_start: now(), box: { x: .5, y: .2, w: .1, h: .1 } }; S.events.unshift(e); putEvent(e); }")
             await until(lambda: wall.evaluate("document.querySelectorAll('#cs .c[data-id=w2] .bt button').length === 2"), 12); await wall.click('#cs .c[data-id=w2] button[data-ok="0"]')   # ✗ غلط
@@ -104,7 +105,7 @@ async def main():
             if await wall.evaluate("!!document.querySelector('.t.zoom')"): await wall.evaluate("zoom(null)")
             # ثبات: بعد 25 ثانية نفس الترتيب ونفس الإطارات (ما انبنت من جديد) وكلهن بعدهن يراقبن، والحجم الكامل انطفى
             await wall.wait_for_timeout(25000)
-            res['resync'] = bool(await until(lambda: asyncio.sleep(0, bool(glob.glob(os.path.join(bk, '*', 'case_w1.json')))), 75, 1))
+            res['resync'] = bool(await until(lambda: asyncio.sleep(0, bool(glob.glob(os.path.join(bk, '*', 'case_w1.json')))), 100, 1))
             res['stable'] = await order() == ','.join('t_c%d' % i for i in range(N)) and await wall.evaluate("[...document.querySelectorAll('.t iframe')].every((f, i) => f._mark === i)") and bool(await all_run())
             res['full_off'] = not any(c['full'] for c in cams()); st = cams()
             res['bridge'] = all(c['ok'] and c['quality'] == 'high' and c['hb'] is not None and c['hb'] < 60 for c in st)
