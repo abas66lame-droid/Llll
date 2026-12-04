@@ -84,5 +84,32 @@ async def main():
             res['no_errors'] = not errs
             await b.close()
     finally: br.terminate()
+    # (طلب المستخدم: «إذا الحاسبة ما تتحمل أشغّل كاميرا أو كاميرتين وأحصل أعلى دقة وسلاسة ورصد») كاميرتين ببلاطة 1920: المحرك يحلل على 1280 بدل 960.
+    # وبنفس التجربة: متصفح يمنع تخزين الإطارات (حظر ملفات الطرف الثالث): الكاميرا تاخذ إعداداتها وعارضاتها من الجسر مباشرة وتكتب عليه
+    d2 = tempfile.mkdtemp(); shutil.copy(os.path.join(ROOT, 'bridge', 'mirsad_bridge.py'), d2); shutil.copy(os.path.join(ROOT, 'haris.html'), d2); P2 = PORT + 1; U2 = 'http://127.0.0.1:%d' % P2
+    json.dump({'port': P2, 'fps': 6, 'width': 1920, 'cameras': [{'id': 'a', 'name': 'الأولى', 'file': still}, {'id': 'b', 'name': 'الثانية', 'file': still}]}, open(os.path.join(d2, 'cameras.json'), 'w'))
+    json.dump({'seeded': True, 'd': {'haris_cfg': json.dumps({'site': 'فرع الذاكرة'}), 'haris_zones_a': json.dumps([{'id': 'zm', 'name': 'عارضة من الجسر', 'section': '', 'x': .1, 'y': .1, 'w': .8, 'h': .8}])}}, open(os.path.join(d2, 'store.json'), 'w'))
+    br = subprocess.Popen([sys.executable, os.path.join(d2, 'mirsad_bridge.py'), os.path.join(d2, 'cameras.json')], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        time.sleep(1.5)
+        async with async_playwright() as p:
+            b = await (p.chromium.launch(executable_path=os.environ['CHROME']) if os.environ.get('CHROME') else p.chromium.launch()); ctx = await b.new_context(viewport={'width': 1600, 'height': 900}); errs2 = []
+            await ctx.route(lambda u: 'jsdelivr' in u or 'googleapis' in u, lambda r: r.abort())
+            await ctx.add_init_script("if(location.hostname.endsWith('.localhost')) Object.defineProperty(window, 'localStorage', { get(){ throw new DOMException('denied', 'SecurityError'); }, configurable: true });")
+            wall = await ctx.new_page(); wall.on('pageerror', lambda e: errs2.append(str(e))); await wall.goto(U2 + '/cameras')
+            fa = lambda k: next(f for f in wall.frames if f.url.endswith('#cam-' + k))
+            async def two_run():
+                if len(wall.frames) < 3: return False
+                return all([await fa(k).evaluate("S.running && S.frames > 1 && !!(S.bridgeImg && S.bridgeImg.naturalWidth)") for k in 'ab'])
+            res['few_run'] = bool(await until(two_run, 60, 1))
+            res['few_strong'] = await fa('a').evaluate("AW === 1280 && frameCv.width === 1280 && S.bridgeImg.naturalWidth === 1920") and await fa('b').evaluate("AW === 1280")
+            res['no_storage'] = await fa('a').evaluate("!!SHARE.mem && S.cfg.site === 'فرع الذاكرة' && S.zones.length === 1 && S.zones[0].name === 'عارضة من الجسر'")
+            await fa('b').evaluate("() => { S.cfg.site = 'فرع بلا تخزين'; saveCfg(); }")
+            res['no_storage_sync'] = bool(await until(lambda: fa('a').evaluate("S.cfg.site === 'فرع بلا تخزين'"), 6, 0.25))
+            res['few_green'] = bool(await until(lambda: wall.evaluate("document.querySelectorAll('.t.a-green').length === 2 && /2 تراقب/.test(document.getElementById('sum').textContent)"), 40, 1))
+            await wall.wait_for_timeout(3500); res['no_storage_file'] = json.loads(json.load(open(os.path.join(d2, 'store.json'), encoding='utf-8'))['d']['haris_cfg'])['site'] == 'فرع بلا تخزين'
+            res['no_errors2'] = not errs2; errs += errs2
+            await b.close()
+    finally: br.terminate()
     ok = all(res.values()); print('PASS' if ok else 'FAIL', 'camera wall', res, errs[:2]); sys.exit(0 if ok else 1)
 asyncio.run(main())

@@ -171,6 +171,7 @@ async def run_one(p, name):
     b = await p.chromium.launch(executable_path=CHROME, args=args) if CHROME else await p.chromium.launch(args=args)
     pg = await (await b.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)).new_page()
     errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
+    if os.environ.get('AW'): await pg.add_init_script('window.FORCE_AW = %d' % int(os.environ['AW']))   # AW=1280: نفس تحليل كاميرات الجدار القليلة
     await pg.goto(HTML); await pg.wait_for_timeout(600)
     import json
     await pg.evaluate("([z, c]) => { S.zones = z; S.cfg.test = true; S.cfg.testSec = 10; Object.assign(S.cfg, c); saveZones(); saveCfg(); }", [zones, cfg])

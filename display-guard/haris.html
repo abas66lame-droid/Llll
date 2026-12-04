@@ -133,7 +133,7 @@ const WALL = !!PARENT && /[?&]wall=1\b/.test(location.search);   // داخل ب�
 // كاميرا مفتوحة بتبويب لوحدها على الجسر (تبويب قديم رجّعه المتصفح، أو رابط محفوظ): تروح للجدار، حتى ما تنراقب نفس الكاميرا مرتين وتتكرر تنبيهاتها
 const GOWALL = BR_ORIGIN && !WALL && window.top === window && /^#cam-/.test(location.hash) && !/[?&]solo=1\b/.test(location.search);
 if(GOWALL) location.replace('/cameras');
-const SHARE = { on: false, v: 0, me: Math.random().toString(36).slice(2, 12), pend: {}, fly: {}, busy: false,
+const SHARE = { on: false, v: 0, me: Math.random().toString(36).slice(2, 12), pend: {}, fly: {}, busy: false, mem: null,
   ok: k => /^(haris_|mirsad_)[\w-]{0,80}$/.test(k),
   push(k, v){ this.pend[k] = v; this.flush(); },
   async flush(){ if(this.busy) return; this.busy = true;   // طلب واحد بالمرة وبالترتيب: آخر قيمة لكل مفتاح هي اللي تثبت
@@ -141,25 +141,34 @@ const SHARE = { on: false, v: 0, me: Math.random().toString(36).slice(2, 12), pe
       try{ const r = await fetch('/store', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ src: this.me, set: p }) }); if(!r.ok) throw 0; this.fly = {}; }
       catch(e){ this.pend = Object.assign(p, this.pend); this.fly = {}; await new Promise(r => setTimeout(r, 2000)); } }
     this.busy = false; },
+  raw(k, v){ try{ if(this.mem) v == null ? this.mem.delete(k) : this.mem.set(k, v); else v == null ? this._del.call(localStorage, k) : this._set.call(localStorage, k, v); }catch(e){} },   // كتابة محلية بلا إرسال للجسر
   apply(ch){ for(const k in ch){ if(k in this.pend || k in this.fly || !this.ok(k)) continue; const old = localStorage.getItem(k), nv = ch[k]; if(old === nv) continue;
-      try{ nv == null ? this._del.call(localStorage, k) : this._set.call(localStorage, k, nv); }catch(e){}
-      try{ window.dispatchEvent(new StorageEvent('storage', { key: k, oldValue: old, newValue: nv, storageArea: localStorage, url: location.href })); }catch(e){} } },
+      this.raw(k, nv);
+      try{ window.dispatchEvent(new StorageEvent('storage', { key: k, oldValue: old, newValue: nv, url: location.href })); }catch(e){} } },
   async watch(){ for(;;){ try{ const r = await fetch('/store/wait?v=' + this.v + '&src=' + this.me, { cache: 'no-store' }); if(!r.ok) throw 0; const j = await r.json(); this.apply(j.ch || {}); this.v = j.v; }catch(e){ await new Promise(r => setTimeout(r, 3000)); } } },
   init(){ if(!BR_ORIGIN) return; let j = null;
     const get = () => { const x = new XMLHttpRequest(); x.open('GET', '/store.json', false); x.send(); return x.status === 200 ? JSON.parse(x.responseText) : null; };
     try{ j = get(); }catch(e){}
     if(!j || !j.store) return;   // جسر قديم بلا تخزين مشترك: كل شي يبقى مثل قبل
-    const mine = {}; for(let i = 0; i < localStorage.length; i++){ const k = localStorage.key(i); if(this.ok(k)) mine[k] = localStorage.getItem(k); }
+    let ls = null; try{ ls = window.localStorage; ls.getItem('haris_cfg'); }catch(e){ ls = null; }
+    const me = this;
+    if(!ls){   // المتصفح يمنع تخزين الإطارات (إعداد «حظر ملفات الطرف الثالث»): تخزين بالذاكرة يتغذّى من الجسر ويكتب عليه، فالكاميرا تشتغل بإعداداتها وعارضاتها عادي
+      const m = this.mem = new Map(Object.entries(j.d || {}));
+      const fake = { getItem: k => (m.has(String(k)) ? m.get(String(k)) : null), setItem(k, v){ k = String(k); v = String(v); m.set(k, v); if(me.ok(k)) me.push(k, v); }, removeItem(k){ k = String(k); m.delete(k); if(me.ok(k)) me.push(k, null); },
+        key: i => [...m.keys()][i] ?? null, clear(){ m.clear(); }, get length(){ return m.size; } };
+      try{ Object.defineProperty(window, 'localStorage', { value: fake, configurable: true }); }catch(e){ return; }
+      this.v = j.v; this.on = true; this.watch(); return; }
+    const mine = {}; for(let i = 0; i < ls.length; i++){ const k = ls.key(i); if(this.ok(k)) mine[k] = ls.getItem(k); }
     if(!j.seeded && !WALL){   // أول تشغيل بعد التحديث: اللي محفوظ بهذا المتصفح ينرفع للجسر مرة وحدة
       try{ const x = new XMLHttpRequest(); x.open('POST', '/store', false); x.setRequestHeader('Content-Type', 'application/json'); x.send(JSON.stringify({ seed: mine })); j = get() || j; }catch(e){} }
-    if(j.seeded){ for(const k in mine) if(!(k in j.d)) try{ localStorage.removeItem(k); }catch(e){}
-      for(const k in j.d) if(mine[k] !== j.d[k]) try{ localStorage.setItem(k, j.d[k]); }catch(e){} }
-    this.v = j.v; this.on = true; const P0 = Storage.prototype, me = this; this._set = P0.setItem; this._del = P0.removeItem;
+    if(j.seeded){ for(const k in mine) if(!(k in j.d)) try{ ls.removeItem(k); }catch(e){}
+      for(const k in j.d) if(mine[k] !== j.d[k]) try{ ls.setItem(k, j.d[k]); }catch(e){} }
+    this.v = j.v; this.on = true; const P0 = Storage.prototype; this._set = P0.setItem; this._del = P0.removeItem;
     P0.setItem = function(k, v){ me._set.call(this, k, v); if(this === localStorage && me.ok(k)) me.push(k, String(v)); };
     P0.removeItem = function(k){ me._del.call(this, k); if(this === localStorage && me.ok(k)) me.push(k, null); };
     this.watch(); }
 };
-SHARE.init();
+try{ SHARE.init(); }catch(e){ console.error(e); }
 // قنوات بين التبويبات (BroadcastChannel) ما تعبر بين عناوين مختلفة: داخل الجدار تمر الرسالة عبر صفحة الجدار وهو يوزعها على باقي الكاميرات
 const BCX = { all: [], make(name){ if(!WALL) return 'BroadcastChannel' in window ? new BroadcastChannel(name) : null;
   const c = { name, onmessage: null, postMessage(d){ try{ parent.postMessage({ mirsadBC: name, d }, PARENT); }catch(e){} } }; this.all.push(c); return c; } };
@@ -783,7 +792,7 @@ function mpName(src, box){
 }
 
 /* =================== مصادر الفيديو =================== */
-const AW = window.SIMPLE ? 1280 : 960;
+let AW = window.FORCE_AW || (window.SIMPLE ? 1280 : 960);   // عرض صورة التحليل. كاميرات الجسر القليلة (بلاطة 1920) تتحلل على 1280: تفاصيل أكثر للقطع الصغيرة
 const frameCv = document.createElement('canvas');
 async function startScreen(){
   try{
@@ -843,9 +852,11 @@ function stopSource(silent){
 }
 // نبضة للحارس بالجسر: طول ما الكاميرا تراقب، الجسر يعرف التبويب حي. لو انسد أو علّك يفتحه من جديد
 function camState(){ const c = counts(); return c.incident ? 'red' : c.pending ? 'yellow' : 'green'; }
-function sendHb(){ if(CAM_ID && S.running && S.bridgeStop){ const c = counts(); fetch(bridgeUrl() + '/hb?cam=' + encodeURIComponent(CAM_ID) + '&st=' + camState() + '&inc=' + c.incident + '&pend=' + c.pending + '&seq=' + Date.now(), { cache: 'no-store' }).catch(() => {}); } }
+// «نگ»: أكو تنبيه مفتوح محد ضغط عليه «تم الاطلاع» بعد ← الجدار يكرر الصوت كل 30 ثانية (داخل الجدار الصوت من صفحة الجدار)
+const hbNag = () => (S.cfg.repeatBeep && S.events.some(e => e.status === 'incident' && !e.ack && onScreen(e)) ? 1 : 0);
+function sendHb(){ if(CAM_ID && S.running && S.bridgeStop){ const c = counts(); fetch(bridgeUrl() + '/hb?cam=' + encodeURIComponent(CAM_ID) + '&st=' + camState() + '&inc=' + c.incident + '&pend=' + c.pending + '&nag=' + hbNag() + '&seq=' + Date.now(), { cache: 'no-store' }).catch(() => {}); } }
 setInterval(sendHb, 20000); let hbLast = '';
-setInterval(() => { if(!(CAM_ID && S.bridgeStop)) return; const k = S.running ? camState() : ''; if(k !== hbLast){ hbLast = k; sendHb(); } }, 1500); // تغيّر اللون يوصل للجدار خلال ثواني
+setInterval(() => { if(!(CAM_ID && S.bridgeStop)) return; const k = S.running ? camState() + hbNag() : ''; if(k !== hbLast){ hbLast = k; sendHb(); } }, 1500); // تغيّر اللون يوصل للجدار خلال ثواني
 function sourceLost(){
   beep(); toast('⚠️ انقطعت الكاميرا؛ المراقبة متوقفة', 6000);
   notifyAll('⚠️ توقفت المراقبة في ' + S.cfg.site + ': انقطعت الكاميرا (فُصلت أو أُغلقت أو أُطفئ الجهاز).');
@@ -2506,6 +2517,7 @@ async function startBridge(id){
       if(!img.naturalWidth) wallNote('⏳ يتصل بالكاميرا…' + (h ? '\n' + h : '')); }   // بالجدار ما نستسلم: الجسر يعيد المحاولة ونبقى ننتظر
   }
   wallNote('');
+  if(!window.FORCE_AW && !window.SIMPLE) AW = img.naturalWidth >= 1600 ? 1280 : 960;   // كاميرا لـ4 كاميرات: الجسر يرسل 1920 والمحرك يحلل 1280 (رصد أقوى)؛ أكثر من 4: 1280 والتحليل 960
   cv.width = img.naturalWidth; cv.height = img.naturalHeight;
   const draw = () => { if(img.naturalWidth){ if(cv.width !== img.naturalWidth){ cv.width = img.naturalWidth; cv.height = img.naturalHeight; } x.drawImage(img, 0, 0); } };
   draw(); let stopTm;   // المؤقّت داخل Worker: مؤقّتات الصفحة تتباطأ لثانية كاملة لما الجدار مو بالواجهة، فيصير المحرك يشوف صورة قديمة

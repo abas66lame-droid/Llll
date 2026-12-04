@@ -27,9 +27,13 @@ check('stalled stream: ffmpeg restarted and frames resume', 8 <= n1 <= 10 and r 
 mb.STALL = 30; NV = {'nvrs': {'n': {'host': '127.0.0.1', 'user': 'u', 'password': 'p'}}}; CAMJ = lambda i: {'id': i, 'channel': 1, 'nvr': 'n'}
 os.environ['FAKE_MODE'] = 'fast'
 c = mb.Cam(NV, CAMJ('hi')); cmd = c.cmd(); time.sleep(34); st = c.status(); c.stop()
-check('always the main stream: wall tile up to 1280 wide at 15 fps, hardware decoding when available',
-      st['quality'] == 'high' and not st['slow'] and st['ok'] and 'Channels/101' in c.src and st['fps'] == 15 and st['width'] == 1280 and 'nobuffer' not in cmd and '-hwaccel' in cmd and any("min(1280,iw)" in a for a in cmd),
+check('always the main stream; one or two cameras get 1920 wide and every camera frame, hardware decoding when available',
+      st['quality'] == 'high' and not st['slow'] and st['ok'] and 'Channels/101' in c.src and st['fps'] == 0 and st['width'] == 1920 and 'nobuffer' not in cmd and '-hwaccel' in cmd and any(a == "scale='min(1920,iw)':-2" for a in cmd) and 'passthrough' in cmd,
       {'slow': st['slow'], 'fps': st['fps'], 'width': st['width']})
+MANY = lambda n: dict(NV, cameras=[CAMJ('m%d' % i) for i in range(n)])
+c4 = mb.Cam(MANY(4), CAMJ('m0')); c9 = mb.Cam(MANY(9), CAMJ('m0')); s4, s9, k9 = c4.status(), c9.status(), c9.cmd(); c4.stop(); c9.stop()
+check('share per camera follows the number of cameras: 3-4 = 1920 at 20 fps, more = 1280 at 15 fps (still the main stream)',
+      (s4['fps'], s4['width']) == (20, 1920) and (s9['fps'], s9['width']) == (15, 1280) and 'Channels/101' in c9.src and any("fps=15,scale='min(1280,iw)':-2" == a for a in k9), {'four': [s4['fps'], s4['width']], 'nine': [s9['fps'], s9['width']]})
 os.environ['FAKE_MODE'] = 'slow'
 c = mb.Cam(NV, CAMJ('slow')); time.sleep(40); st = c.status(); n1 = c.n; time.sleep(4); n2 = c.n; r = c.restarts; c.stop()
 check('PC cannot keep up: a warning only, the camera stays on the main stream and is not restarted',
@@ -39,7 +43,7 @@ c = mb.Cam(NV, CAMJ('nomain')); time.sleep(14); st = c.status(); r = c.restarts;
 check('main stream does not open: keeps retrying the main stream, never the sub stream', 'Channels/101' in src and r >= 2 and not st['ok'] and st['error'], {'restarts': r, 'ok': st['ok']})
 os.environ['FAKE_MODE'] = 'fast'
 c = mb.Cam(dict(NV, quality='light', fps=6, width=640, stream=2), dict(CAMJ('old'), stream=2, quality='light', fps=6)); st = c.status(); cmd = c.cmd(); c.stop()
-check('settings left over from older versions (light, sub stream, 6 fps) are ignored', 'Channels/101' in c.src and st['fps'] == 15 and st['width'] == 1280 and st['quality'] == 'high', {'fps': st['fps']})
+check('settings left over from older versions (light, sub stream, 6 fps) are ignored', 'Channels/101' in c.src and st['fps'] == 0 and st['width'] == 1920 and st['quality'] == 'high', {'fps': st['fps']})
 c = mb.Cam(NV, CAMJ('zoom')); fc = c.cmd(full=True); c.full.open(); time.sleep(3); run1, n = c.full.running(), c.full.n; c.full.close(); time.sleep(11); run2 = c.full.running(); c.stop()
 check('zoomed camera: full camera size (no scaling, every frame) only while someone is watching it',
       'Channels/101' in ' '.join(fc) and '-vf' not in fc and 'passthrough' in fc and run1 and n >= 8 and not run2, {'running': run1, 'frames': n, 'after_close': run2})

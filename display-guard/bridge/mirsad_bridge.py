@@ -197,7 +197,10 @@ def hint(err):
     return 'انقطع البث، يعيد المحاولة'
 
 
-TILE = {'fps': 15, 'width': 1280}   # بث الجدار والمحرك: دائماً من البث الرئيسي للكاميرا (الخيار الخفيف انلغى بطلب المستخدم)
+# بث الجدار والمحرك: دائماً من البث الرئيسي للكاميرا (الخيار الخفيف انلغى بطلب المستخدم). وحصة كل كاميرا حسب عدد الكاميرات المشغّلة
+# (طلب المستخدم: «إذا الحاسبة ما تتحمل أشغّل كاميرا أو كاميرتين حتى أحصل أعلى دقة وسلاسة ورصد»): كاميرا أو ثنتين = عرض 1920 وكل صور الكاميرا
+# (fps=0) والمحرك يحلل على 1280؛ 3 إلى 4 = 1920 و20 صورة/ث؛ أكثر = 1280 و15 صورة/ث والتحليل على 960
+def tile_profile(n): return {'fps': 0, 'width': 1920} if n <= 2 else {'fps': 20, 'width': 1920} if n <= 4 else {'fps': 15, 'width': 1280}
 PROG_LINE = re.compile(rb'^[a-z_0-9]+=')
 HW_LINE = re.compile(rb'AVHWDeviceContext|Device creation failed|hwaccel|Failed setup for format')
 STALL = 30   # ثوانٍ بلا أي صورة من ffmpeg وهو حيّ = بث متجمّد، يُعاد تشغيله
@@ -275,7 +278,7 @@ class Cam:
         # جودة وحدة فقط: البث الرئيسي للكاميرا (نفس صورة قسم المتابعة). مفاتيح الإصدارات القديمة (quality, stream, fps, width) ما تنقرا لكاميرات
         # جهاز التسجيل حتى ما يبقى أحد على الخفيف بالغلط. بلاطة الجدار والمحرك: عرض حتى 1280 و15 صورة/ث؛ والتكبير: حجم الكاميرا الكامل (Full)
         if self.is_file: self.fps, self.width = int(cam.get('fps', cfg.get('fps', 6))), int(cam.get('width', cfg.get('width', 1280)))
-        else: self.fps, self.width = int(cfg.get('tile_fps', TILE['fps'])), int(cfg.get('tile_width', TILE['width']))
+        else: d = tile_profile(len(cfg.get('cameras') or [])); self.fps, self.width = int(cfg.get('tile_fps', d['fps'])), int(cfg.get('tile_width', d['width']))
         self.src = cam.get('file') or rtsp_url(cfg, cam, 1)
         self.prog, self.slow = collections.deque(maxlen=12), False
         self.frame, self.t, self.n, self.err, self.restarts = None, 0.0, 0, '', 0
@@ -299,7 +302,9 @@ class Cam:
         inp = (['-re', '-stream_loop', '-1', '-i', self.src] if self.is_file
                else [*(['-hwaccel', hw] if hw != 'none' else []), '-rtsp_transport', 'tcp', '-timeout', '10000000', '-i', self.src])
         if full: out = ['-fps_mode', 'passthrough', '-q:v', '2']   # كل صورة من الكاميرا مرة وحدة، بحجمها الأصلي
-        else: out = ['-vf', ('fps=%d,scale=%d:-2' if self.is_file else "fps=%d,scale='min(%d,iw)':-2") % (self.fps, self.width), '-q:v', '3']
+        elif self.is_file: out = ['-vf', 'fps=%d,scale=%d:-2' % (self.fps, self.width), '-q:v', '3']
+        elif self.fps <= 0: out = ['-vf', "scale='min(%d,iw)':-2" % self.width, '-fps_mode', 'passthrough', '-q:v', '2']   # كاميرات قليلة: كل صور الكاميرا بسلاستها الأصلية
+        else: out = ['-vf', "fps=%d,scale='min(%d,iw)':-2" % (self.fps, self.width), '-q:v', '3']
         return [FFMPEG, '-nostdin', '-loglevel', 'error', *([] if full or self.is_file else ['-progress', 'pipe:2', '-stats_period', '2']), *inp, '-an',
                 *out, '-f', 'image2pipe', '-vcodec', 'mjpeg', '-']
 
@@ -359,7 +364,7 @@ class Cam:
             time.sleep(5)
 
     def status(self):
-        a = ALERT.get(self.id); a = {'st': a['st'], 'inc': a['inc'], 'pend': a['pend']} if a and time.time() - a['t'] < 240 else {'st': 'off', 'inc': 0, 'pend': 0}
+        a = ALERT.get(self.id); a = {'st': a['st'], 'inc': a['inc'], 'pend': a['pend'], 'nag': a.get('nag', 0)} if a and time.time() - a['t'] < 240 else {'st': 'off', 'inc': 0, 'pend': 0, 'nag': 0}
         with WATCH_LOCK: w = WATCH.get(self.id)
         return {'alert': a, 'id': self.id, 'name': self.name, 'host': cam_host(self.id), 'fps': self.fps, 'width': self.width, 'quality': 'high', 'slow': self.slow, 'frames': self.n,
                 'hb': round(time.time() - w) if w else None, 'full': self.full.running(),
@@ -730,8 +735,9 @@ async function tick(){ if(STOP) return; let L; try{ L=(await (await fetch('/came
   for(const k in T) if(!L.some(c=>c.id===k)){ T[k].el.remove(); delete T[k]; ch=true; if(ZOOM===k) ZOOM=null; }
   let em=document.getElementById('empty'); if(!L.length){ if(!em){ em=document.createElement('div'); em.id='empty'; em.innerHTML='ما مضاف كاميرات بعد.<br><a href="/setup">⚙ اربط جهاز التسجيل واختار الكاميرات</a>'; W.appendChild(em); } } else if(em) em.remove();
   if(ch) fit(); const ok=L.filter(c=>c.ok).length, red=L.filter(c=>(c.alert||{}).st==='red').length;
-  if(red && Date.now()-BEEP>30000){ beep(); BEEP=Date.now(); }   // صوت عند كل تنبيه جديد، ويتكرر كل 30 ثانية طول ما أكو تنبيه مفتوح
-  document.getElementById('sum').textContent=L.length?(ok+' من '+L.length+' كاميرا تعمل · جودة عالية'+(red?' · 🔴 '+red+' تنبيه':'')):''; }
+  if(red && (!BEEP || (L.some(c=>(c.alert||{}).nag) && Date.now()-BEEP>30000))){ beep(); BEEP=Date.now(); }   // صوت عند كل تنبيه جديد، ويتكرر كل 30 ثانية لحد ما أحد يضغط «تم الاطلاع» أو يحسم التنبيه
+  const mon=L.filter(c=>(c.alert||{}).st&&c.alert.st!=='off').length, r=L.find(c=>c.source!=='file')||L[0];   // «تراقب» = المحرك داخل بلاطتها شغّال وينبض
+  document.getElementById('sum').textContent=L.length?(ok+' من '+L.length+' كاميرا تعمل · '+mon+' تراقب · جودة عالية'+(r?' ('+r.width+(r.fps?' · '+r.fps+' صورة/ث':' · كل صور الكاميرا')+')':'')+(red?' · 🔴 '+red+' تنبيه':'')):''; }
 const KN={removal:'نقص',night:'نقص ليلي',weak:'نقص غير مؤكد',added:'إضافة',moved:'نقل',swap:'تبديل',tamper:'عبث بالكاميرا',conceal:'اشتباه إخفاء',blocked:'محجوب'};
 const SN={incident:['🔴','تنبيه مفتوح'],pending:['🟡','ضمن المهلة'],returned:['🟢','رجعت'],sold:['🟢','انباعت'],moved:['🟢','انتقلت'],resolved:['⚪','انحسمت'],info:['⚪','معلومة']};
 async function cases(){ if(STOP) return; let L=[]; try{ L=(await (await fetch('/cases?days=1',{cache:'no-store'})).json()).cases||[]; }catch(e){ return; }
@@ -930,7 +936,7 @@ class H(BaseHTTPRequestHandler):
         if path == 'hb':   # نبضة كاميرا (الإيقاف بطلب POST من نفس الحاسبة بس)
             n = lambda k: int(((qs.get(k) or ['0'])[0] or '0')[:4]) if ((qs.get(k) or ['0'])[0] or '0').isdigit() else 0
             sq = (qs.get('seq') or ['0'])[0]
-            return self.jsend({'ok': hb((qs.get('cam') or [''])[0], st=(qs.get('st') or [''])[0], inc=n('inc'), pend=n('pend'), seq=int(sq) if sq.isdigit() else 0)})
+            return self.jsend({'ok': hb((qs.get('cam') or [''])[0], st=(qs.get('st') or [''])[0], inc=n('inc'), pend=n('pend'), seq=int(sq) if sq.isdigit() else 0, nag=n('nag'))})
         if path == 'discover':
             d = discover()
             if not d: d = scan_subnet()   # خطة ب
@@ -1112,10 +1118,10 @@ def store_saver():
         try:
             tmp = store_path() + '.tmp'; open(tmp, 'w', encoding='utf-8').write(body); os.replace(tmp, store_path())
         except Exception: pass
-def hb(cam, stop=False, st=None, inc=0, pend=0, seq=0):
+def hb(cam, stop=False, st=None, inc=0, pend=0, seq=0, nag=0):
     if cam not in CAMS: return False
     old = ALERT.get(cam)   # نبضة قديمة توصل متأخرة ما تمسح لون أحدث منها
-    if st in ('green', 'yellow', 'red') and not stop and not (seq and old and old.get('seq', 0) > seq): ALERT[cam] = {'st': st, 'inc': inc, 'pend': pend, 't': time.time(), 'seq': seq}
+    if st in ('green', 'yellow', 'red') and not stop and not (seq and old and old.get('seq', 0) > seq): ALERT[cam] = {'st': st, 'inc': inc, 'pend': pend, 't': time.time(), 'seq': seq, 'nag': 1 if nag else 0}
     if stop: ALERT.pop(cam, None)
     with WATCH_LOCK:
         if stop: WATCH.pop(cam, None)
