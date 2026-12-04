@@ -200,6 +200,11 @@ def hint(err):
 # بث الجدار والمحرك: دائماً من البث الرئيسي للكاميرا (الخيار الخفيف انلغى بطلب المستخدم). وحصة كل كاميرا حسب عدد الكاميرات المشغّلة
 # (طلب المستخدم: «إذا الحاسبة ما تتحمل أشغّل كاميرا أو كاميرتين حتى أحصل أعلى دقة وسلاسة ورصد»): كاميرا أو ثنتين = عرض 1920 وكل صور الكاميرا
 # (fps=0) والمحرك يحلل على 1280؛ 3 إلى 4 = 1920 و20 صورة/ث؛ أكثر = 1280 و15 صورة/ث والتحليل على 960
+def wall_ids(cfg):
+    """الكاميرات اللي اختارها المستخدم للجدار (مفتاح wall). إعداد قديم بلا اختيار: القليلة (حتى 4) كلها، والكثيرة ولا وحدة لحد ما يختار."""
+    ids = [c['id'] for c in cfg.get('cameras', [])]; w = cfg.get('wall')
+    if isinstance(w, list): return [i for i in ids if i in w]
+    return ids if len(ids) <= 4 else []
 def tile_profile(n): return {'fps': 0, 'width': 1920} if n <= 2 else {'fps': 20, 'width': 1920} if n <= 4 else {'fps': 15, 'width': 1280}
 PROG_LINE = re.compile(rb'^[a-z_0-9]+=')
 HW_LINE = re.compile(rb'AVHWDeviceContext|Device creation failed|hwaccel|Failed setup for format')
@@ -272,13 +277,13 @@ class Full:
 
 
 class Cam:
-    def __init__(self, cfg, cam):
-        self.id, self.name = cam['id'], cam.get('name', cam['id'])
+    def __init__(self, cfg, cam, delay=0.0):
+        self.id, self.name, self.delay = cam['id'], cam.get('name', cam['id']), delay
         self.cfg, self.cam, self.is_file = cfg, cam, bool(cam.get('file'))
         # جودة وحدة فقط: البث الرئيسي للكاميرا (نفس صورة قسم المتابعة). مفاتيح الإصدارات القديمة (quality, stream, fps, width) ما تنقرا لكاميرات
         # جهاز التسجيل حتى ما يبقى أحد على الخفيف بالغلط. بلاطة الجدار والمحرك: عرض حتى 1280 و15 صورة/ث؛ والتكبير: حجم الكاميرا الكامل (Full)
         if self.is_file: self.fps, self.width = int(cam.get('fps', cfg.get('fps', 6))), int(cam.get('width', cfg.get('width', 1280)))
-        else: d = tile_profile(len(cfg.get('cameras') or [])); self.fps, self.width = int(cfg.get('tile_fps', d['fps'])), int(cfg.get('tile_width', d['width']))
+        else: d = tile_profile(len(wall_ids(cfg))); self.fps, self.width = int(cfg.get('tile_fps', d['fps'])), int(cfg.get('tile_width', d['width']))
         self.src = cam.get('file') or rtsp_url(cfg, cam, 1)
         self.prog, self.slow = collections.deque(maxlen=12), False
         self.frame, self.t, self.n, self.err, self.restarts = None, 0.0, 0, '', 0
@@ -338,6 +343,7 @@ class Cam:
     def run(self):
         while self.alive:
             self.want.wait()
+            if self.delay: time.sleep(self.delay); self.delay = 0   # الكاميرات تتصل بجهاز التسجيل وحدة ورا وحدة، مو كلها بنفس اللحظة
             if not self.alive: return
             try:
                 p = self.proc = subprocess.Popen(self.cmd(), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -372,6 +378,29 @@ class Cam:
                 'error': safe(self.err), 'hint': hint(self.err), 'restarts': self.restarts, 'source': 'file' if self.is_file else safe(self.src)}
 
 
+THUMB, THUMB_SEM = {}, threading.Semaphore(3)
+def thumb(cfg, cam):
+    """صورة مصغّرة لشاشة الاختيار: من البث إذا الكاميرا شغّالة، وإلا لقطة من جهاز التسجيل، وإلا صورة وحدة من البث الخفيف."""
+    cid = cam['id']; c = CAMS.get(cid)
+    if c and c.frame and time.time() - c.t < 5: return c.frame
+    t = THUMB.get(cid)
+    if t and time.time() - t[0] < 120: return t[1]
+    jpg = None
+    with THUMB_SEM:
+        if not cam.get('file') and not cam.get('rtsp'):
+            n = (cfg.get('nvrs') or {}).get(cam.get('nvr') or '') or cfg.get('nvr') or {}
+            try: jpg = snapshot(n['host'], n['user'], n['password'], int(cam['channel']), int(n.get('http_port', 80)))
+            except Exception: jpg = None
+        if not jpg or jpg[:2] != SOI:
+            try:
+                inp = ['-i', cam['file']] if cam.get('file') else ['-rtsp_transport', 'tcp', '-timeout', '8000000', '-i', rtsp_url(cfg, cam, 2)]
+                r = subprocess.run([FFMPEG, '-nostdin', '-loglevel', 'error', *inp, '-an', '-frames:v', '1', '-vf', "scale='min(640,iw)':-2", '-f', 'image2pipe', '-vcodec', 'mjpeg', '-'], capture_output=True, timeout=12)
+                jpg = r.stdout if r.stdout[:2] == SOI else None
+            except Exception: jpg = None
+    if jpg: THUMB[cid] = (time.time(), jpg)
+    return jpg
+
+
 CAMS = {}
 HERE = os.path.dirname(os.path.abspath(__file__))
 CFG_PATH = os.path.join(HERE, 'cameras.json')
@@ -379,7 +408,9 @@ CFG_PATH = os.path.join(HERE, 'cameras.json')
 
 def load_cams(cfg):
     migrate(cfg)
-    old = list(CAMS.values()); new = {cam['id']: Cam(cfg, cam) for cam in cfg.get('cameras', [])}
+    on = wall_ids(cfg)   # تشتغل الكاميرات المختارة للجدار فقط: غير المختارة ما تسحب بث ولا تاخذ من الحاسبة شي
+    old = list(CAMS.values()); new = {cam['id']: Cam(cfg, cam, 0.3 * on.index(cam['id'])) for cam in cfg.get('cameras', []) if cam['id'] in on}
+    THUMB.clear()
     CAMS.clear(); CAMS.update(new)
     for c in old: c.stop()   # بعد تسجيل الجديدة: الاتصالات المفتوحة (تبويبات الكاميرات) تلقاها فوراً وتكمل عليها
 
@@ -682,30 +713,75 @@ def cases_summary(days=1, limit=400):
     out.sort(key=lambda c: -(c.get('t_start') or 0)); return out[:limit]
 
 
+def pick_page():
+    # شاشة الاختيار: قبل الجدار المستخدم يختار الكاميرات من صورها المصغّرة، وعددها يحدد حصة كل وحدة (أقل = أدق وأسلس)
+    return ("""<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>مِرصاد · اختيار الكاميرات</title>
+<style>*{box-sizing:border-box}body{margin:0;background:#0b1020;color:#e8ecf5;font-family:"Segoe UI",Tahoma,Arial,sans-serif}
+#top{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:10px;padding:10px 14px;background:#111a33;flex-wrap:wrap}#top b{font-size:17px}.sp{flex:1}
+#go{background:#22c55e;color:#06142e;border:0;border-radius:10px;padding:10px 24px;font:inherit;font-size:16px;font-weight:700;cursor:pointer}#go:disabled{background:#33415f;color:#8391b0;cursor:default}
+.lk{background:#1d2a4d;color:#e8ecf5;border:1px solid #2c3d6b;border-radius:8px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer;text-decoration:none}
+#q{color:#9fb0d0;font-size:13.5px}#auto{color:#ffd166;font-size:13.5px}
+#g{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px;padding:12px 14px 30px}
+.c{position:relative;border:3px solid #2c3d6b;border-radius:10px;overflow:hidden;background:#000;cursor:pointer;aspect-ratio:16/9;user-select:none}
+.c img{width:100%;height:100%;object-fit:cover;display:block;opacity:.5}.c.on{border-color:#22c55e}.c.on img{opacity:1}
+.c b{position:absolute;bottom:0;right:0;left:0;background:#000a;padding:4px 8px;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.c i{position:absolute;top:6px;right:6px;width:30px;height:30px;border-radius:50%;background:#000a;border:2px solid #fff8;display:flex;align-items:center;justify-content:center;font-style:normal;font-size:18px;color:transparent}
+.c.on i{background:#22c55e;border-color:#22c55e;color:#06142e}
+</style></head><body>
+<div id="top"><b>اختَر الكاميرات اللي تراقبها</b><span id="q"></span><span id="auto"></span><span class="sp"></span>
+<button class="lk" id="all">الكل</button><button class="lk" id="none">ولا وحدة</button><a class="lk" href="/setup">⚙ جهاز التسجيل</a><button id="go" disabled>اختَر كاميرا</button></div>
+<div id="old" hidden style="padding:8px 14px;color:#ffd166;font-size:13px">ملف mirsad.html اللي يمّ البرنامج قديم وما راح ينستخدم. المراقبة تشتغل طبيعي؛ نزّل المجلد الجديد حتى يرجع «الحكم الذكي».</div>
+<div id="g"></div>
+<script>
+let L=[], TM=null, N=0; const g=document.getElementById('g'), go=document.getElementById('go');
+const E=t=>String(t||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function show(){ const n=L.filter(c=>c.on).length; go.disabled=!n; go.textContent=n?'▶ ابدأ المراقبة ('+n+')':'اختَر كاميرا';
+  document.getElementById('q').textContent=!n?'كل ما قلّ العدد زادت الدقة والسلاسة':n<=2?'أعلى دقة وسلاسة':n<=4?'دقة عالية':'دقة أقل: الحاسبة تتقسّم على '+n+' كاميرا'; }
+function stopAuto(){ if(TM){ clearInterval(TM); TM=null; } document.getElementById('auto').textContent=''; }
+async function start(){ stopAuto(); go.disabled=true; go.textContent='… يشغّل';
+  try{ const r=await fetch('/pick',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:L.filter(c=>c.on).map(c=>c.id)})}); if(r.ok){ location.href='/cameras'; return; } }catch(e){}
+  alert('ما انحفظ الاختيار. تأكد أن برنامج مِرصاد شغّال.'); show(); }
+function thumbs(){ const q=[...g.querySelectorAll('img')]; const next=()=>{ const im=q.shift(); if(!im) return; im.onload=next; im.onerror=()=>{ im.style.visibility='hidden'; next(); }; im.src=im.dataset.src; }; for(let i=0;i<3;i++) next(); }
+async function load(){ let j; try{ j=await (await fetch('/pick.json',{cache:'no-store'})).json(); }catch(e){ g.textContent='برنامج مِرصاد مو شغّال على هاي الحاسبة.'; return; }
+  L=j.cameras||[]; if(!L.length){ location.replace('/setup'); return; }
+  if(j.old_page) document.getElementById('old').hidden=false;
+  g.innerHTML=L.map((c,i)=>'<div class="c'+(c.on?' on':'')+'" data-i="'+i+'"><img alt="" data-src="/pick/thumb?id='+encodeURIComponent(c.id)+'"><i>✓</i><b>'+E(c.name)+'</b></div>').join(''); show(); thumbs();
+  // تشغيل البرنامج وحده (بعد إعادة تشغيل الحاسبة مثلاً): يكمل بآخر اختيار بعد 15 ثانية إذا ما أحد لمس شي، حتى المراقبة ما تبقى واگفة
+  if(/[?&]auto=1/.test(location.search) && j.chosen && L.some(c=>c.on)){ N=15; const a=document.getElementById('auto'); const f=()=>{ a.textContent='تبدي بآخر اختيار بعد '+N+' ث (اضغط أي كاميرا للتغيير)'; if(N--<=0) start(); }; f(); TM=setInterval(f,1000); } }
+g.onclick=ev=>{ const el=ev.target.closest('.c'); if(!el) return; stopAuto(); const c=L[el.dataset.i]; c.on=!c.on; el.classList.toggle('on',c.on); show(); };
+function setAll(v){ stopAuto(); L.forEach(c=>c.on=v); g.querySelectorAll('.c').forEach(el=>el.classList.toggle('on',v)); show(); }
+document.getElementById('all').onclick=()=>setAll(true); document.getElementById('none').onclick=()=>setAll(false); go.onclick=start;
+const hb=()=>fetch('/hb?wall=1',{cache:'no-store'}).catch(()=>{}); hb(); setInterval(hb,15000); load();
+</script></body></html>""").encode()
+
+
 def wall_page():
-    # جدار الكاميرات هو الواجهة الوحيدة للمراقبة: كل كاميرا بلاطة ثابتة بمكانها (بلا ترتيب ولا تقليب)، وبداخلها مِرصاد نفسه (البث الحي + المحرك)
-    # بإطار له عنوانه الخاص. الضغط على البلاطة يكبّرها بالحجم الكامل للكاميرا، والتنبيه يظهر على بلاطته مع أزراره
+    # جدار الكاميرات: كل كاميرا مختارة بلاطة ثابتة بمكانها بيها الفيديو فقط، وبداخلها مِرصاد نفسه (البث + المحرك) بإطار له عنوانه الخاص.
+    # لون إطار البلاطة هو اللي يحچي (أخضر طبيعي، أصفر ضمن المهلة، أحمر تنبيه)، وزر «التنبيهات» يعرض تنبيهات كل الكاميرات بقائمة وحدة بيها ✓ / ✗
     return ("""<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>مِرصاد · جدار الكاميرات</title>
 <style>*{box-sizing:border-box}html,body{height:100%;margin:0}body{background:#0b1020;color:#e8ecf5;font-family:"Segoe UI",Tahoma,Arial,sans-serif;display:flex;flex-direction:column;overflow:hidden}
-#top{display:flex;align-items:center;gap:8px;padding:6px 10px;background:#111a33;flex:none;font-size:14px}#top b{font-size:15px}#top .sp{flex:1}#sum{color:#9fb0d0;font-size:13px}
+#top{display:flex;align-items:center;gap:8px;padding:6px 10px;background:#111a33;flex:none;font-size:14px}#top b{font-size:15px}#top .sp{flex:1}#sum{color:#9fb0d0;font-size:13px}#lg{color:#9fb0d0;font-size:12.5px;white-space:nowrap}
 #top button,#top a{background:#1d2a4d;color:#e8ecf5;border:1px solid #2c3d6b;border-radius:8px;padding:5px 11px;font:inherit;font-size:13px;cursor:pointer;text-decoration:none;white-space:nowrap}#top button.on{background:#22c55e;color:#06142e;border-color:#22c55e}
 #top .cn{background:#ef4444;color:#fff;border-radius:99px;padding:0 7px;margin-inline-start:4px;font-weight:700}
 #main{flex:1;display:flex;min-height:0}#wall{flex:1;min-width:0;display:grid;gap:4px;padding:4px;background:#000}
-.t{position:relative;border:3px solid #5b6577;border-radius:8px;overflow:hidden;background:#000;min-width:0;min-height:0}.t iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#000}
+.t{position:relative;border:4px solid #5b6577;border-radius:8px;overflow:hidden;background:#000;min-width:0;min-height:0}.t iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#000}
 .t b{position:absolute;bottom:4px;right:6px;background:#000a;color:#fff;font-size:12.5px;border-radius:6px;padding:1px 8px;pointer-events:none;max-width:90%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .t i{position:absolute;top:4px;right:6px;background:#000b;color:#ffd166;font-size:12px;font-style:normal;border-radius:6px;padding:1px 8px;pointer-events:none;max-width:92%}.t i:empty{display:none}
 .t.a-green{border-color:#22c55e}.t.a-yellow{border-color:#f5c518}.t.a-red{border-color:#ef4444;animation:blink 1s infinite}@keyframes blink{50%{border-color:#7f1d1d}}
-.t.zoom{position:fixed;inset:0;z-index:20;border-radius:0;border-width:4px}.t.zoom b{font-size:15px}
-#side{width:300px;flex:none;background:#111a33;overflow:auto;padding:8px;display:none}#side.on{display:block}#side h2{font-size:14px;margin:2px 0 8px}
-.c{display:flex;gap:8px;align-items:center;padding:6px 0;border-top:1px solid #24345c;color:inherit;cursor:pointer;font-size:13px}.c img{width:84px;height:48px;object-fit:cover;border-radius:6px;flex:none}.c small{color:#9fb0d0}
-#empty{margin:auto;text-align:center;color:#9fb0d0;font-size:15px;line-height:2}#empty a{color:#7dd3fc}.small{font-size:12px;color:#9fb0d0;margin-top:10px}.small a{color:#7dd3fc}
+.t.zoom{position:fixed;inset:0;z-index:20;border-radius:0}.t.zoom b{font-size:15px}
+#side{width:340px;flex:none;background:#111a33;overflow:auto;padding:8px;display:none}#side.on{display:block}#side h2{font-size:14px;margin:2px 0 8px}
+.c{padding:8px 0;border-top:1px solid #24345c;font-size:13px}.c img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px;display:block;cursor:zoom-in;background:#000}.c b{display:block;margin-top:5px;font-size:13.5px}.c small{color:#9fb0d0}
+.bt{display:flex;gap:6px;margin-top:6px}.bt button{flex:1;border:0;border-radius:8px;padding:7px 4px;font:inherit;font-size:13px;font-weight:700;cursor:pointer}.bt .y{background:#22c55e;color:#06142e}.bt .n{background:#7f1d1d;color:#fff}.bt .o{background:#1d2a4d;color:#e8ecf5;border:1px solid #2c3d6b;font-weight:400}
+#vw{position:fixed;inset:0;z-index:40;background:#000d;display:none;align-items:center;justify-content:center;flex-direction:column;gap:10px;padding:14px}#vw.on{display:flex}#vw img{max-width:100%;max-height:calc(100% - 110px);border-radius:10px}#vw p{margin:0;font-size:15px;text-align:center}#vw .bt{width:min(560px,100%)}#vw .bt button{font-size:15px;padding:10px}
+#empty{margin:auto;text-align:center;color:#9fb0d0;font-size:15px;line-height:2}#empty a{color:#7dd3fc}
 </style></head><body>
-<div id="top"><b>مِرصاد · جدار الكاميرات</b><span id="sum">…</span><span class="sp"></span>
-<button id="snd" title="صوت التنبيه">🔈 الصوت</button><button id="cb">🔔 الحالات<span id="cn" class="cn" hidden></span></button><button id="fs">⛶ ملء الشاشة</button><a href="/setup">⚙ جهاز التسجيل والكاميرات</a><button id="pw" title="إيقاف المراقبة كلها">⏻</button></div>
-<div id="main"><div id="wall"></div><aside id="side"><h2>🔔 حالات كل الكاميرات (اليوم)</h2><div id="cs">…</div><div class="small"><a href="/app?set=1" target="mirsad_set">إعدادات متقدمة (تليكرام، الحساسية…)</a></div></aside></div>
+<div id="top"><b>مِرصاد</b><span id="sum">…</span><span id="lg">🟢 طبيعي · 🟡 ضمن المهلة · 🔴 تنبيه</span><span class="sp"></span>
+<a href="/pick" id="pk">▦ اختيار الكاميرات</a><button id="cb">🔔 التنبيهات<span id="cn" class="cn" hidden></span></button><button id="snd" title="صوت التنبيه">🔈 الصوت</button><button id="fs" title="ملء الشاشة">⛶</button><button id="pw" title="إيقاف المراقبة كلها">⏻</button></div>
+<div id="main"><div id="wall"></div><aside id="side"><h2>🔔 تنبيهات كل الكاميرات (اليوم)</h2><div id="cs">…</div></aside></div>
+<div id="vw"><img id="vi" alt=""><p id="vt"></p><div class="bt" id="vb"></div></div>
 <script>
 window.name='mirsad_wall';
-const W=document.getElementById('wall'), PORT=location.port, T={}; let CAMS=[], ZOOM=null, STOP=false, AC=null, RED={}, BEEP=0, Q=0;
+const W=document.getElementById('wall'), PORT=location.port, T={}; let CAMS=[], CASES=[], ZOOM=null, STOP=false, AC=null, RED={}, BEEP=0, Q=0, VIEW=null;
 const E=t=>String(t||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 // أول تشغيل بعد التحديث: اللي كان محفوظ بهذا المتصفح (العارضات المرسومة، الإعدادات، التعلّم) ينرفع للجسر مرة وحدة، وبعدها كل الكاميرات تشوفه
 async function seed(){ try{ const j=await (await fetch('/store.json',{cache:'no-store'})).json(); if(j.seeded) return; const d={};
@@ -721,31 +797,42 @@ function beep(){ try{ AC=AC||new (window.AudioContext||window.webkitAudioContext
 function sndShow(){ const ok=AC&&AC.state==='running'; const b=document.getElementById('snd'); b.classList.toggle('on',!!ok); b.textContent=ok?'🔊 الصوت شغّال':'🔈 فعّل الصوت'; }
 document.getElementById('snd').onclick=()=>{ beep(); if(AC&&AC.resume) AC.resume().then(sndShow); setTimeout(sndShow,300); };
 async function tick(){ if(STOP) return; let L; try{ L=(await (await fetch('/cameras.json',{cache:'no-store'})).json()).cameras||[]; }catch(e){ document.getElementById('sum').textContent='⚠ برنامج مِرصاد مو شغّال على هاي الحاسبة'; return; }
+  if(!L.length){ location.replace('/pick'); return; }   // ماكو كاميرات مختارة: نرجع لشاشة الاختيار
   CAMS=L; let ch=false;
   L.forEach(c=>{ let t=T[c.id];
     if(!t){ const el=document.createElement('div'); el.className='t a-off'; el.id='t_'+c.id; el.innerHTML='<iframe allow="autoplay; fullscreen; screen-wake-lock"></iframe><b></b><i></i>';
       t=T[c.id]={el,f:el.firstChild,host:c.host,t0:Date.now(),wait:300000}; W.appendChild(el); ch=true;
       Q=Math.max(Q,Date.now())+350; setTimeout(()=>{ if(T[c.id]===t){ t.t0=Date.now(); t.f.src=url(c); } },Q-Date.now()); }   // الكاميرات تنفتح وحدة ورا وحدة (كل ثلث ثانية) حتى ما تختنق الحاسبة بأول التشغيل
-    const a=c.alert||{st:'off'}; t.el.className='t a-'+a.st+(ZOOM===c.id?' zoom':''); t.el.querySelector('b').textContent=(a.st==='red'?'🔴 ':a.st==='yellow'?'🟡 ':'')+c.name;
-    t.el.querySelector('i').textContent=!c.ok?('● '+(c.hint||c.error||'يتصل بالكاميرا…')):c.slow?'⚠ الحاسبة ما تلحّگ على هاي الكاميرا':'';
+    const a=c.alert||{st:'off'}; t.el.className='t a-'+a.st+(ZOOM===c.id?' zoom':''); t.el.querySelector('b').textContent=c.name;
+    t.el.querySelector('i').textContent=!c.ok?('● '+(c.hint||c.error||'يتصل بالكاميرا…')):c.slow?'⚠ الحاسبة ما تلحّگ: قلّل عدد الكاميرات':'';
     if(a.st==='red'&&!RED[c.id]) BEEP=0; RED[c.id]=a.st==='red';
     // البث شغّال بس مِرصاد داخل البلاطة ما ينبض (علّگ أو ما اشتغل): نعيد تحميل هاي البلاطة وحدها
-    // (المهلة 5 دقايق وتتضاعف لحد 40 دقيقة: حاسبة بطيئة تحمّل 16 كاميرا ما ندخّلها بدوامة إعادة تحميل)
+    // (المهلة 5 دقايق وتتضاعف لحد 40 دقيقة: حاسبة بطيئة تحمّل كاميرات هواي ما ندخّلها بدوامة إعادة تحميل)
     if(c.ok && (c.hb==null||c.hb>120) && Date.now()-t.t0>t.wait){ t.t0=Date.now(); t.wait=Math.min(t.wait*2,2400000); t.f.src=url(c); } else if(c.hb!=null&&c.hb<60) t.wait=300000; });
   for(const k in T) if(!L.some(c=>c.id===k)){ T[k].el.remove(); delete T[k]; ch=true; if(ZOOM===k) ZOOM=null; }
-  let em=document.getElementById('empty'); if(!L.length){ if(!em){ em=document.createElement('div'); em.id='empty'; em.innerHTML='ما مضاف كاميرات بعد.<br><a href="/setup">⚙ اربط جهاز التسجيل واختار الكاميرات</a>'; W.appendChild(em); } } else if(em) em.remove();
-  if(ch) fit(); const ok=L.filter(c=>c.ok).length, red=L.filter(c=>(c.alert||{}).st==='red').length;
-  if(red && (!BEEP || (L.some(c=>(c.alert||{}).nag) && Date.now()-BEEP>30000))){ beep(); BEEP=Date.now(); }   // صوت عند كل تنبيه جديد، ويتكرر كل 30 ثانية لحد ما أحد يضغط «تم الاطلاع» أو يحسم التنبيه
-  const mon=L.filter(c=>(c.alert||{}).st&&c.alert.st!=='off').length, r=L.find(c=>c.source!=='file')||L[0];   // «تراقب» = المحرك داخل بلاطتها شغّال وينبض
-  document.getElementById('sum').textContent=L.length?(ok+' من '+L.length+' كاميرا تعمل · '+mon+' تراقب · جودة عالية'+(r?' ('+r.width+(r.fps?' · '+r.fps+' صورة/ث':' · كل صور الكاميرا')+')':'')+(red?' · 🔴 '+red+' تنبيه':'')):''; }
+  if(ch) fit(); const bad=L.filter(c=>!c.ok).length, red=L.filter(c=>(c.alert||{}).st==='red').length;
+  if(red && (!BEEP || (L.some(c=>(c.alert||{}).nag) && Date.now()-BEEP>30000))){ beep(); BEEP=Date.now(); }   // صوت عند كل تنبيه جديد، ويتكرر كل 30 ثانية لحد ما أحد يحسم التنبيه
+  const mon=L.filter(c=>(c.alert||{}).st&&c.alert.st!=='off').length;   // «تراقب» = المحرك داخل بلاطتها شغّال وينبض
+  document.getElementById('sum').textContent=L.length+' كاميرا · '+(mon===L.length?'كلها تراقب':mon+' تراقب')+(bad?' · ⚠ '+bad+' ما متصلة':'')+(red?' · 🔴 '+red+' تنبيه':''); }
 const KN={removal:'نقص',night:'نقص ليلي',weak:'نقص غير مؤكد',added:'إضافة',moved:'نقل',swap:'تبديل',tamper:'عبث بالكاميرا',conceal:'اشتباه إخفاء',blocked:'محجوب'};
 const SN={incident:['🔴','تنبيه مفتوح'],pending:['🟡','ضمن المهلة'],returned:['🟢','رجعت'],sold:['🟢','انباعت'],moved:['🟢','انتقلت'],resolved:['⚪','انحسمت'],info:['⚪','معلومة']};
+const tm=c=>new Date(c.t_start*1000).toLocaleTimeString('ar-IQ',{hour:'2-digit',minute:'2-digit'});
+const ttl=c=>((SN[c.status]||['⚪'])[0])+' '+(KN[c.kind]||c.kind)+' · '+(c.cam_name||c.cam);
+const sub=c=>(c.zone_name?c.zone_name+' · ':'')+tm(c)+' · '+((SN[c.status]||['',c.status])[1])+(c.truth?(c.truth==='false'?' · ✗ غلط':' · ✓ صحيح'):'');
+// أزرار الحكم تطلع للحالة اللي ما انحكمت وكاميرتها شغّالة بالجدار (الحكم يتنفذ داخل كاميرتها ويتعلم منه النظام)
+const btns=c=>(!c.truth&&T[c.cam]?'<button class="y" data-ok="1" data-id="'+E(c.id)+'">✓ صحيح</button><button class="n" data-ok="0" data-id="'+E(c.id)+'">✗ غلط</button>':'');
 async function cases(){ if(STOP) return; let L=[]; try{ L=(await (await fetch('/cases?days=1',{cache:'no-store'})).json()).cases||[]; }catch(e){ return; }
-  const o={incident:0,pending:1}; L.sort((a,b)=>((o[a.status]??2)-(o[b.status]??2))||b.t_start-a.t_start);
+  const o={incident:0,pending:1}; L.sort((a,b)=>((o[a.status]??2)-(o[b.status]??2))||b.t_start-a.t_start); CASES=L;
   const n=L.filter(c=>c.status==='incident').length, cn=document.getElementById('cn'); cn.hidden=!n; cn.textContent=n;
-  const cs=document.getElementById('cs'), h=L.length?L.slice(0,60).map(c=>{ const s=SN[c.status]||['⚪',c.status]; return '<div class="c" data-cam="'+E(c.cam)+'" data-id="'+E(c.id)+'">'+(c.img?'<img src="'+E(c.img)+'">':'')+'<span><b>'+s[0]+' '+E(KN[c.kind]||c.kind)+' · '+E(c.cam_name)+'</b><br><small>'+E(c.zone_name)+' · '+new Date(c.t_start*1000).toLocaleTimeString('ar-IQ',{hour:'2-digit',minute:'2-digit'})+' · '+s[1]+(c.truth?(c.truth==='false'?' · ✗ خطأ':' · ✓ صحيح'):'')+(c.resolved_by?' · '+E(c.resolved_by):'')+'</small></span></div>'; }).join(''):'ماكو حالات اليوم بعد.'; if(cs._h!==h){ cs._h=h; cs.innerHTML=h; } }   // ما ننعيد رسم القائمة إلا إذا تغيّرت (حتى الضغطة ما تضيع)
-// الضغط على حالة: تتكبّر كاميرتها وتنفتح تفاصيل الحالة داخلها (الصور، المقطع، ✓ صحيح / ✗ خطأ)
-document.getElementById('cs').onclick=ev=>{ const c=ev.target.closest('.c'); if(!c||!T[c.dataset.cam]) return; zoom(c.dataset.cam); post(c.dataset.cam,{mirsad:'open',id:c.dataset.id}); };
+  const cs=document.getElementById('cs'), h=L.length?L.slice(0,60).map(c=>'<div class="c" data-id="'+E(c.id)+'">'+(c.img?'<img src="'+E(c.img)+'" alt="">':'')+'<b>'+E(ttl(c))+'</b><small>'+E(sub(c))+'</small>'+(btns(c)?'<div class="bt">'+btns(c)+'</div>':'')+'</div>').join(''):'ماكو تنبيهات اليوم.';
+  if(cs._h!==h){ cs._h=h; cs.innerHTML=h; } if(VIEW) view(VIEW); }   // ما ننعيد رسم القائمة إلا إذا تغيّرت (حتى الضغطة ما تضيع)
+function view(id){ const c=CASES.find(x=>x.id===id), v=document.getElementById('vw'); VIEW=c?id:null; v.classList.toggle('on',!!c); if(!c) return;
+  const im=document.getElementById('vi'); if(im.getAttribute('src')!==c.img) im.src=c.img||''; document.getElementById('vt').textContent=ttl(c)+' — '+sub(c);
+  const h=btns(c)+(T[c.cam]?'<button class="o" data-cam="'+E(c.cam)+'">🎥 الكاميرا</button>':'')+'<button class="o" data-x="1">✕ إغلاق</button>', b=document.getElementById('vb'); if(b._h!==h){ b._h=h; b.innerHTML=h; } }
+function judge(id,ok){ const c=CASES.find(x=>x.id===id); if(!c||!T[c.cam]) return; post(c.cam,{mirsad:'teach',id,ok:!!ok}); c.truth=ok?'ok':'false'; document.getElementById('cs')._h=''; setTimeout(cases,1200); setTimeout(cases,4000); }
+document.getElementById('cs').onclick=ev=>{ const b=ev.target.closest('button[data-id]'); if(b){ judge(b.dataset.id,b.dataset.ok==='1'); b.parentNode.remove(); return; } const c=ev.target.closest('.c'); if(c) view(c.dataset.id); };
+document.getElementById('vw').onclick=ev=>{ const b=ev.target.closest('button'); if(!b){ if(ev.target.id==='vw') view(null); return; }
+  if(b.dataset.id){ judge(b.dataset.id,b.dataset.ok==='1'); view(null); } else if(b.dataset.cam){ view(null); zoom(b.dataset.cam); } else view(null); };
 document.getElementById('cb').onclick=()=>{ document.getElementById('side').classList.toggle('on'); fit(); cases(); };
 document.getElementById('fs').onclick=()=>{ document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen(); };
 function halt(msg){ STOP=true; ZOOM=null; for(const k in T){ T[k].el.remove(); delete T[k]; } W.style.gridTemplateColumns=W.style.gridTemplateRows=''; W.innerHTML='<div id="empty">'+msg+'</div>'; document.getElementById('sum').textContent='متوقفة'; }
@@ -756,7 +843,7 @@ if(BC){ BC.onmessage=ev=>{ if(ev.data&&ev.data.take&&ev.data.me!==ME&&!STOP) hal
 // رسائل من الكاميرات: طلب تكبير/رجوع، ورسائل مشتركة بين الكاميرات (ردود تليكرام) نوزعها على البقية
 window.addEventListener('message',ev=>{ if(!/^http:\\/\\/[a-z0-9-]+\\.localhost(:\\d+)?$/.test(ev.origin)) return; const id=Object.keys(T).find(k=>T[k].f.contentWindow===ev.source), m=ev.data||{}; if(!id) return;
   if(m.mirsad==='zoom') zoom(m.on?id:null); else if(m.mirsadBC) for(const k in T) if(k!==id) post(k,m); });
-window.addEventListener('keydown',ev=>{ if(ev.key==='Escape') zoom(null); }); window.addEventListener('resize',fit);
+window.addEventListener('keydown',ev=>{ if(ev.key==='Escape'){ if(VIEW) view(null); else zoom(null); } }); window.addEventListener('resize',fit);
 const hb=()=>{ if(!STOP) fetch('/hb?wall=1',{cache:'no-store'}).catch(()=>{}); };
 const wl=()=>{ try{ navigator.wakeLock&&document.visibilityState==='visible'&&navigator.wakeLock.request('screen').catch(()=>{}); }catch(e){} }; document.addEventListener('visibilitychange',wl); wl();
 (async()=>{ await seed(); hb(); setInterval(hb,15000); await tick(); setInterval(tick,2500); cases(); setInterval(cases,5000); sndShow(); })();
@@ -848,6 +935,18 @@ class H(BaseHTTPRequestHandler):
             except Exception: return self.plain(400)
             if isinstance(j.get('seed'), dict): return self.plain(200, {'ok': store_seed(j['seed']), 'v': STORE['v']})
             return self.plain(200, {'ok': True, 'v': store_put(str(j.get('src') or '')[:40], j.get('set') if isinstance(j.get('set'), dict) else {})})
+        if route == 'pick':   # اختيار كاميرات الجدار: ينحفظ ويشتغل فوراً (المختارة فقط تسحب بث)
+            n = int(self.headers.get('Content-Length', 0) or 0)
+            if n > 1024 * 1024 or not self.local_host(): self.rfile.read(n); return self.plain(403)
+            try:
+                ids = json.loads(self.rfile.read(n).decode('utf-8')).get('ids'); cfg = migrate(json.load(open(CFG_PATH, encoding='utf-8-sig')))
+                assert isinstance(ids, list)
+            except Exception: return self.plain(400)
+            cfg['wall'] = [c['id'] for c in cfg.get('cameras', []) if c['id'] in ids]
+            if [c.id for c in CAMS.values()] != cfg['wall'] or not isinstance(CFG.get('wall'), list):   # نفس الاختيار = ما نعيد تشغيل البث
+                json.dump(cfg, open(CFG_PATH, 'w', encoding='utf-8'), ensure_ascii=False, indent=2); load_cams(cfg); CFG.clear(); CFG.update(cfg)
+            WALLHB['t'] = time.time(); WALLHB['stop'] = False
+            return self.plain(200, {'ok': True, 'n': len(cfg['wall'])})
         if route == 'autostart':   # اختصار في مجلد «بدء التشغيل» بويندوز: يفتح مِرصاد وحده كل صباح
             self.rfile.read(int(self.headers.get('Content-Length', 0) or 0))
             ok = False
@@ -897,8 +996,10 @@ class H(BaseHTTPRequestHandler):
         base = dict(cfg, cameras=old.get('cameras', []))
         cams = [{'id': cam_id(base, k, int(ch)), 'name': nm.strip() or 'كاميرا %d' % int(ch), 'channel': int(ch), 'nvr': k} for nm, ch in zip(q.get('name', []), q.get('ch', [])) if ch.strip().isdigit()]
         cfg['cameras'] = keep + cams
+        was, had = set(wall_ids(old)), {c['id'] for c in old.get('cameras', [])}
+        cfg['wall'] = [c['id'] for c in cfg['cameras'] if c['id'] in was or c['id'] not in had]
         json.dump(cfg, open(CFG_PATH, 'w', encoding='utf-8'), ensure_ascii=False, indent=2)
-        load_cams(cfg)
+        load_cams(cfg); CFG.clear(); CFG.update(cfg)
         if 'json' in q: return self.jsend({'ok': True, 'first': cams[0]['id'] if cams else '', 'total': len(cfg['cameras']), 'nvrs': len(cfg['nvrs'])})
         self.head(200, 'text/html; charset=utf-8'); self.wfile.write(setup_page('✅ تم الحفظ. انتظر 10 ثواني ثم افتح «حالة الكاميرات» أو «فتح مِرصاد».'))
 
@@ -951,6 +1052,18 @@ class H(BaseHTTPRequestHandler):
             return
         if path == 'setup':
             self.head(200, 'text/html; charset=utf-8'); self.wfile.write(setup_page()); return
+        if path == 'pick':
+            self.head(200, 'text/html; charset=utf-8'); self.wfile.write(pick_page()); return
+        if path in ('pick.json', 'pick/thumb'):
+            cfg = {}
+            try: cfg = migrate(json.load(open(CFG_PATH, encoding='utf-8-sig')))
+            except Exception: pass
+            if path == 'pick.json':
+                on = wall_ids(cfg); app_file()
+                return self.jsend({'cameras': [{'id': c['id'], 'name': c.get('name', c['id']), 'on': c['id'] in on} for c in cfg.get('cameras', [])], 'chosen': isinstance(cfg.get('wall'), list), 'old_page': APP['old']})
+            cam = next((c for c in cfg.get('cameras', []) if c['id'] == (qs.get('id') or [''])[0]), None); jpg = thumb(cfg, cam) if cam else None
+            if not jpg: self.head(502, 'text/plain'); return
+            self.head(200, 'image/jpeg'); self.wfile.write(jpg); return
         if path == 'mp/ok.json':   # هل «ذكاء الصفحة» (MediaPipe ونماذجه) موجود مع البرنامج؟ إذا نعم الصفحة تحمّله من هنا ولا تحتاج إنترنت
             d = mp_dir(); miss = [f for f in MP_FILES if not (d and os.path.isfile(os.path.join(d, *f.split('/'))))]
             return self.jsend({'ok': not miss, 'missing': miss})
@@ -969,10 +1082,9 @@ class H(BaseHTTPRequestHandler):
                 if os.path.exists(fp):
                     self.head(200, 'text/html; charset=utf-8'); self.wfile.write(open(fp, 'rb').read()); return
         if path == 'app':   # مِرصاد نفسه من نفس الكمبيوتر (mirsad.html أو haris.html بجانب الجسر)
-            for fp in [os.path.join(HERE, f) for f in ('mirsad.html', 'haris.html')] + ([os.path.join(BUNDLE, 'haris.html')] if BUNDLE else []):
-                if os.path.exists(fp):
-                    # الصفحة تنعرض داخل إطار بجدار الكاميرات المحلي فقط، مو بأي موقع ثاني
-                    self.head(200, 'text/html; charset=utf-8', {'Content-Security-Policy': "frame-ancestors 'self' http://127.0.0.1:* http://localhost:*"}); self.wfile.write(open(fp, 'rb').read()); return
+            fp = app_file()
+            if fp:   # الصفحة تنعرض داخل إطار بجدار الكاميرات المحلي فقط، مو بأي موقع ثاني
+                self.head(200, 'text/html; charset=utf-8', {'Content-Security-Policy': "frame-ancestors 'self' http://127.0.0.1:* http://localhost:*"}); self.wfile.write(open(fp, 'rb').read()); return
             self.head(404, 'text/plain; charset=utf-8'); self.wfile.write('ضع mirsad.html بجانب الجسر'.encode()); return
         if path == 'vid/status':   # هل نموذج الفيديو المدرَّب جاهز على هذه الحاسبة؟
             ok = vid_load(); return self.jsend({'ok': ok, 'th': (VID['head'] or {}).get('th', 0.5) if ok else None, 'error': VID['err']})
@@ -1074,6 +1186,18 @@ def find_private():
 # وبعد إعادة تشغيل الحاسبة ينفتح الجدار وحده وكل الكاميرات وياه. وويندوز ما ينام طول ما البرنامج شغّال.
 WATCH, WATCH_LOCK, T0, ALERT, CFG = {}, threading.Lock(), time.time(), {}, {}
 WALLHB = {'t': time.time(), 'stop': False}
+UI_VER, UI_RE, APP = 3, re.compile(rb'<meta name="mirsad-ui" content="(\d+)"'), {'fp': '', 'old': False}
+def ui_ver(fp):
+    try:
+        m = UI_RE.search(open(fp, 'rb').read(4096)); return int(m.group(1)) if m else 0
+    except Exception: return -1
+def app_file():
+    """الصفحة اللي تنعرض داخل البلاطات: نسخة الشركة (mirsad.html) إذا كانت من إصدار هذا البرنامج، وإلا الصفحة المبنية داخل البرنامج نفسه.
+    ملف شركة قديم ما ينعرض (واجهته قديمة وما تعرف الجدار)؛ بس نگول للمستخدم ينزّل المجلد الجديد حتى يرجع الحكم الذكي."""
+    c = [os.path.join(HERE, f) for f in ('mirsad.html', 'haris.html')] + ([os.path.join(BUNDLE, 'haris.html')] if BUNDLE else [])
+    c = [fp for fp in c if os.path.exists(fp)]; ok = [fp for fp in c if ui_ver(fp) >= UI_VER]
+    APP['old'] = bool(c) and os.path.basename(c[0]) == 'mirsad.html' and (not ok or ok[0] != c[0])
+    APP['fp'] = (ok or c or [''])[0]; return APP['fp']
 LOCAL_ORIGIN = re.compile(r'http://(127\.0\.0\.1|localhost|[a-z0-9-]+\.localhost)(:\d+)?')
 LOCAL_HOST = re.compile(r'(127\.0\.0\.1|localhost|[a-z0-9-]+\.localhost|\[::1\])(:\d+)?')
 # ----- التخزين المشترك: إعدادات مِرصاد وعارضاته وتعلّمه تنحفظ هنا (store.json يمّ البرنامج) وتتوزع على كل إطارات الكاميرات -----
@@ -1134,7 +1258,7 @@ def watchdog(port, grace=int(os.environ.get('MIRSAD_WD_GRACE', 200))):
     tick, start = int(os.environ.get('MIRSAD_WD_TICK', 30)), int(os.environ.get('MIRSAD_WD_START', 120))
     while True:
         time.sleep(tick)
-        if time.time() - T0 < start or not CAMS or WALLHB['stop']: continue
+        if time.time() - T0 < start or not CAMS or WALLHB['stop']: continue   # ماكو كاميرات مختارة = شاشة الاختيار تنتظر المستخدم
         if time.time() - WALLHB['t'] > grace:
             print('الحارس: جدار الكاميرات مسدود أو واگف، أفتحه من جديد', flush=True)
             WALLHB['t'] = time.time()   # مهلة قبل المحاولة الجاية
@@ -1172,7 +1296,7 @@ def main():
     store_load(); threading.Thread(target=store_saver, daemon=True).start()
     keep_awake(); threading.Thread(target=watchdog, args=(port,), daemon=True).start()
     if BUNDLE or '--open' in sys.argv:   # ملف exe: يفتح جدار الكاميرات وحده (هو الواجهة ومنه تشتغل كل الكاميرات)، وإذا ماكو كاميرات يفتح الإعداد
-        threading.Timer(1.5, lambda: webbrowser.open('http://127.0.0.1:%d/%s' % (port, 'cameras' if CAMS else 'setup'))).start()
+        threading.Timer(1.5, lambda: webbrowser.open('http://127.0.0.1:%d/%s' % (port, 'pick?auto=1' if cfg.get('cameras') else 'setup'))).start()
     srv.serve_forever()
 
 

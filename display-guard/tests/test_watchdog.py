@@ -26,8 +26,9 @@ try:
     get('/hb?wall=1'); get('/hb?wall=stop', post=True); n = opened(); time.sleep(7); res['stopped'] = opened() == n   # ⏻ باليد: يبقى موقّف
     get('/hb?wall=1'); time.sleep(7); res['resumed'] = opened() > n   # رجع انفتح الجدار ثم سكت: الحراسة ترجع
     json.dump(['t'], open(os.path.join(d, 'tabs.json'), 'w'))      # ملف تبويبات من إصدار قديم: ما ينقرا
-    br.terminate(); br.wait(); n = opened(); c = opened('#cam-')
-    br = start('--open'); wait_up(); time.sleep(3); res['reboot'] = opened() > n and opened('#cam-') == c
+    br.terminate(); br.wait(); n = opened('/pick?auto=1'); c = opened('#cam-')
+    # بدء البرنامج يفتح شاشة اختيار الكاميرات (تكمل وحدها بآخر اختيار بعد 15 ث)، مو تبويبات كاميرات
+    br = start('--open'); wait_up(); time.sleep(3); res['reboot'] = opened('/pick?auto=1') > n and opened('#cam-') == c
 finally:
     br.terminate()
 ok = all(res.values()); print('PASS' if ok else 'FAIL', 'bridge watchdog', res); sys.exit(0 if ok else 1)

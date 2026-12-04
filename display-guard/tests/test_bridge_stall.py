@@ -30,10 +30,15 @@ c = mb.Cam(NV, CAMJ('hi')); cmd = c.cmd(); time.sleep(34); st = c.status(); c.st
 check('always the main stream; one or two cameras get 1920 wide and every camera frame, hardware decoding when available',
       st['quality'] == 'high' and not st['slow'] and st['ok'] and 'Channels/101' in c.src and st['fps'] == 0 and st['width'] == 1920 and 'nobuffer' not in cmd and '-hwaccel' in cmd and any(a == "scale='min(1920,iw)':-2" for a in cmd) and 'passthrough' in cmd,
       {'slow': st['slow'], 'fps': st['fps'], 'width': st['width']})
-MANY = lambda n: dict(NV, cameras=[CAMJ('m%d' % i) for i in range(n)])
+MANY = lambda n: dict(NV, cameras=[CAMJ('m%d' % i) for i in range(n)], wall=['m%d' % i for i in range(n)])   # الحصة تتبع عدد الكاميرات المختارة للجدار
 c4 = mb.Cam(MANY(4), CAMJ('m0')); c9 = mb.Cam(MANY(9), CAMJ('m0')); s4, s9, k9 = c4.status(), c9.status(), c9.cmd(); c4.stop(); c9.stop()
 check('share per camera follows the number of cameras: 3-4 = 1920 at 20 fps, more = 1280 at 15 fps (still the main stream)',
       (s4['fps'], s4['width']) == (20, 1920) and (s9['fps'], s9['width']) == (15, 1280) and 'Channels/101' in c9.src and any("fps=15,scale='min(1280,iw)':-2" == a for a in k9), {'four': [s4['fps'], s4['width']], 'nine': [s9['fps'], s9['width']]})
+# (طلب المستخدم: «أريد أتحكم بالعدد والكاميرات اللي أختارهن قبل الجدار») المختارة فقط تشتغل وتاخذ حصة عددها؛ وإعداد قديم بكاميرات هواي وبلا اختيار = ولا وحدة لحد ما يختار
+mb.load_cams(dict(MANY(9), wall=['m3', 'm1'])); ids = list(mb.CAMS); p = mb.CAMS['m1'].status(); mb.load_cams({'cameras': []})
+nowall = lambda n: mb.wall_ids(dict(NV, cameras=[CAMJ('m%d' % i) for i in range(n)]))
+check('only the cameras picked for the wall run, with the share of their count (2 of 9 = 1920 wide, every frame); many cameras and no choice yet = none run',
+      ids == ['m1', 'm3'] and (p['fps'], p['width']) == (0, 1920) and nowall(9) == [] and len(nowall(3)) == 3 and not mb.CAMS, {'ids': ids, 'share': [p['fps'], p['width']], 'nowall9': nowall(9)})
 os.environ['FAKE_MODE'] = 'slow'
 c = mb.Cam(NV, CAMJ('slow')); time.sleep(40); st = c.status(); n1 = c.n; time.sleep(4); n2 = c.n; r = c.restarts; c.stop()
 check('PC cannot keep up: a warning only, the camera stays on the main stream and is not restarted',

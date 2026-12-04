@@ -33,7 +33,13 @@ async def main():
             await ctx.route(lambda u: 'jsdelivr' in u or 'googleapis' in u, lambda r: r.abort())   # بلا تحميل ذكاء من الشبكة: 9 نسخ منه بلا كرت شاشة تخنق حاسبة الاختبار
             old = await ctx.new_page(); await old.goto(U + '/setup')   # «قبل التحديث»: عارضة مرسومة وإعدادات محفوظة بتخزين العنوان القديم
             await old.evaluate("() => { localStorage.setItem('haris_zones_c0', JSON.stringify([{ id: 'zold', name: 'عارضة قديمة', section: '', x: .1, y: .1, w: .8, h: .8 }])); localStorage.setItem('haris_cfg', JSON.stringify({ site: 'فرع الاختبار' })); }"); await old.close()
-            wall = await ctx.new_page(); wall.on('pageerror', lambda e: errs.append(str(e))); await wall.goto(U + '/cameras')
+            wall = await ctx.new_page(); wall.on('pageerror', lambda e: errs.append(str(e)))
+            # شاشة الاختيار قبل الجدار: 9 كاميرات بصورها المصغّرة، ولا وحدة تسحب بث لحد ما المستخدم يختار ويضغط «ابدأ»
+            await wall.goto(U + '/pick'); await wall.wait_for_selector('#g .c')
+            res['pick_list'] = await wall.evaluate("document.querySelectorAll('#g .c').length === %d && !document.querySelector('#g .c.on') && document.getElementById('go').disabled" % N) and cams() == []
+            res['pick_thumbs'] = bool(await until(lambda: wall.evaluate("[...document.querySelectorAll('#g img')].every(i => i.naturalWidth > 0)"), 40, 0.5))
+            await wall.click('#all'); res['pick_count'] = '(%d)' % N in await wall.inner_text('#go')
+            await wall.click('#go'); await wall.wait_for_url('**/cameras'); res['pick_saved'] = json.load(open(os.path.join(d, 'cameras.json')))['wall'] == ['c%d' % i for i in range(N)]
             fr = lambda i: next(f for f in wall.frames if f.url.endswith('#cam-c%d' % i))
             async def all_run():
                 if len(wall.frames) < N + 1: return False
@@ -53,14 +59,16 @@ async def main():
             await fr(7).evaluate("() => { const e = { id: 'w1', cam: CAM_ID, zone: S.zones[0].id, kind: 'removal', status: 'incident', t_start: now(), box: { x: .2, y: .2, w: .1, h: .1 } }; S.events.unshift(e); putEvent(e); }")
             cls = lambda i: wall.evaluate("document.getElementById('t_c%d').className" % i)
             res['red'] = bool(await until(lambda: wall.evaluate("document.getElementById('t_c7').classList.contains('a-red') && document.querySelectorAll('.t.a-red').length === 1"), 12))
-            await wall.click('#cb'); res['wall_case'] = bool(await until(lambda: wall.evaluate("!!document.querySelector('#cs .c[data-id=w1]')"), 12))
-            await wall.click('#cs .c[data-id=w1]')   # الحالة تكبّر كاميرتها وتفتح تفاصيلها
-            res['case_opens'] = bool(await until(lambda: fr(7).evaluate("ZOOMED && S.tab === 'ev' && !!document.getElementById('ev_w1')"), 6, 0.25)) and 'zoom' in await cls(7)
-            await fr(7).click('#wback'); res['back_to_live'] = await fr(7).evaluate("S.tab === 'mon' && !!$('#live')")   # ✕ رجوع للكاميرا
+            # البلاطة فيديو فقط: شريط التنبيه ما يطلع فوگ الكاميرا (الإطار الأحمر هو اللي يحچي)، والتنبيه بقائمة وحدة لكل الكاميرات وبيه ✓ / ✗
+            res['tile_clean'] = await fr(7).evaluate("[...document.querySelectorAll('.alertbar, .toast, header, nav.tabs')].every(e => getComputedStyle(e).display === 'none')")
+            await wall.click('#cb'); res['wall_case'] = bool(await until(lambda: wall.evaluate("document.querySelectorAll('#cs .c[data-id=w1] .bt button').length === 2"), 12))
+            await wall.click('#cs .c[data-id=w1] b')   # الضغط على التنبيه يكبّر صورته، ومنه «🎥 الكاميرا» يكبّر كاميرته
+            res['case_opens'] = await wall.evaluate("document.getElementById('vw').classList.contains('on')")
+            await wall.click('#vb button[data-cam]'); res['case_opens'] = res['case_opens'] and bool(await until(lambda: fr(7).evaluate("ZOOMED && S.tab === 'mon'"), 6, 0.25)) and 'zoom' in await cls(7)
             res['full_size'] = bool(await until(lambda: fr(7).evaluate("!!(S.fullImg && S.fullImg.naturalWidth) && liveImg() === S.fullImg"), 15)) and [c['full'] for c in cams()] == [i == 7 for i in range(N)]
             await fr(7).click('.wbar button >> nth=0')   # ✕ رجوع للجدار
             res['unzoom'] = bool(await until(lambda: wall.evaluate("!document.querySelector('.t.zoom')"), 5, 0.25)) and not await fr(7).evaluate("ZOOMED || S.fullImg")
-            await fr(7).evaluate("teach('w1', true)")
+            await wall.click('#cs .c[data-id=w1] button[data-ok="1"]')   # ✓ صحيح من قائمة الجدار: الحكم يتنفذ داخل كاميرتها
             res['after_ok'] = bool(await until(lambda: wall.evaluate("document.getElementById('t_c7').classList.contains('a-green')"), 12))
             res['resolved'] = await fr(7).evaluate("S.events.find(e => e.id === 'w1').resolution")
             await wall.wait_for_timeout(1500); f = glob.glob(os.path.join(d, 'نسخة مرصاد', '*', 'case_w1.json'))
@@ -89,9 +97,12 @@ async def main():
     d2 = tempfile.mkdtemp(); shutil.copy(os.path.join(ROOT, 'bridge', 'mirsad_bridge.py'), d2); shutil.copy(os.path.join(ROOT, 'haris.html'), d2); P2 = PORT + 1; U2 = 'http://127.0.0.1:%d' % P2
     json.dump({'port': P2, 'fps': 6, 'width': 1920, 'cameras': [{'id': 'a', 'name': 'الأولى', 'file': still}, {'id': 'b', 'name': 'الثانية', 'file': still}]}, open(os.path.join(d2, 'cameras.json'), 'w'))
     json.dump({'seeded': True, 'd': {'haris_cfg': json.dumps({'site': 'فرع الذاكرة'}), 'haris_zones_a': json.dumps([{'id': 'zm', 'name': 'عارضة من الجسر', 'section': '', 'x': .1, 'y': .1, 'w': .8, 'h': .8}])}}, open(os.path.join(d2, 'store.json'), 'w'))
+    # (ميداني: البلاطات عرضت الواجهة القديمة كاملة) ملف mirsad.html قديم يمّ البرنامج ما ينعرض: الصفحة تجي من إصدار البرنامج نفسه، وشاشة الاختيار تنبّه
+    open(os.path.join(d2, 'mirsad.html'), 'w', encoding='utf-8').write('<!doctype html><meta charset="utf-8"><title>old</title><body>واجهة قديمة</body>')
     br = subprocess.Popen([sys.executable, os.path.join(d2, 'mirsad_bridge.py'), os.path.join(d2, 'cameras.json')], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         time.sleep(1.5)
+        res['old_page'] = b'name="mirsad-ui"' in urllib.request.urlopen(U2 + '/app').read(4096) and json.load(urllib.request.urlopen(U2 + '/pick.json'))['old_page'] is True
         async with async_playwright() as p:
             b = await (p.chromium.launch(executable_path=os.environ['CHROME']) if os.environ.get('CHROME') else p.chromium.launch()); ctx = await b.new_context(viewport={'width': 1600, 'height': 900}); errs2 = []
             await ctx.route(lambda u: 'jsdelivr' in u or 'googleapis' in u, lambda r: r.abort())
@@ -106,8 +117,15 @@ async def main():
             res['no_storage'] = await fa('a').evaluate("!!SHARE.mem && S.cfg.site === 'فرع الذاكرة' && S.zones.length === 1 && S.zones[0].name === 'عارضة من الجسر'")
             await fa('b').evaluate("() => { S.cfg.site = 'فرع بلا تخزين'; saveCfg(); }")
             res['no_storage_sync'] = bool(await until(lambda: fa('a').evaluate("S.cfg.site === 'فرع بلا تخزين'"), 6, 0.25))
-            res['few_green'] = bool(await until(lambda: wall.evaluate("document.querySelectorAll('.t.a-green').length === 2 && /2 تراقب/.test(document.getElementById('sum').textContent)"), 40, 1))
+            res['few_green'] = bool(await until(lambda: wall.evaluate("document.querySelectorAll('.t.a-green').length === 2 && /2 كاميرا · كلها تراقب/.test(document.getElementById('sum').textContent)"), 40, 1))
             await wall.wait_for_timeout(3500); res['no_storage_file'] = json.loads(json.load(open(os.path.join(d2, 'store.json'), encoding='utf-8'))['d']['haris_cfg'])['site'] == 'فرع بلا تخزين'
+            # تغيير الاختيار: من الجدار لشاشة الاختيار، نشيل كاميرا ← الجدار بكاميرا وحدة والثانية ينطفي بثها. وبدء البرنامج (auto=1) يكمل وحده بآخر اختيار
+            await wall.click('#pk'); await wall.wait_for_selector('#g .c'); res['pick_keeps'] = await wall.evaluate("document.querySelectorAll('#g .c.on').length === 2")
+            await wall.click('#g .c >> nth=1'); await wall.click('#go'); await wall.wait_for_url('**/cameras')
+            res['pick_one'] = bool(await until(lambda: wall.evaluate("document.querySelectorAll('.t').length === 1 && !!document.getElementById('t_a')"), 10, 0.5)) and [c['id'] for c in json.load(urllib.request.urlopen(U2 + '/cameras.json'))['cameras']] == ['a']
+            await wall.goto(U2 + '/pick?auto=1'); res['auto_note'] = bool(await until(lambda: wall.evaluate("/بعد \\d+ ث/.test(document.getElementById('auto').textContent)"), 5, 0.25))
+            try: await wall.wait_for_url('**/cameras', timeout=25000); res['auto_start'] = True
+            except Exception: res['auto_start'] = False
             res['no_errors2'] = not errs2; errs += errs2
             await b.close()
     finally: br.terminate()
