@@ -761,7 +761,7 @@ def wall_page():
     return ("""<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>مِرصاد · جدار الكاميرات</title>
 <style>*{box-sizing:border-box}html,body{height:100%;margin:0}body{background:#0b1020;color:#e8ecf5;font-family:"Segoe UI",Tahoma,Arial,sans-serif;display:flex;flex-direction:column;overflow:hidden}
 #top{display:flex;align-items:center;gap:8px;padding:6px 10px;background:#111a33;flex:none;font-size:14px}#top b{font-size:15px}#top .sp{flex:1}#sum{color:#9fb0d0;font-size:13px}#lg{color:#9fb0d0;font-size:12.5px;white-space:nowrap}
-#top button,#top a{background:#1d2a4d;color:#e8ecf5;border:1px solid #2c3d6b;border-radius:8px;padding:5px 11px;font:inherit;font-size:13px;cursor:pointer;text-decoration:none;white-space:nowrap}#top button.on{background:#22c55e;color:#06142e;border-color:#22c55e}
+#top button,#top a{background:#1d2a4d;color:#e8ecf5;border:1px solid #2c3d6b;border-radius:8px;padding:5px 11px;font:inherit;font-size:13px;cursor:pointer;text-decoration:none;white-space:nowrap}#top button.on{background:#22c55e;color:#06142e;border-color:#22c55e}#top button.amb{background:#f5c518;color:#06142e;border-color:#f5c518;font-weight:700}
 #top .cn{background:#ef4444;color:#fff;border-radius:99px;padding:0 7px;margin-inline-start:4px;font-weight:700}
 #main{flex:1;display:flex;min-height:0}#wall{flex:1;min-width:0;display:grid;gap:4px;padding:4px;background:#000}
 .t{position:relative;border:4px solid #5b6577;border-radius:8px;overflow:hidden;background:#000;min-width:0;min-height:0}.t iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#000}
@@ -776,7 +776,7 @@ def wall_page():
 #empty{margin:auto;text-align:center;color:#9fb0d0;font-size:15px;line-height:2}#empty a{color:#7dd3fc}
 </style></head><body>
 <div id="top"><b>مِرصاد</b><span id="sum">…</span><span id="lg">🟢 طبيعي · 🟡 ضمن المهلة · 🔴 تنبيه</span><span class="sp"></span>
-<a href="/pick" id="pk">▦ اختيار الكاميرات</a><button id="cb">🔔 التنبيهات<span id="cn" class="cn" hidden></span></button><button id="snd" title="صوت التنبيه">🔈 الصوت</button><button id="fs" title="ملء الشاشة">⛶</button><button id="pw" title="إيقاف المراقبة كلها">⏻</button></div>
+<button id="tst" title="وضع الاختبار السريع: التنبيه يطلع بعد 10 ثواني بدل المهلة الطويلة، حتى تصير حالات أكثر وتصححها. اضغط للتبديل">…</button><a href="/pick" id="pk">▦ اختيار الكاميرات</a><button id="cb">🔔 التنبيهات<span id="cn" class="cn" hidden></span></button><button id="snd" title="صوت التنبيه">🔈 الصوت</button><button id="fs" title="ملء الشاشة">⛶</button><button id="pw" title="إيقاف المراقبة كلها">⏻</button></div>
 <div id="main"><div id="wall"></div><aside id="side"><h2>🔔 تنبيهات كل الكاميرات (اليوم)</h2><div id="cs">…</div></aside></div>
 <div id="vw"><img id="vi" alt=""><p id="vt"></p><div class="bt" id="vb"></div></div>
 <script>
@@ -788,6 +788,13 @@ async function seed(){ try{ const j=await (await fetch('/store.json',{cache:'no-
     for(let i=0;i<localStorage.length;i++){ const k=localStorage.key(i); if(/^(haris_|mirsad_)[\\w-]{0,80}$/.test(k)) d[k]=localStorage.getItem(k); }
     await fetch('/store',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({seed:d})}); }catch(e){} }
 function url(c){ return 'http://'+c.host+':'+PORT+'/app?wall=1&r='+Date.now()+'#cam-'+c.id; }
+// وضع الاختبار السريع (مهلة 10 ثواني) من الجدار: ينكتب بالإعدادات المشتركة فيوصل لكل الكاميرات فوراً. (طلب المستخدم: «رجّع النظام على الـ10 ثواني حتى تصير حالات أكثر ونصححها»)
+// أول مرة يتفعّل وحده، وبعدها يبقى على اختيار المستخدم
+let CFG={};
+async function cfgLoad(){ try{ const j=await (await fetch('/store.json',{cache:'no-store'})).json(); try{ CFG=JSON.parse(j.d.haris_cfg||'{}')||{}; }catch(e){ CFG={}; } tstShow(); return j; }catch(e){ return null; } }
+async function cfgSet(o,extra){ if(!await cfgLoad()) return; Object.assign(CFG,o); try{ await fetch('/store',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({src:'wall',set:Object.assign({haris_cfg:JSON.stringify(CFG)},extra||{})})}); }catch(e){} tstShow(); }
+function tstShow(){ const b=document.getElementById('tst'), on=!!CFG.test; b.classList.toggle('amb',on); b.textContent=on?'⚡ اختبار: مهلة '+(CFG.testSec||10)+' ث':'⏱ المهلة '+(CFG.grace||20)+' د'; }
+document.getElementById('tst').onclick=()=>cfgSet({test:!CFG.test,testSec:10});
 function fit(){ const n=W.querySelectorAll('.t').length; if(!n) return; const w=W.clientWidth, h=W.clientHeight; let best=1, bs=0;
   for(let c=1;c<=n;c++){ const tw=Math.min(w/c,(h/Math.ceil(n/c))*16/9); if(tw>bs+0.5){ bs=tw; best=c; } }
   W.style.gridTemplateColumns='repeat('+best+',1fr)'; W.style.gridTemplateRows='repeat('+Math.ceil(n/best)+',1fr)'; }
@@ -846,7 +853,7 @@ window.addEventListener('message',ev=>{ if(!/^http:\\/\\/[a-z0-9-]+\\.localhost(
 window.addEventListener('keydown',ev=>{ if(ev.key==='Escape'){ if(VIEW) view(null); else zoom(null); } }); window.addEventListener('resize',fit);
 const hb=()=>{ if(!STOP) fetch('/hb?wall=1',{cache:'no-store'}).catch(()=>{}); };
 const wl=()=>{ try{ navigator.wakeLock&&document.visibilityState==='visible'&&navigator.wakeLock.request('screen').catch(()=>{}); }catch(e){} }; document.addEventListener('visibilitychange',wl); wl();
-(async()=>{ await seed(); hb(); setInterval(hb,15000); await tick(); setInterval(tick,2500); cases(); setInterval(cases,5000); sndShow(); })();
+(async()=>{ await seed(); const j0=await cfgLoad(); if(j0&&!j0.d.mirsad_test10) await cfgSet({test:true,testSec:10},{mirsad_test10:'1'}); setInterval(cfgLoad,20000); hb(); setInterval(hb,15000); await tick(); setInterval(tick,2500); cases(); setInterval(cases,5000); sndShow(); })();
 </script></body></html>""").encode()
 
 

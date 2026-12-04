@@ -119,6 +119,10 @@ async def main():
             res['no_storage_sync'] = bool(await until(lambda: fa('a').evaluate("S.cfg.site === 'فرع بلا تخزين'"), 6, 0.25))
             res['few_green'] = bool(await until(lambda: wall.evaluate("document.querySelectorAll('.t.a-green').length === 2 && /2 كاميرا · كلها تراقب/.test(document.getElementById('sum').textContent)"), 40, 1))
             await wall.wait_for_timeout(3500); res['no_storage_file'] = json.loads(json.load(open(os.path.join(d2, 'store.json'), encoding='utf-8'))['d']['haris_cfg'])['site'] == 'فرع بلا تخزين'
+            # وضع الاختبار السريع (مهلة 10 ث) يتفعّل من الجدار أول مرة ويوصل لكل الكاميرات، وزر الجدار يطفيه ويشغّله
+            res['test10'] = bool(await until(lambda: fa('a').evaluate("isTest() && fmtGrace() === '10 ثانية'"), 8, 0.25)) and await fa('b').evaluate("isTest()") and '10' in await wall.inner_text('#tst')
+            await wall.click('#tst'); res['test_off'] = bool(await until(lambda: fa('b').evaluate("!isTest() && fmtGrace() === '20 دقيقة'"), 8, 0.25)) and 'المهلة' in await wall.inner_text('#tst')
+            await wall.click('#tst'); res['test_on'] = bool(await until(lambda: fa('a').evaluate("isTest()"), 8, 0.25))
             # تغيير الاختيار: من الجدار لشاشة الاختيار، نشيل كاميرا ← الجدار بكاميرا وحدة والثانية ينطفي بثها. وبدء البرنامج (auto=1) يكمل وحده بآخر اختيار
             await wall.click('#pk'); await wall.wait_for_selector('#g .c'); res['pick_keeps'] = await wall.evaluate("document.querySelectorAll('#g .c.on').length === 2")
             await wall.click('#g .c >> nth=1'); await wall.click('#go'); await wall.wait_for_url('**/cameras')
