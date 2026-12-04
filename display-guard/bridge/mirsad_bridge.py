@@ -216,20 +216,23 @@ def cam_host(cid): return 'k%s.localhost' % hashlib.md5(cid.encode('utf-8')).hex
 
 
 def jpegs(stream):
-    """صور JPEG كاملة من مخرج ffmpeg، بلا إعادة مسح للي انمسح (صور الحجم الكامل كبيرة)"""
-    buf, pos = b'', 0
+    """صور JPEG كاملة من مخرج ffmpeg. المخزن bytearray ينمدّ بمكانه: القديم (bytes += chunk) كان ينسخ الصورة كلها مع كل قطعة توصل،
+    وأنبوب ويندوز ينطي قطع صغيرة (4 كيلو)، فصورة التكبير (3 ميغا) كانت تاخذ 99 ملي ثانية للصورة والقفل العام ماخوذ: كل الكاميرات تتأخر،
+    ffmpeg ينحبس، وجهاز التسجيل يرمي بيانات (صورة مكسورة وفصلات). مقيوس: 99 → 5 ملي ثانية."""
+    buf, pos = bytearray(), 0
     while True:
-        chunk = stream.read1(262144)   # ما هو متاح الآن (read كان ينتظر الحجم كاملاً: تأخير حتى صورة كاملة)
+        chunk = stream.read1(1 << 20)   # ما هو متاح الآن (read كان ينتظر الحجم كاملاً: تأخير حتى صورة كاملة)
         if not chunk: return
         buf += chunk
         while True:
             a = buf.find(SOI)
-            if a < 0: buf, pos = buf[-1:], 0; break
-            b = buf.find(EOI, max(a + 2, pos))
-            if b < 0: pos = max(a + 2, len(buf) - 1); break
-            jpg, buf, pos = buf[a:b + 2], buf[b + 2:], 0
+            if a < 0: del buf[:-1]; pos = 0; break
+            if a: del buf[:a]; pos = max(0, pos - a)
+            b = buf.find(EOI, max(2, pos))
+            if b < 0: pos = max(2, len(buf) - 1); break
+            jpg = bytes(buf[:b + 2]); del buf[:b + 2]; pos = 0
             yield jpg
-        if len(buf) > 16_000_000: buf, pos = b'', 0
+        if len(buf) > 16_000_000: buf.clear(); pos = 0
 
 
 class Full:
@@ -615,6 +618,58 @@ def lag_loop():
     while True:
         t = time.time(); time.sleep(0.5); d = time.time() - t - 0.5
         if d > 1.5: LAG['n'] += 1; LAG['max'] = max(LAG['max'], d); cam_log('الجسر تأخر %.1f ث (الحاسبة مضغوطة)' % d)
+LOAD = {'sys': None, 'ff': 0.0, 'bridge': 0.0, 'gpu': None, 'temp': None, 'vram': None, 'cores': os.cpu_count() or 1}
+def _ft(x): return ((x.dwHighDateTime << 32) | x.dwLowDateTime) / 1e7
+def sys_times():
+    """(وقت الخمول، الوقت الكلي) لكل الأنوية بالثواني"""
+    if os.name == 'nt':
+        import ctypes; from ctypes import wintypes
+        i, k, u = wintypes.FILETIME(), wintypes.FILETIME(), wintypes.FILETIME()
+        if not ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(i), ctypes.byref(k), ctypes.byref(u)): return None
+        return _ft(i), _ft(k) + _ft(u)
+    v = [int(x) for x in open('/proc/stat').readline().split()[1:9]]; hz = os.sysconf('SC_CLK_TCK')
+    return (v[3] + v[4]) / hz, sum(v) / hz
+def proc_cpu(p):
+    """ثواني المعالج اللي أخذتها عملية ffmpeg لحد هسة"""
+    if os.name == 'nt':
+        import ctypes; from ctypes import wintypes
+        c, e, k, u = wintypes.FILETIME(), wintypes.FILETIME(), wintypes.FILETIME(), wintypes.FILETIME()
+        if not ctypes.windll.kernel32.GetProcessTimes(wintypes.HANDLE(int(p._handle)), ctypes.byref(c), ctypes.byref(e), ctypes.byref(k), ctypes.byref(u)): return None
+        return _ft(k) + _ft(u)
+    v = open('/proc/%d/stat' % p.pid).read().rsplit(')', 1)[1].split()
+    return (int(v[11]) + int(v[12])) / os.sysconf('SC_CLK_TCK')
+def load_loop(every=5):
+    last, lp, lt, seen, k = None, time.process_time(), time.time(), {}, 0
+    while True:
+        time.sleep(every); k += 1
+        try:
+            now = time.time(); dt = max(0.5, now - lt); n = LOAD['cores']; cur = sys_times()
+            if cur and last and cur[1] > last[1]: LOAD['sys'] = round(100 * (1 - (cur[0] - last[0]) / (cur[1] - last[1])))
+            last = cur; pt = time.process_time(); LOAD['bridge'] = round(100 * (pt - lp) / dt / n, 1); lp = pt
+            tot, live = 0.0, {}
+            for c in list(CAMS.values()):
+                for q in (c.proc, c.full.proc):
+                    if q is None or q.poll() is not None: continue
+                    try: v = proc_cpu(q)
+                    except Exception: v = None
+                    if v is None: continue
+                    live[q.pid] = v; tot += max(0.0, v - seen.get(q.pid, v))
+            seen = live; LOAD['ff'] = round(100 * tot / dt / n, 1); lt = now
+            if k % 6 == 1:   # كرت الشاشة كل نص دقيقة: الحمل والحرارة والذاكرة (حاسبة محمولة تسخن = تبطّئ نفسها)
+                try:
+                    o = subprocess.run(['nvidia-smi', '--query-gpu=utilization.gpu,temperature.gpu,memory.used,memory.total', '--format=csv,noheader,nounits'], capture_output=True, text=True, timeout=5,
+                                       creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout.strip().splitlines()
+                    g = [int(x.strip()) for x in o[0].split(',')]; LOAD['gpu'], LOAD['temp'], LOAD['vram'] = g[0], g[1], round(100 * g[2] / max(1, g[3]))
+                except Exception: LOAD['gpu'] = LOAD['temp'] = LOAD['vram'] = None
+        except Exception: pass
+def load_state():
+    d = dict(LOAD); d['other'] = None if d['sys'] is None else max(0, round(d['sys'] - d['ff'] - d['bridge'])); d['drops'] = sum(c.restarts for c in CAMS.values()); d['lag'] = LAG['n']
+    return d
+def load_line():
+    d = load_state()
+    if d['sys'] is None: return 'حمل الحاسبة: بعده ينقاس'
+    return 'حمل المعالج %d%% (البث %d%% · برنامج مرصاد %d%% · المتصفح والذكاء والباقي %d%%)%s' % (d['sys'], round(d['ff']), round(d['bridge']), d['other'],
+        '' if d['gpu'] is None else ' | كرت الشاشة %d%%، حرارته %d°، ذاكرته %d%%' % (d['gpu'], d['temp'], d['vram']))
 def diag_text():
     L = ['تشخيص مِرصاد — %s — شغّال من %d دقيقة' % (time.strftime('%Y-%m-%d %H:%M:%S'), (time.time() - T_START) / 60), '']
     for c in list(CAMS.values()):
@@ -623,7 +678,7 @@ def diag_text():
     g = gpu_info(); m = local_model()[0]
     L += ['', 'الكاميرات الشغّالة: %d | تأخر الجسر: %d مرة (أطول شي %.1f ث)' % (len(CAMS), LAG['n'], LAG['max']),
           'كرت الشاشة: %s (%s غيغا) | الذكاء المحلي: %s | الحالات بالفهرس: %d%s' % (g.get('name') or 'ماكو', g.get('vram_gb'), m or 'ما جاهز', len(CASEF), '' if IDX['ready'] else ' (بعده يفهرس)'),
-          'المعالج: %s نواة' % os.cpu_count(), '', '— آخر أحداث البث —']
+          'المعالج: %s نواة' % os.cpu_count(), load_line(), '', '— آخر أحداث البث —']
     try: L += open(os.path.join(HERE, 'mirsad_cams.log'), encoding='utf-8', errors='replace').read().splitlines()[-120:]
     except Exception: L.append('(ماكو أحداث مسجلة)')
     return '\n'.join(L)
@@ -1181,7 +1236,7 @@ def wall_page():
     # لون إطار البلاطة هو اللي يحچي (أخضر طبيعي، أصفر ضمن المهلة، أحمر تنبيه)، وزر «التنبيهات» يعرض تنبيهات كل الكاميرات بقائمة وحدة بيها ✓ / ✗
     return ("""<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>مِرصاد · جدار الكاميرات</title>
 <style>*{box-sizing:border-box}html,body{height:100%;margin:0}body{background:#0b1020;color:#e8ecf5;font-family:"Segoe UI",Tahoma,Arial,sans-serif;display:flex;flex-direction:column;overflow:hidden}
-#top{display:flex;align-items:center;gap:8px;padding:6px 10px;background:#111a33;flex:none;font-size:14px}#top b{font-size:15px}#top .sp{flex:1}#sum{color:#9fb0d0;font-size:13px}#lg{color:#9fb0d0;font-size:12.5px;white-space:nowrap}
+#top{display:flex;align-items:center;gap:8px;padding:6px 10px;background:#111a33;flex:none;font-size:14px}#top b{font-size:15px}#top .sp{flex:1}#sum{color:#9fb0d0;font-size:13px}#lg{color:#9fb0d0;font-size:12.5px;white-space:nowrap}#ld{color:#9fb0d0;font-size:12.5px;white-space:nowrap;cursor:pointer;border:1px solid #2c3d6b;border-radius:99px;padding:1px 9px}#ld.hot{color:#06142e;background:#f5c518;border-color:#f5c518;font-weight:700}
 #top button,#top a{background:#1d2a4d;color:#e8ecf5;border:1px solid #2c3d6b;border-radius:8px;padding:5px 11px;font:inherit;font-size:13px;cursor:pointer;text-decoration:none;white-space:nowrap}#top button.on{background:#22c55e;color:#06142e;border-color:#22c55e}#top button.amb{background:#f5c518;color:#06142e;border-color:#f5c518;font-weight:700}
 #top .cn{background:#ef4444;color:#fff;border-radius:99px;padding:0 7px;margin-inline-start:4px;font-weight:700}
 #main{flex:1;display:flex;min-height:0}#wall{flex:1;min-width:0;display:grid;gap:4px;padding:4px;background:#000}
@@ -1197,7 +1252,7 @@ def wall_page():
 #empty{margin:auto;text-align:center;color:#9fb0d0;font-size:15px;line-height:2}#empty a{color:#7dd3fc}
 #aib{position:fixed;top:44px;left:10px;z-index:45;width:min(420px,92vw);background:#111a33;border:1px solid #2c3d6b;border-radius:12px;padding:12px 14px;font-size:13.5px;line-height:1.7;display:none;box-shadow:0 10px 30px #000a}#aib.on{display:block}#aib p{margin:6px 0}#acb{position:fixed;top:44px;left:10px;z-index:45;width:min(440px,92vw);max-height:84vh;overflow:auto;background:#111a33;border:1px solid #2c3d6b;border-radius:12px;padding:12px 14px;font-size:13.5px;line-height:1.7;display:none;box-shadow:0 10px 30px #000a}#acb.on{display:block}#rb{position:fixed;top:44px;left:10px;z-index:46;width:min(560px,94vw);max-height:86vh;overflow:auto;background:#111a33;border:1px solid #2c3d6b;border-radius:12px;padding:12px 14px;font-size:13.5px;line-height:1.7;display:none;box-shadow:0 10px 30px #000a}#rb.on{display:block}#rb p{margin:6px 0;color:#9fb0d0}#rb input,#rb textarea,#rb select{width:100%;background:#0b1020;color:#e8ecf5;border:1px solid #2c3d6b;border-radius:8px;padding:7px 9px;font:inherit;font-size:13.5px;margin:3px 0}#rb textarea{height:58px;resize:vertical}#rb .row{display:flex;gap:8px;align-items:center}#rb .row>*{flex:1}#rb .chips{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0}#rb .chips button,#rl .rr button{background:#1d2a4d;color:#e8ecf5;border:1px solid #2c3d6b;border-radius:99px;padding:3px 10px;font:inherit;font-size:12.5px;cursor:pointer}#rl .rr{border-top:1px solid #24345c;padding:7px 0}#rl .rr b{display:block}#rl .rr small{color:#9fb0d0;display:block}#rl .rr .m{display:inline-block;border-radius:99px;padding:0 8px;font-size:12px;margin-inline-start:6px}#rl .m.trial{background:#f5c518;color:#06142e}#rl .m.on{background:#22c55e;color:#06142e}#rl .m.off{background:#33415f}#rt{margin:8px 0;padding:8px 10px;border-radius:8px;background:#0b1020;display:none}#rt.on{display:block}#rt .ra{display:flex;gap:10px;align-items:flex-start;padding:6px 0;border-top:1px solid #24345c}#rt .ra:first-child{border-top:0}#rt .ra img{width:150px;max-width:40%;border-radius:6px;flex:none}#rt .ra b{font-size:17px}#rt .a-yes{color:#fbbf24}#rt .a-no{color:#e8ecf5}#rt .a-unclear{color:#9fb0d0}#rt small{color:#9fb0d0}#rq{font-size:15px!important}#acb table{width:100%;border-collapse:collapse;margin:8px 0}#acb td,#acb th{padding:3px 6px;border-bottom:1px solid #24345c;text-align:start}#acb th{color:#9fb0d0;font-weight:400;font-size:12.5px}#acb p{margin:6px 0;color:#9fb0d0}.ag{color:#4ade80;font-weight:700}.ar{color:#f87171;font-weight:700}#acc small{color:#9fb0d0}#ch{color:#9fb0d0;font-size:12.5px;margin:0 0 6px}#more{width:100%;margin:10px 0;background:#1d2a4d;color:#e8ecf5;border:1px solid #2c3d6b;border-radius:8px;padding:8px;font:inherit;cursor:pointer}.c .ai{display:block;color:#c4b5fd;font-size:12.5px;margin-top:2px}
 </style></head><body>
-<div id="top"><b>مِرصاد</b><span id="sum">…</span><span id="lg">🟢 طبيعي · 🟡 ضمن المهلة · 🔴 تنبيه</span><span class="sp"></span>
+<div id="top"><b>مِرصاد</b><span id="sum">…</span><span id="lg">🟢 طبيعي · 🟡 ضمن المهلة · 🔴 تنبيه</span><span id="ld" title="حمل الحاسبة">⚙ …</span><span class="sp"></span>
 <button id="ai" title="حالة الذكاء المحلي (يتنصب وحده). اضغط للتفاصيل">🧠 …</button><button id="tst" title="وضع الاختبار السريع: التنبيه يطلع بعد 10 ثواني بدل المهلة الطويلة، حتى تصير حالات أكثر وتصححها. اضغط للتبديل">…</button><button id="acc" title="نسبة الصح والخطأ من تصحيحك للحالات (✓ / ✗) بآخر 24 ساعة. اضغط للتفاصيل لكل كاميرا ولكل نوع">✓ صح — · ✗ خطأ —</button><a href="/diag.txt" target="_blank" id="dg" title="تشخيص: سبب كل فصلة لكل كاميرا. افتحه وانسخ النص وأرسله">🩺</a><button id="rbtn" title="اكتب سؤال عن اللي تشوفه الكاميرا، جوابه نعم أو لا">🧩 اسأل الكاميرا</button><a href="/pick" id="pk">▦ اختيار الكاميرات</a><button id="cb">🔔 التنبيهات<span id="cn" class="cn" hidden></span></button><button id="snd" title="صوت التنبيه">🔈 الصوت</button><button id="fs" title="ملء الشاشة">⛶</button><button id="pw" title="إيقاف المراقبة كلها">⏻</button></div>
 <div id="main"><div id="wall"></div><aside id="side"><h2>🔔 تنبيهات كل الكاميرات</h2><div id="ch"></div><div id="cs">…</div></aside></div>
 <div id="vw"><img id="vi" alt=""><p id="vt"></p><div class="bt" id="vb"></div></div>
@@ -1243,7 +1298,7 @@ function zoom(id){ ZOOM=id&&T[id]?id:null; for(const k in T){ const on=k===ZOOM;
 function beep(){ try{ AC=AC||new (window.AudioContext||window.webkitAudioContext)(); [880,660,880].forEach((f,i)=>{ const o=AC.createOscillator(), g=AC.createGain(), t=AC.currentTime+i*.18; o.frequency.value=f; g.gain.setValueAtTime(.0001,t); g.gain.exponentialRampToValueAtTime(.25,t+.02); g.gain.exponentialRampToValueAtTime(.0001,t+.16); o.connect(g).connect(AC.destination); o.start(t); o.stop(t+.17); }); }catch(e){} }
 function sndShow(){ const ok=AC&&AC.state==='running'; const b=document.getElementById('snd'); b.classList.toggle('on',!!ok); b.textContent=ok?'🔊 الصوت شغّال':'🔈 فعّل الصوت'; }
 document.getElementById('snd').onclick=()=>{ beep(); if(AC&&AC.resume) AC.resume().then(sndShow); setTimeout(sndShow,300); };
-async function tick(){ if(STOP) return; let L; try{ L=(await (await fetch('/cameras.json',{cache:'no-store'})).json()).cameras||[]; }catch(e){ document.getElementById('sum').textContent='⚠ برنامج مِرصاد مو شغّال على هاي الحاسبة'; return; }
+async function tick(){ if(STOP) return; let L; try{ const J=await (await fetch('/cameras.json',{cache:'no-store'})).json(); L=J.cameras||[]; loadShow(J.load); }catch(e){ document.getElementById('sum').textContent='⚠ برنامج مِرصاد مو شغّال على هاي الحاسبة'; return; }
   if(!L.length){ location.replace('/pick'); return; }   // ماكو كاميرات مختارة: نرجع لشاشة الاختيار
   CAMS=L; let ch=false;
   L.forEach(c=>{ let t=T[c.id];
@@ -1261,6 +1316,10 @@ async function tick(){ if(STOP) return; let L; try{ L=(await (await fetch('/came
   if(red && (!BEEP || (L.some(c=>(c.alert||{}).nag) && Date.now()-BEEP>30000))){ beep(); BEEP=Date.now(); }   // صوت عند كل تنبيه جديد، ويتكرر كل 30 ثانية لحد ما أحد يحسم التنبيه
   const mon=L.filter(c=>(c.alert||{}).st&&c.alert.st!=='off').length;   // «تراقب» = المحرك داخل بلاطتها شغّال وينبض
   document.getElementById('sum').textContent=L.length+' كاميرا · '+(mon===L.length?'كلها تراقب':mon+' تراقب')+(bad?' · ⚠ '+bad+' ما متصلة':'')+(red?' · 🔴 '+red+' تنبيه':''); }
+function loadShow(d){ const el=document.getElementById('ld'); if(!el||!d||d.sys==null) return; const hot=d.sys>=85||(d.temp!=null&&d.temp>=85);
+  el.className=hot?'hot':''; const short='⚙ '+d.sys+'%'+(d.temp!=null?' · '+d.temp+'°':'')+(d.drops?' · فصلات '+d.drops:'');
+  el.title='حمل المعالج '+d.sys+'% = البث '+Math.round(d.ff)+'% + برنامج مرصاد '+Math.round(d.bridge)+'% + المتصفح والذكاء والباقي '+d.other+'%'+(d.gpu!=null?' | كرت الشاشة '+d.gpu+'%، حرارته '+d.temp+'°، ذاكرته '+d.vram+'%':'')+' | فصلات البث: '+d.drops+' | تأخر البرنامج: '+d.lag+' مرة';
+  el.textContent=el._full?el.title:short; el.onclick=()=>{ el._full=!el._full; el.textContent=el._full?el.title:short; }; }
 const KN={removal:'نقص',night:'نقص ليلي',weak:'نقص غير مؤكد',added:'إضافة',moved:'نقل',swap:'تبديل',tamper:'عبث بالكاميرا',conceal:'اشتباه إخفاء',blocked:'محجوب'};
 const SN={incident:['🔴','تنبيه مفتوح'],pending:['🟡','ضمن المهلة'],returned:['🟢','رجعت'],sold:['🟢','انباعت'],moved:['🟢','انتقلت'],resolved:['⚪','انحسمت'],info:['⚪','معلومة']};
 const tm=c=>{ const d=new Date(c.t_start*1000); return (d.toDateString()===new Date().toDateString()?'':d.toLocaleDateString('ar-IQ',{day:'numeric',month:'numeric'})+' ')+d.toLocaleTimeString('ar-IQ',{hour:'2-digit',minute:'2-digit'}); };
@@ -1659,7 +1718,7 @@ class H(BaseHTTPRequestHandler):
         if path == 'cameras' and 'text/html' in (self.headers.get('Accept') or ''):
             self.head(200, 'text/html; charset=utf-8'); self.wfile.write(wall_page()); return
         if path in ('', 'cameras', 'cameras.json'):
-            body = json.dumps({'mirsad_bridge': 1, 'cameras': [c.status() for c in CAMS.values()]}, ensure_ascii=False).encode()
+            body = json.dumps({'mirsad_bridge': 1, 'cameras': [c.status() for c in CAMS.values()], 'load': load_state()}, ensure_ascii=False).encode()
             self.head(200, 'application/json; charset=utf-8'); self.wfile.write(body); return
         parts = path.split('/')
         if len(parts) == 2 and parts[0] == 'cam':
@@ -1859,6 +1918,7 @@ def main():
     keep_awake(); threading.Thread(target=watchdog, args=(port,), daemon=True).start()
     threading.Thread(target=cases_loop, daemon=True).start()   # فهرس الحالات بالخلفية (الطلبات ما تلمس القرص)
     threading.Thread(target=lag_loop, daemon=True).start()
+    threading.Thread(target=load_loop, daemon=True).start()
     threading.Thread(target=vt_loop, daemon=True).start()   # تدريب نموذج الفيديو على كاميرات الشركة (مرة باليوم، وما يبدّل إلا إذا صار أدق)
     threading.Thread(target=rules_loop, daemon=True).start()   # وظائف بالعربي (ما تسوي شي إذا ماكو وظائف)
     if (BUNDLE or os.environ.get('MIRSAD_AUTO_AI')) and cfg_auto_ai(): threading.Thread(target=auto_ai, daemon=True).start()   # الذكاء المحلي يتنصب وحده

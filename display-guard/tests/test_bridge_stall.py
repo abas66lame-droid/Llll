@@ -5,7 +5,7 @@
   2) ffmpeg حيّ لكنه توقف عن إرسال الصور: الجسر يقتله ويعيد تشغيله وحده.
   python3 tests/test_bridge_stall.py
 """
-import importlib.util, os, sys, time
+import threading, importlib.util, os, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location('mb', os.path.join(HERE, '..', 'bridge', 'mirsad_bridge.py')); mb = importlib.util.module_from_spec(spec); spec.loader.exec_module(mb)
 mb.FFMPEG = os.path.join(HERE, 'fake_ffmpeg.py')
@@ -54,4 +54,15 @@ check('zoomed camera: full camera size (no scaling, every frame) only while some
       'Channels/101' in ' '.join(fc) and '-vf' not in fc and 'passthrough' in fc and run1 and n >= 8 and not run2, {'running': run1, 'frames': n, 'after_close': run2})
 c = mb.Cam(NV, {'id': 'f', 'file': 'x.mp4'}); st = c.status(); cmd = c.cmd(); c.stop()
 check('test video files keep their own speed', st['fps'] == 6 and 'fps=6,scale=1280:-2' in cmd and '-hwaccel' not in cmd, st['fps'])
+# شكوى ميدانية 2026-12: «أكبّر الكاميرا فتنقص الصورة وينقلب نصّاها، والكاميرات تفصل، والحاسبة تعلّگ». صور التكبير كبيرة (3 ميغا) وأنبوب ويندوز
+# ينطي قطع 4 كيلو: التقطيع القديم كان ينسخ الصورة كلها مع كل قطعة (99 ملي ثانية للصورة = أكثر من نواة، والقفل العام ماخوذ عن كل الكاميرات)
+class Pipe:
+    def __init__(s, d, ch): s.d, s.ch, s.i = d, ch, 0
+    def read1(s, n): r = s.d[s.i:s.i + min(n, s.ch)]; s.i += len(r); return r
+big = mb.SOI + bytes(x % 200 for x in range(3_000_000)) + mb.EOI; small = mb.SOI + b'abc' + mb.EOI
+t0 = time.perf_counter(); out = list(mb.jpegs(Pipe((b'xx' + big + small + b'junk' + big) * 5 + mb.SOI + b'cut', 4096))); ms = (time.perf_counter() - t0) * 1000 / 10
+one = list(mb.jpegs(Pipe(b'x' + small + small + b'\xff' + small + mb.SOI, 1)))
+check('big zoom frames in small pipe chunks are split fast and exactly', out == [big, small, big] * 5 and one == [small] * 3 and ms < 30, {'ms_per_big_frame': round(ms, 1)})
+c = mb.Cam(NV, CAMJ('load')); threading.Thread(target=mb.load_loop, args=(1,), daemon=True).start(); time.sleep(4); mb.CAMS['load'] = c; time.sleep(4); d = mb.load_state(); line = mb.load_line(); used = mb.proc_cpu(c.proc); del mb.CAMS['load']; c.stop()
+check('load meter: whole PC, the streams and the program are measured', isinstance(d['sys'], int) and 0 <= d['sys'] <= 100 and used > 0 and d['ff'] >= 0 and d['other'] is not None and 'البث' in line, dict(d, ffmpeg_cpu_s=used))
 print('%s' % ('ALL PASS' if ok else 'FAILED')); sys.exit(0 if ok else 1)

@@ -90,7 +90,15 @@ async def main():
             cj = json.load(urllib.request.urlopen(U + '/cases?days=1', timeout=5)); ids = [c['id'] for c in cj['cases']]
             res['list_old_open'] = 'old1' in ids and 'old2' not in ids and 'w1' in ids and bool(await until(lambda: wall.evaluate("!!document.querySelector('#cs .c[data-id=old1]') && /حالة/.test(document.getElementById('ch').textContent)"), 12))
             im = urllib.request.urlopen(U + [c for c in cj['cases'] if c['id'] == 'old1'][0]['img'], timeout=5)
-            dg = urllib.request.urlopen(U + '/diag.txt', timeout=8).read().decode('utf-8'); res['diag'] = 'كاميرا 7' in dg and 'فصلات: 0' in dg and 'الحالات بالفهرس' in dg   # «🩺»: حالة كل كاميرا وسبب الفصلات
+            # «⚙»: حمل الحاسبة مقيوس (الكل، البث، البرنامج) ومكتوب بأعلى الجدار وبالتشخيص (شكوى ميدانية: «يستهلك طاقة مو طبيعية ويعلق»)
+            ld = {}
+            for _ in range(30):
+                ld = json.load(urllib.request.urlopen(U + '/cameras.json', timeout=8)).get('load') or {}
+                if ld.get('sys') is not None: break
+                await asyncio.sleep(1)
+            await wall.wait_for_function("/%/.test(document.getElementById('ld').textContent)", timeout=15000); await wall.click('#ld'); full = await wall.inner_text('#ld'); await wall.click('#ld')
+            res['load'] = isinstance(ld.get('sys'), int) and 0 <= ld['sys'] <= 100 and ld.get('ff', -1) >= 0 and ld.get('other') is not None and 'البث' in full and 'المتصفح' in full
+            dg = urllib.request.urlopen(U + '/diag.txt', timeout=8).read().decode('utf-8'); res['diag'] = 'كاميرا 7' in dg and 'فصلات: 0' in dg and 'الحالات بالفهرس' in dg and 'حمل المعالج' in dg   # «🩺»: حالة كل كاميرا وسبب الفصلات
             res['list_light'] = 'data:' not in json.dumps(cj) and os.path.exists(os.path.join(bk, '2026-11-30', 'case_old1.idx')) and im.headers['Content-Type'] == 'image/jpeg' and im.read()[:2] == b'\xff\xd8'
             res['acc_pill'] = bool(await until(lambda: wall.evaluate("/صح 100%/.test(document.getElementById('acc').textContent) && /1 حالة/.test(document.getElementById('acc').textContent)"), 12))
             await fr(7).evaluate("() => { const e = { id: 'w2', cam: CAM_ID, zone: S.zones[0].id, kind: 'removal', status: 'incident', t_start: now(), box: { x: .5, y: .2, w: .1, h: .1 } }; S.events.unshift(e); putEvent(e); }")
