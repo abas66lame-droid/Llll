@@ -698,6 +698,37 @@ def pull_model(model):
     except Exception as e: PULL['error'] = 'ما نزل: %s' % type(e).__name__
     PULL['done'] = True
 
+AUTO = {'state': ''}
+def start_ollama():
+    """Ollama منصّب بس مو شغّال (بعد إعادة تشغيل الحاسبة مثلاً): نشغّله بالخلفية بدون نافذة."""
+    c = [shutil.which('ollama')] + ([os.path.join(os.environ.get('LOCALAPPDATA', ''), 'Programs', 'Ollama', 'ollama.exe')] if os.name == 'nt' else [])
+    exe = next((x for x in c if x and os.path.exists(x)), None)
+    if not exe: return False
+    try: subprocess.Popen([exe, 'serve'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **({'creationflags': 0x08000000} if os.name == 'nt' else {}))
+    except Exception: return False
+    t0 = time.time()
+    while time.time() - t0 < 40 and not ollama_up(): time.sleep(2)
+    return ollama_up()
+def auto_ai(delay=int(os.environ.get('MIRSAD_AUTO_AI_DELAY', 25)), retry=int(os.environ.get('MIRSAD_AUTO_AI_RETRY', 600))):
+    """(طلب المستخدم: «النموذج ما يتنصب تلقائي، أريده تلقائي بالكامل») كل ما البرنامج يشتغل: إذا الذكاء المحلي جاهز ما نسوي شي؛
+    وإلا نشغّل Ollama، وإذا مو منصّب ننصّبه (ويندوز)، وننزّل النموذج اللي يناسب كرت الحاسبة. بلا إنترنت نعيد المحاولة كل 10 دقايق. والصفحة تلكاه وحدها."""
+    time.sleep(delay)   # البث يشتغل أول
+    while True:
+        try:
+            m, _ = local_model()
+            if m: AUTO['state'] = 'ready'; return
+            if not ollama_up():
+                AUTO['state'] = 'start'
+                if not start_ollama():
+                    if os.name != 'nt': AUTO['state'] = 'no_ollama'; return
+                    AUTO['state'] = 'install'; install_ollama()
+            if ollama_up():
+                m, _ = local_model()
+                if not m: AUTO['state'] = 'pull'; pull_model(CFG.get('local_model') or pick_model(gpu_info()['vram_gb']))
+                if local_model()[0]: AUTO['state'] = 'ready'; return
+        except Exception: pass
+        AUTO['state'] = 'wait'; time.sleep(retry)
+
 
 def cases_summary(days=1, limit=400):
     root = os.path.join(HERE, 'نسخة مرصاد'); out = []
@@ -775,7 +806,7 @@ def wall_page():
 #vw{position:fixed;inset:0;z-index:40;background:#000d;display:none;align-items:center;justify-content:center;flex-direction:column;gap:10px;padding:14px}#vw.on{display:flex}#vw img{max-width:100%;max-height:calc(100% - 110px);border-radius:10px}#vw p{margin:0;font-size:15px;text-align:center}#vw .bt{width:min(560px,100%)}#vw .bt button{font-size:15px;padding:10px}
 #empty{margin:auto;text-align:center;color:#9fb0d0;font-size:15px;line-height:2}#empty a{color:#7dd3fc}
 </style></head><body>
-<div id="top"><b>مِرصاد</b><span id="sum">…</span><span id="lg">🟢 طبيعي · 🟡 ضمن المهلة · 🔴 تنبيه</span><span class="sp"></span>
+<div id="top"><b>مِرصاد</b><span id="sum">…</span><span id="lg">🟢 طبيعي · 🟡 ضمن المهلة · 🔴 تنبيه</span><span id="ai" style="color:#9fb0d0;font-size:12.5px;white-space:nowrap"></span><span class="sp"></span>
 <button id="tst" title="وضع الاختبار السريع: التنبيه يطلع بعد 10 ثواني بدل المهلة الطويلة، حتى تصير حالات أكثر وتصححها. اضغط للتبديل">…</button><a href="/pick" id="pk">▦ اختيار الكاميرات</a><button id="cb">🔔 التنبيهات<span id="cn" class="cn" hidden></span></button><button id="snd" title="صوت التنبيه">🔈 الصوت</button><button id="fs" title="ملء الشاشة">⛶</button><button id="pw" title="إيقاف المراقبة كلها">⏻</button></div>
 <div id="main"><div id="wall"></div><aside id="side"><h2>🔔 تنبيهات كل الكاميرات (اليوم)</h2><div id="cs">…</div></aside></div>
 <div id="vw"><img id="vi" alt=""><p id="vt"></p><div class="bt" id="vb"></div></div>
@@ -795,6 +826,10 @@ async function cfgLoad(){ try{ const j=await (await fetch('/store.json',{cache:'
 async function cfgSet(o,extra){ if(!await cfgLoad()) return; Object.assign(CFG,o); try{ await fetch('/store',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({src:'wall',set:Object.assign({haris_cfg:JSON.stringify(CFG)},extra||{})})}); }catch(e){} tstShow(); }
 function tstShow(){ const b=document.getElementById('tst'), on=!!CFG.test; b.classList.toggle('amb',on); b.textContent=on?'⚡ اختبار: مهلة '+(CFG.testSec||10)+' ث':'⏱ المهلة '+(CFG.grace||20)+' د'; }
 document.getElementById('tst').onclick=()=>cfgSet({test:!CFG.test,testSec:10});
+// الذكاء المحلي يتنصب وحده بالخلفية: هنا بس نگول وين وصل
+async function aiShow(){ let t=''; try{ const j=await (await fetch('/ai/status',{cache:'no-store'})).json(), p=j.pull||{}, i=j.inst||{};
+    t=j.ok?'🧠 الذكاء جاهز':j.auto==='pull'?'🧠 ينزّل النموذج '+(p.pct||0)+'%':j.auto==='install'?'🧠 ينصّب الذكاء '+(i.pct||0)+'%':j.auto==='start'?'🧠 يشغّل الذكاء…':j.auto==='wait'?'🧠 الذكاء: ينتظر الإنترنت':''; }catch(e){}
+  document.getElementById('ai').textContent=t; }
 function fit(){ const n=W.querySelectorAll('.t').length; if(!n) return; const w=W.clientWidth, h=W.clientHeight; let best=1, bs=0;
   for(let c=1;c<=n;c++){ const tw=Math.min(w/c,(h/Math.ceil(n/c))*16/9); if(tw>bs+0.5){ bs=tw; best=c; } }
   W.style.gridTemplateColumns='repeat('+best+',1fr)'; W.style.gridTemplateRows='repeat('+Math.ceil(n/best)+',1fr)'; }
@@ -853,7 +888,7 @@ window.addEventListener('message',ev=>{ if(!/^http:\\/\\/[a-z0-9-]+\\.localhost(
 window.addEventListener('keydown',ev=>{ if(ev.key==='Escape'){ if(VIEW) view(null); else zoom(null); } }); window.addEventListener('resize',fit);
 const hb=()=>{ if(!STOP) fetch('/hb?wall=1',{cache:'no-store'}).catch(()=>{}); };
 const wl=()=>{ try{ navigator.wakeLock&&document.visibilityState==='visible'&&navigator.wakeLock.request('screen').catch(()=>{}); }catch(e){} }; document.addEventListener('visibilitychange',wl); wl();
-(async()=>{ await seed(); const j0=await cfgLoad(); if(j0&&!j0.d.mirsad_test10) await cfgSet({test:true,testSec:10},{mirsad_test10:'1'}); setInterval(cfgLoad,20000); hb(); setInterval(hb,15000); await tick(); setInterval(tick,2500); cases(); setInterval(cases,5000); sndShow(); })();
+(async()=>{ await seed(); const j0=await cfgLoad(); if(j0&&!j0.d.mirsad_test10) await cfgSet({test:true,testSec:10},{mirsad_test10:'1'}); setInterval(cfgLoad,20000); aiShow(); setInterval(aiShow,10000); hb(); setInterval(hb,15000); await tick(); setInterval(tick,2500); cases(); setInterval(cases,5000); sndShow(); })();
 </script></body></html>""").encode()
 
 
@@ -1097,7 +1132,7 @@ class H(BaseHTTPRequestHandler):
             ok = vid_load(); return self.jsend({'ok': ok, 'th': (VID['head'] or {}).get('th', 0.5) if ok else None, 'error': VID['err']})
         if path == 'ai/status':
             m, tags = local_model(); g = gpu_info()
-            return self.jsend({'ok': bool(m), 'model': m or '', 'installed': tags[:20], 'ollama': ollama_up(), 'gpu': g, 'suggest': pick_model(g['vram_gb']), 'pull': PULL, 'inst': INST, 'win': os.name == 'nt'})
+            return self.jsend({'ok': bool(m), 'model': m or '', 'installed': tags[:20], 'ollama': ollama_up(), 'gpu': g, 'suggest': pick_model(g['vram_gb']), 'pull': PULL, 'inst': INST, 'win': os.name == 'nt', 'auto': AUTO['state']})
         if path == 'cases':   # كل حالات كل الكاميرات (من النسخة المحلية): للجدار والتقرير اليومي
             days = max(1, min(31, int((qs.get('days') or ['1'])[0] or 1) if (qs.get('days') or ['1'])[0].isdigit() else 1))
             return self.jsend({'cases': cases_summary(days)})
@@ -1302,6 +1337,7 @@ def main():
         except Exception: pass
     store_load(); threading.Thread(target=store_saver, daemon=True).start()
     keep_awake(); threading.Thread(target=watchdog, args=(port,), daemon=True).start()
+    if (BUNDLE or os.environ.get('MIRSAD_AUTO_AI')) and cfg.get('auto_ai', True): threading.Thread(target=auto_ai, daemon=True).start()   # الذكاء المحلي يتنصب وحده
     if BUNDLE or '--open' in sys.argv:   # ملف exe: يفتح جدار الكاميرات وحده (هو الواجهة ومنه تشتغل كل الكاميرات)، وإذا ماكو كاميرات يفتح الإعداد
         threading.Timer(1.5, lambda: webbrowser.open('http://127.0.0.1:%d/%s' % (port, 'pick?auto=1' if cfg.get('cameras') else 'setup'))).start()
     srv.serve_forever()
