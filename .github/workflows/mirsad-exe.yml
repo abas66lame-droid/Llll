@@ -35,7 +35,13 @@ jobs:
       - name: ffmpeg (essentials build, gyan.dev)
         shell: pwsh
         run: |
-          Invoke-WebRequest -Uri https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip -OutFile ff.zip
+          # gyan.dev يتعطّل أحياناً (فشل البناء 2026-12-04): 3 محاولات، ثم نفس البناء من نسخته المثبّتة على GitHub (GyanD/codexffmpeg)
+          $urls = @('https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip') * 3 + @('https://github.com/GyanD/codexffmpeg/releases/download/7.1/ffmpeg-7.1-essentials_build.zip') * 2
+          $ok = $false
+          foreach ($u in $urls) {
+            try { Invoke-WebRequest -Uri $u -OutFile ff.zip -TimeoutSec 180; if ((Get-Item ff.zip).Length -gt 20MB) { $ok = $true; break } } catch { Write-Host "download failed: $u"; Start-Sleep -Seconds 10 }
+          }
+          if (-not $ok) { throw 'ffmpeg download failed from both sources' }
           Expand-Archive ff.zip -DestinationPath ff
           Copy-Item (Get-ChildItem ff -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName ffmpeg.exe
           .\ffmpeg.exe -version | Select-Object -First 1
