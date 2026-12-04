@@ -597,6 +597,115 @@ def local_judge(body):
             'confidence': max(0.0, min(1.0, float(v.get('confidence') or 0))), 'risk': v.get('risk') if v.get('risk') in ('low', 'medium', 'high') else 'medium', 'model': 'local:' + model}
 
 
+# ----- تدريب نموذج الفيديو على كاميرات الشركة نفسها (طلب المستخدم 2026-12: «ندربه ببرنامجنا على الكاميرات والأماكن اللي أبثها») -----
+# كل زيارة للعارضة تنحفظ «بصمتها» (vid_log). هنا نربط البصمات بتصحيح الموظف: حالة ✓ بنفس الكاميرا ونفس الوقت = «أخذ/سرقة»،
+# حالة ✗ = «عادي» مؤكد، وزيارة بلا أي حالة = «عادي» على الأغلب. ندرّب الرأس الصغير فقط (512 رقماً) بادئين من الرأس الحالي وقريبين
+# منه (بيانات قليلة ما تنسّيه اللي تعلّمه)، ونقيسه على أمثلة ما شافها (5 طيّات). ما يتبدل الرأس إلا إذا صار أدق من الحالي بفرق واضح؛
+# القديم ينحفظ كنسخة. بدون صور وبدون إنترنت، ويشتغل بالليل وحده أو من زر «درّب هسة».
+VT = {'lock': threading.Lock(), 'busy': False}; VT_PATH = os.path.join(HERE, 'vid_train.json'); VT_MIN = (20, 40)
+def vt_state():
+    try: return json.load(open(VT_PATH, encoding='utf-8'))
+    except Exception: return {}
+def vt_head_path():
+    dirs = [d for d in (os.environ.get('MIRSAD_VID'), os.path.dirname(os.path.abspath(sys.executable)) if BUNDLE else None, HERE, BUNDLE) if d]
+    return next((os.path.join(d, 'vid_head.json') for d in dirs if os.path.exists(os.path.join(d, 'vid_head.json'))), None)
+def vt_data():
+    """البصمات مع أوسامها: 1 = أخذ/سرقة مؤكدة، 0 = عادي. يرجّع (X, y, وزن, عدد الموجب المؤكد, السالب المؤكد, السالب المفترض)."""
+    import base64, numpy as np
+    d = os.path.join(HERE, 'نسخة مرصاد', 'vid'); fps = []
+    for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        if not n.endswith('.jsonl'): continue
+        for line in open(os.path.join(d, n), encoding='utf-8'):
+            try:
+                j = json.loads(line); f = np.frombuffer(base64.b64decode(j['f']), dtype=np.float16).astype(np.float32)
+                if f.size == 512 and np.isfinite(f).all(): fps.append((j['id'], j.get('cam', ''), float(j['t']), float(j.get('w') or 30), f))
+            except Exception: continue
+    by = {}
+    for r in cases_scan(31): by.setdefault(r.get('cam') or '', []).append(r)
+    TAKE = ('conceal', 'removal', 'night', 'weak'); X, y, wt = [], [], []; np_, nn_, nw_ = 0, 0, 0
+    for vid, cam, t, w, f in fps:
+        link = [r for r in by.get(cam, []) if r.get('vidId') == vid or t - w - 20 <= (r.get('t_start') or 0) <= t + 20]
+        pos = any((r.get('kind') in TAKE and r.get('truth') and r['truth'] not in ('false', 'added', 'moved', 'swap')) or (r.get('kind') == 'missed' and r.get('truth') == 'removal') for r in link)
+        neg = any(r.get('truth') == 'false' for r in link)
+        if pos: X.append(f); y.append(1); wt.append(1.0); np_ += 1
+        elif neg: X.append(f); y.append(0); wt.append(1.0); nn_ += 1
+        elif not link: X.append(f); y.append(0); wt.append(0.5); nw_ += 1   # ما صار عليها أي تنبيه ولا «فات النظام»: عادي على الأغلب
+    if nw_ > 10 * max(np_, 20):   # ما نخلي العادي الكثير يغرّگ الأمثلة القليلة: ناخذ منه عيّنة ثابتة
+        keep = set(np.random.RandomState(0).choice([i for i, v in enumerate(wt) if v == 0.5], 10 * max(np_, 20), replace=False).tolist())
+        idx = [i for i, v in enumerate(wt) if v != 0.5 or i in keep]; X, y, wt = [X[i] for i in idx], [y[i] for i in idx], [wt[i] for i in idx]
+    return (np.array(X, np.float32).reshape(-1, 512), np.array(y, np.int32), np.array(wt, np.float32), np_, nn_, nw_)
+def vt_auc(y, p):
+    import numpy as np
+    o = np.argsort(p, kind='mergesort'); r = np.empty(len(p)); r[o] = np.arange(1, len(p) + 1)
+    for v in np.unique(p[np.r_[False, np.diff(np.sort(p)) == 0]]) if len(p) > 1 else []: m = p == v; r[m] = r[m].mean()   # تعادلات
+    n1 = int(y.sum()); n0 = len(y) - n1
+    return float((r[y == 1].sum() - n1 * (n1 + 1) / 2) / (n1 * n0)) if n1 and n0 else 0.5
+def vt_fit(Z, y, wt, w0, b0, lam, iters=400, lr=0.3):
+    import numpy as np
+    cw = np.where(y == 1, len(y) / (2.0 * max(1, y.sum())), len(y) / (2.0 * max(1, (y == 0).sum()))) * wt; cw = cw / cw.sum()
+    w, b = w0.copy(), float(b0)
+    for _ in range(iters):
+        g = (1.0 / (1.0 + np.exp(-np.clip(Z @ w + b, -30, 30))) - y) * cw
+        w -= lr * (Z.T @ g + lam * (w - w0)); b -= lr * float(g.sum())
+    return w, b
+def vid_train(force=False):
+    """يرجّع وصف اللي صار؛ يبدّل vid_head.json فقط إذا الرأس الجديد أدق على أمثلة ما شافها."""
+    import numpy as np
+    hp = vt_head_path(); st = {'t': time.time(), 'took': False}
+    try:
+        if not hp: raise FileNotFoundError('vid_head.json')
+        h = json.load(open(hp, encoding='utf-8')); X, y, wt, npos, nneg, nweak = vt_data()
+        st.update(pos=npos, neg=nneg, weak=nweak, need=list(VT_MIN))
+        if npos < VT_MIN[0] or nneg + nweak < VT_MIN[1]:
+            st['msg'] = 'يحتاج أمثلة أكثر: %d أخذ/سرقة مؤكدة من %d، و%d عادي من %d.' % (npos, VT_MIN[0], nneg + nweak, VT_MIN[1])
+        else:
+            mean, scale = np.array(h['mean'], np.float32), np.array(h['scale'], np.float32); Z = (X - mean) / scale
+            w0, b0 = np.array(h['coef'], np.float32), float(h['b']); old = vt_auc(y, Z @ w0 + b0)
+            perm = np.random.RandomState(0).permutation(len(y)); fold = np.empty(len(y), int)
+            for c in (0, 1): ix = perm[y[perm] == c]; fold[ix] = np.arange(len(ix)) % 5   # 5 طيّات بنفس نسبة الصنفين
+            best = None
+            for lam in (0.3, 0.03, 0.003):
+                oof = np.zeros(len(y), np.float32)
+                for k in range(5):
+                    tr = fold != k; w, b = vt_fit(Z[tr], y[tr], wt[tr], w0, b0, lam); oof[~tr] = Z[~tr] @ w + b
+                a = vt_auc(y, oof)
+                if not best or a > best[0]: best = (a, lam, oof)
+            new, lam, oof = best; st.update(old_auc=round(old, 3), new_auc=round(new, 3))
+            if new >= old + 0.02 and new >= 0.65:
+                w, b = vt_fit(Z, y, wt, w0, b0, lam); pr = 1.0 / (1.0 + np.exp(-oof[y == 0]))
+                th = float(min(0.97, max(0.3, np.quantile(pr, 0.95))))   # عتبة تخلي الإنذار الغلط على «العادي» حوالي 5%
+                out = os.path.join(HERE, 'vid_head.json')
+                if os.path.exists(out): shutil.copy(out, os.path.join(HERE, 'vid_head.prev.json'))
+                elif hp: shutil.copy(hp, os.path.join(HERE, 'vid_head.prev.json'))
+                nh = dict(h, coef=[float(v) for v in w], b=float(b), th=round(th, 3), trained_on='%s + كاميرات الشركة: %d أخذ / %d عادي (%s)' % (str(h.get('trained_on', ''))[:60], npos, nneg + nweak, time.strftime('%Y-%m-%d')),
+                          held_out='5 طيّات على كاميرات الشركة: AUC %.3f (كان %.3f)' % (new, old))
+                tmp = out + '.tmp'; json.dump(nh, open(tmp, 'w', encoding='utf-8'), ensure_ascii=False); os.replace(tmp, out)
+                with VID['lock']:
+                    if VID.get('head') is not None: VID['head'] = nh   # يشتغل فوراً بدون إعادة تشغيل
+                st.update(took=True, th=round(th, 3), msg='تدرّب على كاميراتك وصار أدق: قدرة التمييز %d%% ← %d%% (من %d أخذ و%d عادي).' % (round(old * 100), round(new * 100), npos, nneg + nweak))
+            else: st['msg'] = 'تدرّب وما صار أدق من الحالي (قدرة التمييز %d%% مقابل %d%%)، فبقى النموذج الحالي. صحّح حالات أكثر.' % (round(new * 100), round(old * 100))
+    except Exception as e: st['msg'] = 'التدريب ما اشتغل: %s' % (str(e)[:120] or type(e).__name__)
+    try: tmp = VT_PATH + '.tmp'; json.dump(st, open(tmp, 'w', encoding='utf-8'), ensure_ascii=False); os.replace(tmp, VT_PATH)
+    except Exception: pass
+    return st
+def vt_run():
+    with VT['lock']:
+        if VT['busy']: return False
+        VT['busy'] = True
+    def go():
+        try: vid_train()
+        finally: VT['busy'] = False
+    threading.Thread(target=go, daemon=True).start(); return True
+def vt_loop():
+    time.sleep(600)
+    while True:   # مرة باليوم، بين 2 و5 الفجر إذا البرنامج شغّال، وإلا أول ما يمر يوم كامل
+        try:
+            last = vt_state().get('t', 0); hr = time.localtime().tm_hour
+            if time.time() - last > 20 * 3600 and (2 <= hr < 5 or time.time() - last > 30 * 3600): vt_run()
+        except Exception: pass
+        time.sleep(1800)
+
+
 # ----- «وظائف بالعربي» (توجيه الإدارة 2026-12): محرك واحد عام بدل برمجة كل وظيفة رقابية لوحدها؛ الجاهز أولاً؛ تجربة قبل الاعتماد؛
 # نسبة خطأ لكل وظيفة؛ الصور ما تطلع برا الحاسبة؛ والنتيجة «اشتباه للمراجعة» مو اتهام. المشرف يكتب سؤالاً بالعربي جوابه نعم/لا
 # (مثل «هل اكو كراتين بمكان العرض؟»)، والنموذج المحلي المفتوح يفحص لقطة وحدة من كل كاميرا مختارة كل كم دقيقة. «نعم» بثقة كافية =
@@ -642,7 +751,7 @@ def rule_ask(q, jpg):
 def case_write(e, fp=None):
     d = os.path.dirname(fp) if fp else os.path.join(HERE, 'نسخة مرصاد', time.strftime('%Y-%m-%d')); os.makedirs(d, exist_ok=True)
     e['saved_at'] = time.strftime('%Y-%m-%dT%H:%M:%S'); e['sig'] = '|'.join(str(e.get(k) or '') for k in ('status', 'truth', 'resolution'))
-    f = fp or os.path.join(d, 'case_%s.json' % e['id']); tmp = f + '.tmp'; json.dump(e, open(tmp, 'w', encoding='utf-8'), ensure_ascii=False); os.replace(tmp, f)
+    f = fp or os.path.join(d, 'case_%s.json' % e['id']); tmp = f + '.tmp'; json.dump(e, open(tmp, 'w', encoding='utf-8'), ensure_ascii=False); os.replace(tmp, f); SCAN_T.pop(d, None)
 def rule_open(rid, cid):
     """آخر حالة مفتوحة (بلا حكم وما انحلّت) لنفس الوظيفة ونفس الكاميرا بآخر 6 ساعات: ما نكرر التنبيه، نحدّث مدته."""
     L = [r for r in cases_scan() if r.get('rule') == rid and r.get('cam') == cid and not r.get('truth') and r.get('status') in ('incident', 'info') and not r.get('t_end') and (r.get('t_start') or 0) > time.time() - 6 * 3600]
@@ -884,9 +993,9 @@ def auto_ai(delay=int(os.environ.get('MIRSAD_AUTO_AI_DELAY', 25)), retry=int(os.
         ai_state('wait', err or 'ما اكتمل'); AUTO_WAKE.wait(retry); AUTO_WAKE.clear()
 
 
-CASEF, CASES_LOCK, DAY_RE = {}, threading.Lock(), re.compile(r'\d{4}-\d{2}-\d{2}$')
-CASE_KEYS = ('id', 'cam', 'cam_name', 'zone_name', 'kind', 'status', 'truth', 'resolution', 'resolved_by', 't_start', 'note', 'sig', 'rule', 'rule_name', 'trial', 't_end')
-def cases_scan(days=8):
+CASEF, CASES_LOCK, DAY_RE, SCAN_T = {}, threading.Lock(), re.compile(r'\d{4}-\d{2}-\d{2}$'), {}
+CASE_KEYS = ('id', 'cam', 'cam_name', 'zone_name', 'kind', 'status', 'truth', 'resolution', 'resolved_by', 't_start', 'note', 'sig', 'rule', 'rule_name', 'trial', 't_end', 'vidId')
+def cases_scan(days=31):
     # فهرس الحالات بالذاكرة (خلل ميداني 2026-12: القائمة كانت تقرا «أحدث مجلد» بالاسم، ومجلد vid مال بصمات الفيديو يجي قبل مجلدات
     # الأيام فتطلع القائمة فارغة؛ وكانت تعيد قراءة كل الملفات بصورها كل 5 ثواني). هسة: مجلدات الأيام فقط، وكل ملف ينقرا مرة وحدة
     # (إلا إذا تغيّر)، والصور ما تنرسل ويا القائمة بل تنطلب وحدها من /cases/img. نفس الحالة بمجلدين = الأحدث.
@@ -896,6 +1005,9 @@ def cases_scan(days=8):
         except OSError: dirs = []
         for day in dirs:
             d = os.path.join(root, day)
+            if day != dirs[0] and time.time() - SCAN_T.get(d, 0) < 60:   # يوم سابق: ما يتغيّر إلا نادراً (واللي يغيّره يصفّر SCAN_T)
+                seen.update(f for f in CASEF if os.path.dirname(f) == d); continue
+            SCAN_T[d] = time.time()
             try: names = os.listdir(d)
             except OSError: continue
             for fn in names:
@@ -917,7 +1029,7 @@ def cases_scan(days=8):
         return list(by.values())
 def case_row(r): return {k: v for k, v in r.items() if k[0] != '_'}
 def cases_summary(days=1, limit=1500, rows=None):
-    # القائمة = كل حالة مفتوحة (تنبيه أو ضمن المهلة) من أي يوم بآخر أسبوع + كل حالات آخر 24 ساعة. (كانت «اليوم» فقط: بلاطة حمراء
+    # القائمة = كل حالة مفتوحة (تنبيه أو ضمن المهلة) من أي يوم بآخر شهر + كل حالات آخر 24 ساعة. (كانت «اليوم» فقط: بلاطة حمراء
     # على تنبيه من البارحة وما إله أثر بالقائمة.)
     lim = time.time() - days * 86400
     out = [case_row(r) for r in (cases_scan() if rows is None else rows) if (r.get('t_start') or 0) >= lim or r.get('status') in ('incident', 'pending')]
@@ -1104,7 +1216,7 @@ function accShow(){ const d=(ST||{}).day||{ok:0,bad:0}, n=d.ok+d.bad;
 function accBox(){ const s=ST||{}, d=s.day||{ok:0,bad:0}, w=s.week||{ok:0,bad:0};
   const row=(t,x)=>'<tr><td>'+E(t)+'</td><td class="ag">'+x.ok+'</td><td class="ar">'+x.bad+'</td><td>'+(x.ok+x.bad?pc(x.ok,x.bad)+'%':'—')+'</td></tr>';
   const tb=(o,nm)=>Object.keys(o||{}).sort((a,b)=>(o[b].ok+o[b].bad)-(o[a].ok+o[a].bad)).map(k=>row(nm&&nm[k]||k,o[k])).join('')||'<tr><td colspan="4">—</td></tr>';
-  const h='<b>📊 دقة النظام من تصحيحك</b><table><tr><th></th><th>✓ صح</th><th>✗ خطأ</th><th>الدقة</th></tr>'+row('آخر 24 ساعة',d)+row('آخر أسبوع',w)+'<tr><th colspan="4">حسب الكاميرا (آخر أسبوع)</th></tr>'+tb(s.cams)+'<tr><th colspan="4">حسب نوع الحالة (آخر أسبوع)</th></tr>'+tb(s.kinds,KN)+'</table><p>⏳ حالات آخر 24 ساعة اللي بعدها ما مراجَعة: '+(d.wait||0)+(d.miss?' · 🚩 فاتت النظام: '+d.miss:'')+'</p><p>النسبة تنحسب بس من الحالات اللي ضغطت عليها ✓ صحيح أو ✗ غلط.</p><div class="bt"><button class="o" id="acx">✕ إغلاق</button></div>', b=document.getElementById('acb'); if(b._h!==h){ b._h=h; b.innerHTML=h; } }
+  const h='<b>📊 دقة النظام من تصحيحك</b><table><tr><th></th><th>✓ صح</th><th>✗ خطأ</th><th>الدقة</th></tr>'+row('آخر 24 ساعة',d)+row('آخر أسبوع',w)+'<tr><th colspan="4">حسب الكاميرا (آخر أسبوع)</th></tr>'+tb(s.cams)+'<tr><th colspan="4">حسب نوع الحالة (آخر أسبوع)</th></tr>'+tb(s.kinds,KN)+'</table><p>⏳ حالات آخر 24 ساعة اللي بعدها ما مراجَعة: '+(d.wait||0)+(d.miss?' · 🚩 فاتت النظام: '+d.miss:'')+'</p><p>النسبة تنحسب بس من الحالات اللي ضغطت عليها ✓ صحيح أو ✗ غلط.</p><p id="vtl">📚 تدريب نموذج الفيديو على كاميراتك: '+E(VTJ?(VTJ.busy?'يتدرب هسة…':(VTJ.msg||'بعده ما تدرّب. يحتاج '+VTJ.need[0]+' حالة أخذ مؤكدة (✓) و'+VTJ.need[1]+' عادي.')+(VTJ.t?' — '+new Date(VTJ.t*1000).toLocaleString('ar-IQ',{day:'numeric',month:'numeric',hour:'2-digit',minute:'2-digit'}):'')):'…')+'</p><div class="bt"><button class="y" id="vtb">📚 درّب هسة</button><button class="o" id="acx">✕ إغلاق</button></div>', b=document.getElementById('acb'); if(b._h!==h){ b._h=h; b.innerHTML=h; } }
 // «وظائف بالعربي»: المشرف يكتب سؤال جوابه نعم/لا، والذكاء المحلي يفحص لقطة من الكاميرات كل كم دقيقة. الجديدة «تجربة» حتى تعتمدها.
 const RSUG=[['أرضية وسخة','هل على الأرضية أوساخ أو أوراق أو نفايات واضحة؟'],['كراتين بمكان العرض','هل توجد كراتين موضوعة في مكان العرض أو الممر؟'],['سلة نفايات ممتلئة','هل توجد سلة نفايات ممتلئة أو طافحة؟'],['أغراض شخصية','هل توجد أغراض شخصية (كوب، أكل، حقيبة) على طاولة العرض؟'],['رف فارغ','هل يوجد رف أو مكان عرض فارغ بشكل واضح؟'],['زبون بلا موظف','هل يوجد زبون واقف عند العرض وما يمّه أي موظف؟']];
 let RJ=null, RED_ID='';
@@ -1131,8 +1243,11 @@ document.getElementById('rb').onclick=async ev=>{ const t=ev.target, g=id=>docum
     say(j.ok?'الجواب: <b>'+({yes:'نعم ⚠',no:'لا ✓',unclear:'غير واضح'})[j.answer]+'</b> · ثقة '+Math.round(j.confidence*100)+'% · '+j.sec+' ثانية<br>'+E(j.reason):'⚠ '+E(j.error||'فشل')); return; }
   if(t.id==='rsave'){ const q=g('rq').value.trim(), c=g('rc').value; const j=await rPost({op:'save',rule:{id:RED_ID,name:g('rn').value.trim(),q,every:+g('re').value||10,cams:c?[c]:[]}});
     if(j.ok){ RED_ID=''; g('rn').value=''; g('rq').value=''; g('rft').textContent='➕ وظيفة جديدة'; say('انحفظت كتجربة: نتائجها تطلع بقائمة التنبيهات «(تجربة)» بدون تنبيه. اعتمدها بعد ما تتأكد من دقتها.'); } else say('⚠ '+E(j.error||'ما انحفظت')); } };
-document.getElementById('acc').onclick=()=>{ const b=document.getElementById('acb'); b.classList.toggle('on'); if(b.classList.contains('on')) accBox(); };
-document.getElementById('acb').onclick=ev=>{ if(ev.target.id==='acx') document.getElementById('acb').classList.remove('on'); };
+let VTJ=null;
+async function vtLoad(){ try{ VTJ=await (await fetch('/vid/train.json',{cache:'no-store'})).json(); }catch(e){ return; } if(document.getElementById('acb').classList.contains('on')) accBox(); }
+document.getElementById('acc').onclick=()=>{ const b=document.getElementById('acb'); b.classList.toggle('on'); if(b.classList.contains('on')){ accBox(); vtLoad(); } };
+document.getElementById('acb').onclick=async ev=>{ if(ev.target.id==='acx') document.getElementById('acb').classList.remove('on');
+  if(ev.target.id==='vtb'){ try{ await fetch('/vid/train',{method:'POST'}); }catch(e){} for(const ms of [300,2500,6000,15000]) setTimeout(vtLoad,ms); } };
 function view(id){ const c=CASES.find(x=>x.id===id), v=document.getElementById('vw'); VIEW=c?id:null; v.classList.toggle('on',!!c); if(!c) return;
   const im=document.getElementById('vi'); if(im.getAttribute('src')!==c.img) im.src=c.img||''; document.getElementById('vt').textContent=ttl(c)+' — '+sub(c)+(aiv(c)?'\\n'+aiv(c):'');
   const h=btns(c)+(T[c.cam]?'<button class="o" data-cam="'+E(c.cam)+'">🎥 الكاميرا</button>':'')+'<button class="o" data-x="1">✕ إغلاق</button>', b=document.getElementById('vb'); if(b._h!==h){ b._h=h; b.innerHTML=h; } }
@@ -1187,6 +1302,10 @@ class H(BaseHTTPRequestHandler):
                 num = lambda k: int((q.get(k) or ['0'])[0]) if (q.get(k) or ['0'])[0].isdigit() else 0
                 return self.jsend({'ok': True, 'p': round(p, 4), 'id': vid_log(cam, p, min(120, num('w')), 1 if num('cut') else 0)})
             except Exception as e: return self.jsend({'ok': False, 'error': str(e)[:120]})
+        if route == 'vid/train':   # «درّب هسة» من الجدار
+            self.rfile.read(int(self.headers.get('Content-Length', 0) or 0))
+            if not self.local_host(): return self.plain(403)
+            return self.jsend({'ok': vt_run()})
         if route in ('rules', 'rules/try', 'cases/judge'):   # وظائف بالعربي: حفظ/حذف/اعتماد، تجربة فورية، والحكم ✓/✗ على حالة وظيفة
             n = int(self.headers.get('Content-Length', 0) or 0)
             if n > 64 * 1024 or not self.local_host(): self.rfile.read(n); return self.plain(403)
@@ -1267,7 +1386,7 @@ class H(BaseHTTPRequestHandler):
                 old = [r['_fp'] for r in cases_scan() if r['id'] == name[5:-5] and os.path.isfile(r['_fp'])]
                 if old: d = os.path.dirname(old[0]); day = os.path.basename(d)
             os.makedirs(d, exist_ok=True)
-            tmp = os.path.join(d, name + '.tmp'); open(tmp, 'wb').write(body); os.replace(tmp, os.path.join(d, name))
+            tmp = os.path.join(d, name + '.tmp'); open(tmp, 'wb').write(body); os.replace(tmp, os.path.join(d, name)); SCAN_T.pop(d, None)
             return self.jsend({'ok': True, 'dir': os.path.join('نسخة مرصاد', day)})
         if route == 'hb':   # إيقاف باليد: كاميرا وحدة، أو المراقبة كلها من زر ⏻ بالجدار (الحارس ما يرجّع الجدار)
             self.rfile.read(int(self.headers.get('Content-Length', 0) or 0)); q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
@@ -1434,6 +1553,7 @@ class H(BaseHTTPRequestHandler):
         if path == 'vid/status':   # هل نموذج الفيديو المدرَّب جاهز على هذه الحاسبة؟
             ok = vid_load(); return self.jsend({'ok': ok, 'th': (VID['head'] or {}).get('th', 0.5) if ok else None, 'error': VID['err']})
         if path == 'rules.json': return self.jsend(rules_state())
+        if path == 'vid/train.json': return self.jsend(vt_state() | {'busy': VT['busy'], 'need': list(VT_MIN)})
         if path == 'ai/status':
             m, tags = local_model(); g = gpu_info()
             return self.jsend({'ok': bool(m), 'model': m or '', 'installed': tags[:20], 'ollama': ollama_up(), 'gpu': g, 'suggest': pick_model(g['vram_gb']), 'pull': PULL, 'inst': INST, 'win': os.name == 'nt', 'auto': AUTO['state'], 'auto_on': AUTO['on'], 'err': AUTO['err']})
@@ -1650,6 +1770,7 @@ def main():
         except Exception: pass
     store_load(); threading.Thread(target=store_saver, daemon=True).start()
     keep_awake(); threading.Thread(target=watchdog, args=(port,), daemon=True).start()
+    threading.Thread(target=vt_loop, daemon=True).start()   # تدريب نموذج الفيديو على كاميرات الشركة (مرة باليوم، وما يبدّل إلا إذا صار أدق)
     threading.Thread(target=rules_loop, daemon=True).start()   # وظائف بالعربي (ما تسوي شي إذا ماكو وظائف)
     if (BUNDLE or os.environ.get('MIRSAD_AUTO_AI')) and cfg_auto_ai(): threading.Thread(target=auto_ai, daemon=True).start()   # الذكاء المحلي يتنصب وحده
     if BUNDLE or '--open' in sys.argv:   # ملف exe: يفتح جدار الكاميرات وحده (هو الواجهة ومنه تشتغل كل الكاميرات)، وإذا ماكو كاميرات يفتح الإعداد
