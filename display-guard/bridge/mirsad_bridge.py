@@ -122,6 +122,9 @@ def snapshot(host, user, pw, ch, http=80):
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 SOI, EOI = b'\xff\xd8', b'\xff\xd9'
+QUAL = {'light': {'stream': 2, 'fps': 6, 'width': 1280}, 'high': {'stream': 1, 'fps': 12, 'width': 1920}}
+PROG_LINE = re.compile(rb'^[a-z_0-9]+=')
+HW_LINE = re.compile(rb'AVHWDeviceContext|Device creation failed|hwaccel|Failed setup for format')
 STALL = 30   # ثوانٍ بلا أي صورة من ffmpeg وهو حيّ = بث متجمّد، يُعاد تشغيله
 
 
@@ -156,13 +159,13 @@ def same_net(ip):
     return any(l.rsplit('.', 1)[0] == ip.rsplit('.', 1)[0] for l in local_ips())
 
 
-def rtsp_url(cfg, cam):
+def rtsp_url(cfg, cam, stream=None):
     """رابط البث: إما مكتوب كاملاً في الكاميرا، أو يُبنى من بيانات الـ NVR ورقم القناة (101 رئيسي / 102 خفيف)."""
     if cam.get('rtsp'):
         return cam['rtsp']
     n = (cfg.get('nvrs') or {}).get(cam.get('nvr') or '') or cfg.get('nvr') or {}
     user, pw = urllib.parse.quote(n.get('user', ''), safe=''), urllib.parse.quote(n.get('password', ''), safe='')
-    stream = cam.get('stream', 2)  # 2 = البث الخفيف (sub-stream): يكفي للتحليل ولا يثقّل الـ NVR
+    if stream is None: stream = cam.get('stream', 2)  # 1 = البث الرئيسي (نفس صورة قسم المتابعة)، 2 = البث الخفيف
     return 'rtsp://%s:%s@%s:%d/Streaming/Channels/%d%02d' % (user, pw, n['host'], int(n.get('rtsp_port', 554)), int(cam['channel']), int(stream))
 
 
@@ -191,9 +194,14 @@ def hint(err):
 class Cam:
     def __init__(self, cfg, cam):
         self.id, self.name = cam['id'], cam.get('name', cam['id'])
-        self.fps, self.width = int(cam.get('fps', cfg.get('fps', 6))), int(cam.get('width', cfg.get('width', 1280)))
-        self.src = cam.get('file') or rtsp_url(cfg, cam)
-        self.is_file = bool(cam.get('file'))
+        self.cfg, self.cam, self.is_file = cfg, cam, bool(cam.get('file'))
+        # (شكوى ميدانية 2026-12: «الصورة مو مثل قسم المتابعة: ضعيفة وبطيئة وتتأخر») كان الجسر يسحب البث الخفيف دائماً (صغير، 6 صور/ث).
+        # الآن «عالية» هي الافتراضي: البث الرئيسي بعرض حتى 1920 و12 صورة/ث مع فكّ ترميز بكرت الشاشة إن وُجد. وإذا الحاسبة أو الشبكة
+        # ما لحّگت (ffmpeg يتأخر عن الوقت الحقيقي) أو البث الرئيسي ما انفتح، ترجع هاي الكاميرا وحدها للخفيف تلقائياً
+        q = cam.get('quality', cfg.get('quality', 'high'))
+        self.q = 'light' if (self.is_file or q not in QUAL) else q
+        self.fell, self.hi_fail, self.prog = '', 0, collections.deque(maxlen=12)
+        self.setq()
         self.frame, self.t, self.n, self.err, self.restarts = None, 0.0, 0, '', 0
         self.cv = threading.Condition()
         self.want = threading.Event()   # ملف اختبار: يبدأ من أوله عند أول اتصال (حتى تطابق التجربة ما صُوّر)
@@ -201,32 +209,63 @@ class Cam:
         self.alive, self.proc = True, None
         threading.Thread(target=self.run, daemon=True).start()
 
+    def setq(self):
+        d, cam, cfg = QUAL[self.q], self.cam, self.cfg
+        self.fps, self.width = int(cam.get('fps', cfg.get('fps', d['fps']))), int(cam.get('width', cfg.get('width', d['width'])))
+        self.src = cam.get('file') or rtsp_url(cfg, cam, cam.get('stream', d['stream']))
+
+    def fall(self, why):
+        if self.q != 'high': return
+        self.q, self.fell = 'light', why; self.setq(); self.prog.clear()
+        print('[%s] %s — رجعت للجودة الخفيفة' % (self.id, why), flush=True)
+
     def stop(self):
         self.alive = False; self.want.set()
+        with self.cv: self.cv.notify_all()   # الاتصالات المفتوحة تنتقل فوراً للكاميرا الجديدة
         try: self.proc and self.proc.kill()
         except Exception: pass
 
     def cmd(self):
+        hi = self.q == 'high' and not self.is_file; hw = str(self.cfg.get('hwaccel', 'auto'))
+        # الجودة العالية: فكّ الترميز بكرت الشاشة إن وُجد (وإلا بالمعالج تلقائياً)، وبلا تكبير فوق حجم الكاميرا،
+        # (‎-fflags nobuffer جُرّب وأوقف الصور كلياً على ملف: لا يُضاف)
+        # وسطور تقدّم كل ثانيتين على stderr (out_time_us) نعرف منها هل ffmpeg يلحّگ على الوقت الحقيقي
         inp = (['-re', '-stream_loop', '-1', '-i', self.src] if self.is_file
-               else ['-rtsp_transport', 'tcp', '-timeout', '10000000', '-i', self.src])
-        return [FFMPEG, '-nostdin', '-loglevel', 'error', *inp, '-an',
-                '-vf', 'fps=%d,scale=%d:-2' % (self.fps, self.width), '-q:v', '3', '-f', 'image2pipe', '-vcodec', 'mjpeg', '-']
+               else [*(['-hwaccel', hw] if hi and hw != 'none' else []), '-rtsp_transport', 'tcp', '-timeout', '10000000', '-i', self.src])
+        vf = ("fps=%d,scale='min(%d,iw)':-2" if hi else 'fps=%d,scale=%d:-2') % (self.fps, self.width)
+        return [FFMPEG, '-nostdin', '-loglevel', 'error', *(['-progress', 'pipe:2', '-stats_period', '2'] if hi else []), *inp, '-an',
+                '-vf', vf, '-q:v', '3', '-f', 'image2pipe', '-vcodec', 'mjpeg', '-']
 
     def drain(self, p, tail):
         # ffmpeg يكتب أخطاء فكّ الترميز على stderr طوال أيام؛ إذا لم تُقرأ أولاً بأول يمتلئ الأنبوب (64KB) فيتجمّد ffmpeg والبث للأبد
         try:
             for line in iter(p.stderr.readline, b''):
+                if line.startswith(b'out_time_us='):
+                    v = line[12:].strip()
+                    if v.isdigit(): self.prog.append((time.time(), int(v)))
+                    continue
+                if PROG_LINE.match(line) or HW_LINE.search(line): continue   # سطور التقدّم ومحاولات كرت الشاشة ليست أخطاء بث
                 tail.append(line[:300])
         except Exception: pass
 
     def guard(self, p, t0):
         # ffmpeg حيّ لكن بلا صور (بث متجمّد): نقتله ليُعاد تشغيله تلقائياً
+        slow = 0
         while self.alive and p.poll() is None:
             time.sleep(2)
             if time.time() - max(self.t, t0) > STALL:
                 try: p.kill()
                 except Exception: pass
                 return
+            # الجودة العالية: وقت الفيديو الخارج يمشي أبطأ من الساعة (أقل من 80% على مدى ~20 ث، 3 فحوص متتالية) = الحاسبة/الشبكة ما تلحّگ
+            if self.q == 'high' and len(self.prog) >= 10:
+                (ta, va), (tb, vb) = self.prog[0], self.prog[-1]
+                slow = slow + 1 if (tb - ta >= 15 and 0 <= vb - va < 0.8e6 * (tb - ta)) else 0
+                if slow >= 3:
+                    self.fall('الحاسبة أو الشبكة ما لحّگت على الجودة العالية')
+                    try: p.kill()
+                    except Exception: pass
+                    return
 
     def run(self):
         while self.alive:
@@ -235,12 +274,12 @@ class Cam:
             try:
                 p = self.proc = subprocess.Popen(self.cmd(), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                 if not self.alive: p.kill()   # stop() وصل أثناء إنشاء العملية: لا نترك ffmpeg يتيماً
-                tail = collections.deque(maxlen=30)
+                tail = collections.deque(maxlen=30); n0, hi0 = self.n, self.q == 'high'; self.prog.clear()
                 threading.Thread(target=self.drain, args=(p, tail), daemon=True).start()
                 threading.Thread(target=self.guard, args=(p, time.time()), daemon=True).start()
                 buf = b''
                 while True:
-                    chunk = p.stdout.read(65536)
+                    chunk = p.stdout.read1(65536)   # ما هو متاح الآن (read كان ينتظر 64KB كاملة: تأخير حتى صورة كاملة)
                     if not chunk:
                         break
                     buf += chunk
@@ -260,6 +299,9 @@ class Cam:
                 time.sleep(0.2)   # مهلة قصيرة ليكمل خيط القراءة آخر سطور الخطأ
                 err = b''.join(tail).decode('utf-8', 'replace').strip().splitlines()
                 self.err = (err[-1] if err else 'انقطع البث') [:200]
+                if hi0 and self.q == 'high':   # البث الرئيسي ما طلّع ولا صورة مرتين ورا بعض: نجرّب الخفيف
+                    self.hi_fail = self.hi_fail + 1 if self.n == n0 else 0
+                    if self.hi_fail >= 2: self.fall('البث الرئيسي ما انفتح')
             except FileNotFoundError:
                 self.err = 'ffmpeg غير مثبّت على هذا الكمبيوتر'
             except Exception as e:
@@ -271,7 +313,7 @@ class Cam:
 
     def status(self):
         a = ALERT.get(self.id); a = {'st': a['st'], 'inc': a['inc'], 'pend': a['pend']} if a and time.time() - a['t'] < 240 else {'st': 'off', 'inc': 0, 'pend': 0}
-        return {'alert': a, 'id': self.id, 'name': self.name, 'fps': self.fps, 'width': self.width, 'frames': self.n,
+        return {'alert': a, 'id': self.id, 'name': self.name, 'fps': self.fps, 'width': self.width, 'quality': self.q, 'fell': self.fell, 'frames': self.n,
                 'age': round(time.time() - self.t, 1) if self.t else None, 'ok': bool(self.t and time.time() - self.t < 5), 'waiting': not self.want.is_set(),
                 'error': safe(self.err), 'hint': hint(self.err), 'restarts': self.restarts, 'source': 'file' if self.is_file else safe(self.src)}
 
@@ -283,10 +325,9 @@ CFG_PATH = os.path.join(HERE, 'cameras.json')
 
 def load_cams(cfg):
     migrate(cfg)
-    for c in CAMS.values(): c.stop()
-    CAMS.clear()
-    for cam in cfg.get('cameras', []):
-        CAMS[cam['id']] = Cam(cfg, cam)
+    old = list(CAMS.values()); new = {cam['id']: Cam(cfg, cam) for cam in cfg.get('cameras', [])}
+    CAMS.clear(); CAMS.update(new)
+    for c in old: c.stop()   # بعد تسجيل الجديدة: الاتصالات المفتوحة (تبويبات الكاميرات) تلقاها فوراً وتكمل عليها
 
 
 SETUP_CSS = r'''<style>
@@ -592,7 +633,7 @@ def wall_page():
     return ("""<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>مِرصاد · جدار الكاميرات</title>""" + css + """
 <style>.st{position:absolute;top:8px;left:8px;font-size:12px;border-radius:99px;padding:1px 9px;font-weight:700}.ok{background:var(--good);color:#06142e}.no{background:var(--bad);color:#2a0606}
 .ft{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px;background:var(--panel)}.ft b{font-size:14px}.ft small{color:var(--mut)} #wall .cam{background:var(--panel);align-self:start} #wall a.b2{white-space:nowrap;flex:none} #wall img[data-bad]{visibility:hidden}
-.sv,#fs{padding:4px 12px;font-size:13px}.sv.on{background:var(--cyan);color:#06142e}
+.sv,.qv,#fs{padding:4px 12px;font-size:13px}.sv.on,.qv.on{background:var(--cyan);color:#06142e}
 #split{display:grid;gap:6px;background:#000;padding:6px;border-radius:12px}#split .t{position:relative;border:4px solid #5b6577;border-radius:8px;overflow:hidden;background:#000;aspect-ratio:16/9}
 #split .t img{width:100%;height:100%;object-fit:contain;display:block}#split .t b{position:absolute;bottom:6px;right:8px;background:#000a;color:#fff;font-size:13px;border-radius:6px;padding:1px 8px}
 #split .t.a-green{border-color:#22c55e}#split .t.a-yellow{border-color:#f5c518}#split .t.a-red{border-color:#ef4444;animation:blink 1s infinite}
@@ -602,19 +643,21 @@ def wall_page():
 <div class="hd">""" + logo + """<div class="t"><b>جدار الكاميرات</b><span id="sum">…</span></div></div>
 <div class="lg"><span><i style="background:#22c55e"></i>تراقب، كل شي تمام</span><span><i style="background:#f5c518"></i>حالة شيل ضمن المهلة</span><span><i style="background:#ef4444"></i>تنبيه مفتوح</span><span><i style="background:#5b6577"></i>مو مفتوحة بمِرصاد</span></div>
 <div class="lg" style="gap:8px"><b style="margin-inline-end:6px">📺 شاشة مقسّمة:</b><button type="button" class="b2 sv" data-n="0">صور</button><button type="button" class="b2 sv" data-n="1">1</button><button type="button" class="b2 sv" data-n="4">4</button><button type="button" class="b2 sv" data-n="9">9</button><button type="button" class="b2 sv" data-n="16">16</button><button type="button" class="b2" id="fs">⛶ ملء الشاشة</button><span id="pg" class="small"></span></div>
+<div class="lg" style="gap:8px"><b style="margin-inline-end:6px">🎚 جودة الصورة:</b><button type="button" class="b2 qv" data-q="high">عالية (مثل قسم المتابعة)</button><button type="button" class="b2 qv" data-q="light">خفيفة (أخف على الحاسبة)</button><span id="qn" class="small"></span></div>
 <div id="split" style="display:none"></div>
 <div id="wall" class="grid"></div>
 <div class="card" style="margin-top:6px"><h2>🔔 حالات كل الكاميرات (اليوم)</h2><div id="cs" class="small">…</div></div><div class="small"><a href="/setup">إضافة أو تعديل الكاميرات</a> · <a href="/app">فتح مِرصاد</a></div></main>
 <script>
+window.name='mirsad_wall';   // زر «جدار الكاميرات» داخل مِرصاد يرجع لهذا التبويب نفسه
 const W=document.getElementById('wall');
 async function tick(){ let L=[]; try{ L=(await (await fetch('/cameras.json',{cache:'no-store'})).json()).cameras||[]; }catch(e){}
   const ok=L.filter(c=>c.ok).length; document.getElementById('sum').textContent=L.length?(ok+' من '+L.length+' كاميرا تعمل'):'ما مضاف كاميرات بعد';
   L.forEach(c=>{ let el=document.getElementById('c_'+c.id); if(!el){ el=document.createElement('div'); el.id='c_'+c.id; el.className='cam'; el.style.cursor='default';
-      el.innerHTML='<img alt=""><span class="st"></span><div class="ft"><div><b></b><br><small></small></div><a class="b2" style="padding:6px 10px;border-radius:9px;text-decoration:none" href="/app#cam-'+c.id+'" target="_blank">فتح بمِرصاد</a></div>'; W.appendChild(el); }
+      el.innerHTML='<img alt=""><span class="st"></span><div class="ft"><div><b></b><br><small></small></div><a class="b2" style="padding:6px 10px;border-radius:9px;text-decoration:none" href="/app#cam-'+c.id+'" target="mirsad_cam_'+c.id+'">فتح بمِرصاد</a></div>'; W.appendChild(el); }
     const im=el.querySelector('img'); if(c.ok){ im.removeAttribute('data-bad'); im.src='/cam/'+c.id+'.jpg?t='+Date.now(); } else im.setAttribute('data-bad','1'); el.querySelector('b').textContent=c.name;
     const s=el.querySelector('.st'); s.className='st '+(c.ok?'ok':'no'); s.textContent=c.ok?'● يعمل':'● متوقف';
     const a=c.alert||{st:'off'}; el.className='cam a-'+a.st;
-    el.querySelector('small').textContent=(a.st==='red'?'🔴 '+a.inc+' تنبيه مفتوح · ':a.st==='yellow'?'🟡 '+a.pend+' ضمن المهلة · ':a.st==='green'?'🟢 تراقب · ':'⚪ مو مفتوحة بمِرصاد · ')+(c.ok?(c.fps+' صورة/ث'):(c.hint||c.error||'يتصل…')); }); }
+    el.querySelector('small').textContent=(a.st==='red'?'🔴 '+a.inc+' تنبيه مفتوح · ':a.st==='yellow'?'🟡 '+a.pend+' ضمن المهلة · ':a.st==='green'?'🟢 تراقب · ':'⚪ مو مفتوحة بمِرصاد · ')+(c.ok?(c.fps+' صورة/ث · '+(c.quality==='high'?'جودة عالية':'جودة خفيفة')+(c.fell?' ⚠':'')):(c.hint||c.error||'يتصل…')); }); }
 const KN={removal:'نقص',night:'نقص ليلي',weak:'نقص غير مؤكد',added:'إضافة',moved:'نقل',swap:'تبديل',tamper:'عبث بالكاميرا',conceal:'اشتباه إخفاء',blocked:'محجوب'};
 const SN={incident:['🔴','تنبيه مفتوح'],pending:['🟡','ضمن المهلة'],returned:['🟢','رجعت'],sold:['🟢','انباعت'],moved:['🟢','انتقلت'],resolved:['⚪','انحسمت'],info:['⚪','معلومة']};
 const E=t=>String(t||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -633,6 +676,11 @@ document.querySelectorAll('.sv').forEach(b=>b.onclick=()=>{ SPL=+b.dataset.n; tr
 document.getElementById('fs').onclick=()=>{ const sp=document.getElementById('split'); (SPL?sp:document.documentElement).requestFullscreen&&(SPL?sp:document.documentElement).requestFullscreen(); };
 setInterval(()=>{ if(SPL && !CAMS.some(c=>(c.alert||{}).st==='red')){ page++; layout(); } },20000);
 const tick0=tick; tick=async()=>{ try{ CAMS=(await (await fetch('/cameras.json',{cache:'no-store'})).json()).cameras||[]; }catch(e){} if(SPL){ const ok=CAMS.filter(c=>c.ok).length; document.getElementById('sum').textContent=CAMS.length?(ok+' من '+CAMS.length+' كاميرا تعمل'):''; layout(); } else await tick0(); };
+// جودة الصورة: زر واحد لكل الكاميرات. ⚠ = الكاميرا رجعت للخفيف وحدها (الحاسبة أو الشبكة ما لحّگت، أو البث الرئيسي ما انفتح)
+function qshow(){ const hi=CAMS.filter(c=>c.quality==='high').length, f=CAMS.filter(c=>c.fell); document.querySelectorAll('.qv').forEach(b=>b.classList.toggle('on',CAMS.length&&(b.dataset.q==='high')===(hi+f.length>0)));
+  document.getElementById('qn').textContent=f.length?('⚠ '+f.length+' كاميرا رجعت للخفيف وحدها: '+f[0].fell):''; }
+document.querySelectorAll('.qv').forEach(b=>b.onclick=async()=>{ document.getElementById('qn').textContent='⏳ يعيد فتح الكاميرات…'; try{ await fetch('/quality',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'q='+b.dataset.q}); }catch(e){} setTimeout(tick,1500); });
+const tick1=tick; tick=async()=>{ await tick1(); if(!SPL){ try{ CAMS=(await (await fetch('/cameras.json',{cache:'no-store'})).json()).cameras||[]; }catch(e){} } qshow(); };
 layout(); tick(); setInterval(tick,2500); cases(); setInterval(cases,5000);
 </script></body></html>""").encode()
 
@@ -714,6 +762,15 @@ class H(BaseHTTPRequestHandler):
         if route == 'hb':   # المستخدم وقّف مراقبة الكاميرا بإيده: الحارس ما يرجّعها
             self.rfile.read(int(self.headers.get('Content-Length', 0) or 0))
             return self.jsend({'ok': hb((urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('cam') or [''])[0], stop=True)})
+        if route == 'quality':   # جودة الصورة لكل الكاميرات: high (البث الرئيسي) أو light (البث الخفيف)
+            q = urllib.parse.parse_qs(self.rfile.read(int(self.headers.get('Content-Length', 0) or 0)).decode('utf-8')).get('q', [''])[0]
+            if q not in QUAL: return self.jsend({'ok': False})
+            cfg = {}
+            try: cfg = json.load(open(CFG_PATH, encoding='utf-8-sig'))
+            except Exception: pass
+            cfg['quality'] = q; json.dump(cfg, open(CFG_PATH, 'w', encoding='utf-8'), ensure_ascii=False, indent=2)
+            load_cams(cfg); CFG.update(cfg)
+            return self.jsend({'ok': True, 'quality': q})
         if route == 'autostart':   # اختصار في مجلد «بدء التشغيل» بويندوز: يفتح مِرصاد وحده كل صباح
             self.rfile.read(int(self.headers.get('Content-Length', 0) or 0))
             ok = False
@@ -835,8 +892,13 @@ class H(BaseHTTPRequestHandler):
                 last = c.n if c.frame is None else -1   # لا صورة بعد: ننتظر أول صورة
                 try:
                     while True:
+                        # الكاميرا أُعيد إنشاؤها (حفظ الإعدادات أو تغيير الجودة): نكمل على الجديدة بنفس الاتصال حتى ما يتجمّد التبويب المفتوح
+                        if not c.alive:
+                            c = CAMS.get(cid)
+                            if not c: return
+                            c.want.set(); last = -1
                         with c.cv:
-                            c.cv.wait_for(lambda: c.n != last and c.frame is not None, timeout=10)
+                            c.cv.wait_for(lambda: (c.n != last and c.frame is not None) or not c.alive, timeout=10)
                             if c.n == last or c.frame is None:
                                 continue
                             jpg, last = c.frame, c.n
@@ -944,8 +1006,9 @@ def main():
         prev = [c for c in tabs_load() if c in CAMS]
         if prev:
             for i, c in enumerate(prev): threading.Timer(1.5 + 2 * i, open_cam, (port, c)).start()
+            threading.Timer(3 + 2 * len(prev), lambda: webbrowser.open('http://127.0.0.1:%d/cameras' % port)).start()   # ونختم بجدار الكاميرات: هو الواجهة
         else:
-            threading.Timer(1.5, lambda: webbrowser.open('http://127.0.0.1:%d/%s' % (port, 'app' if CAMS else 'setup'))).start()
+            threading.Timer(1.5, lambda: webbrowser.open('http://127.0.0.1:%d/%s' % (port, 'cameras' if CAMS else 'setup'))).start()
     srv.serve_forever()
 
 

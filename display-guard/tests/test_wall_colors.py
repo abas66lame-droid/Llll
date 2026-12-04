@@ -32,8 +32,15 @@ async def main():
             await app.wait_for_timeout(1500); import glob; f = glob.glob(os.path.join(d, 'نسخة مرصاد', '*', 'case_w1.json'))
             res['backup'] = bool(f) and json.load(open(f[0], encoding='utf-8'))['resolution'] == 'theft'
             r = await app.evaluate("fetch('/backup?name=' + encodeURIComponent('../evil.json'), { method: 'POST', body: 'x' }).then(r => r.json())"); res['safe_name'] = not r['ok']
+            # (شكوى ميدانية 2026-12) «ما أگدر أرجع لجدار الكاميرات بعد ما أدخل على المراقبة»: زر بالرأس يفتح الجدار بتبويبه والمراقبة تبقى شغّالة
+            async with ctx.expect_page() as np: await app.click('text=جدار الكاميرات')
+            w2 = await np.value; await w2.wait_for_load_state(); res['back_to_wall'] = w2.url.endswith('/cameras') and await w2.locator('#wall').count() == 1 and await app.evaluate('S.running')
+            # زر جودة الصورة بالجدار: ينحفظ بالإعدادات والكاميرات ترجع تشتغل
+            await wall.click('text=خفيفة'); await wall.wait_for_timeout(5000)
+            res['quality_saved'] = json.load(open(os.path.join(d, 'cameras.json'), encoding='utf-8')).get('quality') == 'light'
+            st = json.load(urllib.request.urlopen('http://127.0.0.1:%d/cameras.json' % PORT, timeout=3))['cameras'][0]; res['after_quality'] = [st['ok'], st['quality']]
             await b.close()
     finally: br.terminate()
-    ok = 'a-green' in res['green'] and 'a-red' in res['red'] and 'a-green' in res['after_ok'] and res['resolved'] == 'theft' and res['backup'] and res['safe_name'] and res['wall_case'] and not errs
+    ok = 'a-green' in res['green'] and 'a-red' in res['red'] and 'a-green' in res['after_ok'] and res['resolved'] == 'theft' and res['backup'] and res['safe_name'] and res['wall_case'] and res['back_to_wall'] and res['quality_saved'] and res['after_quality'] == [True, 'light'] and not errs
     print('PASS' if ok else 'FAIL', 'wall colors', res, errs[:2]); sys.exit(0 if ok else 1)
 asyncio.run(main())

@@ -1744,6 +1744,7 @@ async function accNew(){ try{ $('#am').textContent = '…'; await ACC.create($('
 function header(){
   const c = counts();
   $('#hdr').innerHTML = `<div style="display:flex;align-items:center;gap:8px"><span style="width:34px;flex:none;display:inline-flex">${MIRSAD_ICON}</span><div><b>مِرصاد <span style="font-weight:600;opacity:.7;font-size:.8em">MIRSAD</span></b><small>${esc(S.cfg.site)}</small></div></div><span class="sp"></span>
+    ${typeof onBridge === 'function' && onBridge() ? '<a class="badge" href="/cameras" target="mirsad_wall" title="يفتح جدار الكاميرات بتبويبه، والمراقبة هنا تبقى شغّالة" style="text-decoration:none;cursor:pointer;color:inherit">▦ جدار الكاميرات</a>' : ''}
     ${S.running ? '<span class="badge green">المراقبة تعمل</span>' : '<span class="badge red">المراقبة متوقفة</span>'}
     ${isTest() ? `<span class="badge amber">وضع الاختبار: مهلة ${fmtGrace()}</span>` : ''}${isNight() ? '<span class="badge">مراقبة ليلية</span>' : ''}${c.incident ? `<span class="badge red">${c.incident} تنبيه مفتوح</span>` : ''}`;
   const T = SIMPLE ? [['mon', '◉', 'المراقبة'], ['ev', '⚠', 'الحالات'], ['zones', '▦', 'العارضات']] : [['mon', '◉', 'المراقبة'], ['ev', '⚠', 'التنبيهات'], ['zones', '▦', 'العارضات'], ['rep', '📈', 'التقارير']]; // مبسّط بطلب الشركة: الإعدادات والمبيعات والحسابات مخفية (الإعدادات من رابط صغير بآخر التقارير)
@@ -1978,7 +1979,7 @@ function fullLive(){ const el = $('#live'); if(!el) return;
 let facingNow = 'environment';
 function flipCam(){ facingNow = facingNow === 'environment' ? 'user' : 'environment'; startCamera(null, facingNow); }
 /* ----- كاميرات هكفيجن عبر «جسر مِرصاد» (bridge/mirsad_bridge.py على كمبيوتر المحل) -----
-   المتصفح لا يفتح RTSP؛ الجسر يسحب البث الخفيف من الـ NVR ويقدّمه MJPEG على localhost، ونحن نرسمه على canvas ونحوّله لبث فيديو عادي،
+   المتصفح لا يفتح RTSP؛ الجسر يسحب البث من الـ NVR (الرئيسي بالجودة العالية، أو الخفيف) ويقدّمه MJPEG على localhost، ونحن نرسمه على canvas ونحوّله لبث فيديو عادي،
    فيعمل المحرك والمقاطع وكل شيء كما مع كاميرا الموبايل */
 const bridgeUrl = () => (S.cfg.bridgeUrl || (/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(location.origin) ? location.origin : 'http://127.0.0.1:8765')).replace(/\/+$/, '');
 async function pickBridge(){
