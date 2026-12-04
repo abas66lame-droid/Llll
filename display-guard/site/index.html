@@ -30,7 +30,7 @@ h2{font-size:18px;margin:16px 0 6px}
 .kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:12px}
 .kpi{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:11px 12px}.kpi .v{font-size:23px;font-weight:700}.kpi .l{font-size:12px;color:var(--mut)}
 .live{position:relative;background:#111;border-radius:var(--r);overflow:hidden;border:1px solid var(--line)}
-.live video,.live canvas.v{width:100%;display:block}
+.live video,.live canvas.v,.live img.v{width:100%;display:block}
 .live svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .lvw{position:relative}
 .live:fullscreen{display:flex;align-items:center;justify-content:center;border-radius:0;border:0}.live:fullscreen .lvw{width:min(100vw,calc(100vh * var(--ar,1.333)))}
@@ -95,6 +95,23 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:7px 6px;b
 .src{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
 .src button{text-align:right;border:1px solid var(--line);border-radius:12px;padding:14px;background:#fff}
 .src button b{display:block;font-size:15px;margin-bottom:4px}.src button.on{border-color:var(--pri);background:var(--pril)}
+/* وضع الجدار: الصفحة داخل بلاطة بجدار الكاميرات، يظهر البث الحي وتنبيهه فقط */
+html.wallmode,html.wallmode body{height:100%;margin:0}html.wallmode body{padding:0!important}
+html.wallmode header,html.wallmode nav.tabs,html.wallmode #xcam,html.wallmode .fsb{display:none!important}
+html.wallmode[data-tab="mon"] body{background:#000;overflow:hidden}
+html.wallmode[data-tab="mon"] #view{max-width:none;margin:0;padding:0;height:100vh}html.wallmode[data-tab="mon"] #view>*:not(#live){display:none!important}
+/* تفاصيل الحالات داخل الكاميرا المكبّرة (من زر «التفاصيل» أو من قائمة الحالات بالجدار) مع زر يرجّع للبث */
+html.wallmode:not([data-tab="mon"]) #view{padding-top:58px}
+#wback{display:none}html.wallmode:not([data-tab="mon"]) #wback{display:block;position:fixed;top:10px;left:10px;z-index:60;background:var(--nav);color:#fff;border:0;border-radius:9px;padding:8px 14px;font:inherit;font-size:14px;cursor:pointer}
+html.wallmode #live{display:flex;align-items:center;justify-content:center;height:100vh;border:0;border-radius:0;background:#000;cursor:zoom-in}html.wallmode.zoomed #live{cursor:default}
+html.wallmode #live .lvw{width:min(100vw,calc(100vh * var(--ar,1.778)))}
+html.wallmode .alertbar{position:absolute;top:4px;left:4px;right:4px;border-radius:10px;box-shadow:0 4px 18px #0007}
+html.wallmode:not(.zoomed) .alertbar{padding:5px 7px;gap:6px}html.wallmode:not(.zoomed) .alertbar img{height:34px;max-width:54px}html.wallmode:not(.zoomed) .alertbar .t{font-size:12.5px}html.wallmode:not(.zoomed) .alertbar .s{font-size:11px}
+html.wallmode:not(.zoomed) .alertbar .btns{flex-direction:row;flex-wrap:wrap;justify-content:flex-end;max-width:48%}html.wallmode:not(.zoomed) .alertbar button{padding:4px 7px;font-size:11.5px}
+.wbar{display:none}html.wallmode.zoomed .wbar{display:flex;gap:8px;position:absolute;bottom:10px;left:10px;z-index:5}
+.wbar button{background:#000c;color:#fff;border:1px solid #fff6;border-radius:9px;padding:8px 14px;font:inherit;font-size:14px;cursor:pointer}
+html.wallmode .toast{top:8px}
+#wst{position:fixed;inset:0;z-index:1;display:flex;align-items:center;justify-content:center;text-align:center;white-space:pre-line;padding:12px;background:#000;color:#9fb0d0;font-size:14px}
 </style>
 </head>
 <body>
@@ -105,6 +122,48 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:7px 6px;b
 <video id="vid" autoplay muted playsinline style="display:none"></video>
 <script>
 "use strict";
+/* =================== جدار الكاميرات: كل كاميرا بإطار له عنوانه + تخزين مشترك عبر الجسر =================== */
+// (شكوى ميدانية 2026-12: «الكاميرات تفصل وتطفي وتتبدل بيناتها») المتصفح يفتح 6 اتصالات بس لنفس العنوان ويشغّل كل صفحات نفس الموقع بعملية وحدة.
+// فالجدار يفتح كل كاميرا بإطار عنوانه k….localhost: كل كاميرا باتصالاتها ونواتها. بس تخزين المتصفح مفصول لكل عنوان، فالإعدادات والعارضات
+// والتعلّم تنحفظ عند الجسر (store.json) وتتوزع على كل الإطارات فوراً، مع نفس حدث storage اللي تعتمد عليه التبويبات
+const BR_RE = /^http:\/\/(127\.0\.0\.1|localhost|[a-z0-9-]+\.localhost):\d+$/, BR_ORIGIN = typeof location !== 'undefined' && BR_RE.test(location.origin);
+const PARENT = (() => { try{ if(!BR_ORIGIN || window.parent === window) return ''; const o = (location.ancestorOrigins && location.ancestorOrigins[0]) || new URL(document.referrer).origin;
+  return BR_RE.test(o) && new URL(o).port === location.port ? o : ''; }catch(e){ return ''; } })();
+const WALL = !!PARENT && /[?&]wall=1\b/.test(location.search);   // داخل بلاطة بالجدار (ومن الجدار المحلي فقط)
+// كاميرا مفتوحة بتبويب لوحدها على الجسر (تبويب قديم رجّعه المتصفح، أو رابط محفوظ): تروح للجدار، حتى ما تنراقب نفس الكاميرا مرتين وتتكرر تنبيهاتها
+const GOWALL = BR_ORIGIN && !WALL && window.top === window && /^#cam-/.test(location.hash) && !/[?&]solo=1\b/.test(location.search);
+if(GOWALL) location.replace('/cameras');
+const SHARE = { on: false, v: 0, me: Math.random().toString(36).slice(2, 12), pend: {}, fly: {}, busy: false,
+  ok: k => /^(haris_|mirsad_)[\w-]{0,80}$/.test(k),
+  push(k, v){ this.pend[k] = v; this.flush(); },
+  async flush(){ if(this.busy) return; this.busy = true;   // طلب واحد بالمرة وبالترتيب: آخر قيمة لكل مفتاح هي اللي تثبت
+    while(Object.keys(this.pend).length){ const p = this.fly = this.pend; this.pend = {};
+      try{ const r = await fetch('/store', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ src: this.me, set: p }) }); if(!r.ok) throw 0; this.fly = {}; }
+      catch(e){ this.pend = Object.assign(p, this.pend); this.fly = {}; await new Promise(r => setTimeout(r, 2000)); } }
+    this.busy = false; },
+  apply(ch){ for(const k in ch){ if(k in this.pend || k in this.fly || !this.ok(k)) continue; const old = localStorage.getItem(k), nv = ch[k]; if(old === nv) continue;
+      try{ nv == null ? this._del.call(localStorage, k) : this._set.call(localStorage, k, nv); }catch(e){}
+      try{ window.dispatchEvent(new StorageEvent('storage', { key: k, oldValue: old, newValue: nv, storageArea: localStorage, url: location.href })); }catch(e){} } },
+  async watch(){ for(;;){ try{ const r = await fetch('/store/wait?v=' + this.v + '&src=' + this.me, { cache: 'no-store' }); if(!r.ok) throw 0; const j = await r.json(); this.apply(j.ch || {}); this.v = j.v; }catch(e){ await new Promise(r => setTimeout(r, 3000)); } } },
+  init(){ if(!BR_ORIGIN) return; let j = null;
+    const get = () => { const x = new XMLHttpRequest(); x.open('GET', '/store.json', false); x.send(); return x.status === 200 ? JSON.parse(x.responseText) : null; };
+    try{ j = get(); }catch(e){}
+    if(!j || !j.store) return;   // جسر قديم بلا تخزين مشترك: كل شي يبقى مثل قبل
+    const mine = {}; for(let i = 0; i < localStorage.length; i++){ const k = localStorage.key(i); if(this.ok(k)) mine[k] = localStorage.getItem(k); }
+    if(!j.seeded && !WALL){   // أول تشغيل بعد التحديث: اللي محفوظ بهذا المتصفح ينرفع للجسر مرة وحدة
+      try{ const x = new XMLHttpRequest(); x.open('POST', '/store', false); x.setRequestHeader('Content-Type', 'application/json'); x.send(JSON.stringify({ seed: mine })); j = get() || j; }catch(e){} }
+    if(j.seeded){ for(const k in mine) if(!(k in j.d)) try{ localStorage.removeItem(k); }catch(e){}
+      for(const k in j.d) if(mine[k] !== j.d[k]) try{ localStorage.setItem(k, j.d[k]); }catch(e){} }
+    this.v = j.v; this.on = true; const P0 = Storage.prototype, me = this; this._set = P0.setItem; this._del = P0.removeItem;
+    P0.setItem = function(k, v){ me._set.call(this, k, v); if(this === localStorage && me.ok(k)) me.push(k, String(v)); };
+    P0.removeItem = function(k){ me._del.call(this, k); if(this === localStorage && me.ok(k)) me.push(k, null); };
+    this.watch(); }
+};
+SHARE.init();
+// قنوات بين التبويبات (BroadcastChannel) ما تعبر بين عناوين مختلفة: داخل الجدار تمر الرسالة عبر صفحة الجدار وهو يوزعها على باقي الكاميرات
+const BCX = { all: [], make(name){ if(!WALL) return 'BroadcastChannel' in window ? new BroadcastChannel(name) : null;
+  const c = { name, onmessage: null, postMessage(d){ try{ parent.postMessage({ mirsadBC: name, d }, PARENT); }catch(e){} } }; this.all.push(c); return c; } };
+if(WALL){ document.documentElement.classList.add('wallmode'); document.documentElement.dataset.tab = 'mon'; }
 /* DETECTOR_START */
 // ===================== محرك كشف التغيّر (منقول من نسخة بايثون) =====================
 const DET = (() => {
@@ -526,11 +585,11 @@ const LS = { get(k, d){ try{ const v = localStorage.getItem(k); return v == null
 function toast(m, ms = 3000){ const t = document.createElement('div'); t.className = 'toast'; t.textContent = m; document.body.appendChild(t); setTimeout(() => t.remove(), ms); }
 const tm = ts => ts ? new Date(ts * 1000).toLocaleString('ar-IQ', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'numeric' }) : '—';
 function ago(ts){ if(!ts) return '—'; const s = Math.round(now() - ts); if(s < 60) return 'منذ ' + s + ' ث'; const m = Math.round(s / 60); if(m < 60) return 'منذ ' + m + ' د'; const h = Math.round(m / 60); return h < 24 ? 'منذ ' + h + ' س' : 'منذ ' + Math.round(h / 24) + ' يوم'; }
-function openModal(h, wide){ $('#modal').innerHTML = `<div class="modal-bg" onclick="if(event.target===this)closeModal()"><div class="modal ${wide ? 'wide' : ''}">${h}</div></div>`; }
+function openModal(h, wide){ if(WALL && !ZOOMED) askZoom(true); $('#modal').innerHTML = `<div class="modal-bg" onclick="if(event.target===this)closeModal()"><div class="modal ${wide ? 'wide' : ''}">${h}</div></div>`; }
 function closeModal(){ $('#modal').innerHTML = ''; }
 function confirmBox(msg, fn){ window._cf = fn; openModal(`<h2>تأكيد</h2><p>${msg}</p><div class="f2"><button class="btn dan" onclick="closeModal();window._cf()">تأكيد</button><button class="btn" onclick="closeModal()">إلغاء</button></div>`); }
 let AC = null;
-function beep(){ try{ AC = AC || new (window.AudioContext || window.webkitAudioContext)(); [880, 660, 880].forEach((f, i) => { const o = AC.createOscillator(), g = AC.createGain(), t = AC.currentTime + i * .18; o.frequency.value = f; g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.25, t + .02); g.gain.exponentialRampToValueAtTime(.0001, t + .16); o.connect(g).connect(AC.destination); o.start(t); o.stop(t + .17); }); }catch(e){} }
+function beep(){ if(WALL) return; /* داخل الجدار الصوت من صفحة الجدار نفسها (إطار الكاميرا ما يُسمح له بالصوت بلا ضغطة) */ try{ AC = AC || new (window.AudioContext || window.webkitAudioContext)(); [880, 660, 880].forEach((f, i) => { const o = AC.createOscillator(), g = AC.createGain(), t = AC.currentTime + i * .18; o.frequency.value = f; g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.25, t + .02); g.gain.exponentialRampToValueAtTime(.0001, t + .16); o.connect(g).connect(AC.destination); o.start(t); o.stop(t + .17); }); }catch(e){} }
 
 /* =================== التخزين (IndexedDB للأحداث والمبيعات، والباقي محلياً) =================== */
 const DB = {
@@ -1381,7 +1440,7 @@ function putEvent(e){ DB.put('events', e); refreshSoon(); cloudSync(e); }
 // كل حالة تنحفظ بالخادم (صورها وحالتها وقرارها) حتى لو الحاسبة انطفت أو انمسح المتصفح، وتنسحب كلها بعد أسبوع من أي مكان
 const SYNCED = {}, SYNC_T = {};
 // نسخة محلية بحاسبة المتابعة (مجلد «نسخة مرصاد» يمّ Mirsad.exe)، حتى لو الخادم ما وصل
-const LOCAL = {}, onBridge = () => /^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(location.origin);
+const LOCAL = {}, onBridge = () => BR_ORIGIN;
 function localBackup(e){
   if(!onBridge() || !e || !e.id || e.demo) return; const sig = syncSig(e); if(LOCAL[e.id] === sig) return; LOCAL[e.id] = sig;
   const o = Object.assign({}, e, { zone_name: zoneOf(e.zone).name, cam_name: XCAM.label(), saved_at: new Date().toISOString() });
@@ -1942,7 +2001,7 @@ const interToday = zid => ((LS.get('haris_inter', {})[new Date().toLocaleDateStr
 const zoneOf = id => id === '_cam' ? { name: 'الكاميرا', section: '' } : S.zones.find(z => z.id === id) || { name: 'منطقة محذوفة', section: '' };
 // ----- تنبيهات كل الكاميرات بكل تبويب: إنت فاتح كاميرا، وتوصلك إنذارات البقية مع زر يفتحها -----
 const XCAM = {
-  bc: 'BroadcastChannel' in window ? new BroadcastChannel('mirsad_alerts') : null, name: '', list: [],
+  bc: WALL ? null : BCX.make('mirsad_alerts'), name: '', list: [],   // داخل الجدار كل التنبيهات ظاهرة على بلاطاتها
   label(){ return this.name || (CAM_ID ? 'كاميرا ' + CAM_ID : S.cfg.site); },
   post(e){ if(this.bc) this.bc.postMessage({ cam: CAM_ID, camName: this.label(), zone: zoneOf(e.zone).name, kind: e.kind, note: e.note || '', t: now(), img: e.img_c || e.img_a || '' }); },
   got(m){ if(m.cam === CAM_ID) return; this.list.unshift(m); this.list = this.list.slice(0, 15); beep(); toast('🔔 ' + m.camName + ': ' + (KIND[m.kind] || m.kind) + ' · ' + m.zone, 7000); this.bar(); },
@@ -1967,7 +2026,7 @@ function alertEv(e){
 // ----- تليكرام باتجاهين: موبايل المدير يرد على التنبيه بزر -----
 // تبويب واحد بس (القائد) يسحب الردود من تليكرام، ويوزعها على كل تبويبات الكاميرات، وصاحب الحالة يطبّقها
 const TG = {
-  bc: 'BroadcastChannel' in window ? new BroadcastChannel('mirsad_tg') : null, me: rid(), busy: false,
+  bc: BCX.make('mirsad_tg'), me: rid(), busy: false,
   api(m, body){ return fetch(`https://api.telegram.org/bot${S.cfg.tgToken}/${m}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }).then(r => r.json()); },
   leader(){ const L = LS.get('mirsad_tg_lead', null), t = Date.now(); if(!L || L.id === this.me || t - L.t > 40000){ LS.set('mirsad_tg_lead', { id: this.me, t }); return true; } return false; },
   async poll(){
@@ -2159,7 +2218,7 @@ async function accBulk(){
 async function accFirst(){ try{ await ACC.firstAdmin($('#au').value, $('#an').value, $('#ap').value); S.cfg.needLogin = true; saveCfg(); render(); toast('انسوّى حساب المدير العام'); }catch(x){ $('#am').textContent = x.message; } }
 async function accNew(){ try{ $('#am').textContent = '…'; await ACC.create($('#au').value, $('#an').value, $('#ap').value, $('#ar').value, $('#ab').value); await ACC.load(); render(); toast('انضاف الحساب'); }catch(x){ $('#am').textContent = /registered/i.test(x.message) ? 'اسم المستخدم مستعمل' : x.message; } }
 function header(){
-  const c = counts();
+  const c = counts(); document.documentElement.dataset.tab = S.tab;
   $('#hdr').innerHTML = `<div style="display:flex;align-items:center;gap:8px"><span style="width:34px;flex:none;display:inline-flex">${MIRSAD_ICON}</span><div><b>مِرصاد <span style="font-weight:600;opacity:.7;font-size:.8em">MIRSAD</span></b><small>${esc(S.cfg.site)}</small></div></div><span class="sp"></span>
     ${typeof onBridge === 'function' && onBridge() ? '<a class="badge" href="/cameras" target="mirsad_wall" title="يفتح جدار الكاميرات بتبويبه، والمراقبة هنا تبقى شغّالة" style="text-decoration:none;cursor:pointer;color:inherit">▦ جدار الكاميرات</a>' : ''}
     ${S.running ? '<span class="badge green">المراقبة تعمل</span>' : '<span class="badge red">المراقبة متوقفة</span>'}
@@ -2167,7 +2226,7 @@ function header(){
   const T = SIMPLE ? [['mon', '◉', 'المراقبة'], ['ev', '⚠', 'الحالات'], ['zones', '▦', 'العارضات']] : [['mon', '◉', 'المراقبة'], ['ev', '⚠', 'التنبيهات'], ['zones', '▦', 'العارضات'], ['rep', '📈', 'التقارير']]; // مبسّط بطلب الشركة: الإعدادات والمبيعات والحسابات مخفية (الإعدادات من رابط صغير بآخر التقارير)
   $('#nav').innerHTML = T.map(([k, i, n]) => `<button class="${S.tab === k ? 'on' : ''}" onclick="go('${k}')"><b>${i}</b>${n}${k === 'ev' && c.incident ? `<span class="cnt">${c.incident}</span>` : ''}</button>`).join('');
 }
-function go(t){ if(LOCKED && t === 'set') t = 'rep'; S.tab = t; window.scrollTo(0, 0); render(); }
+function go(t){ if(LOCKED && t === 'set') t = 'rep'; if(WALL && t !== 'mon' && !ZOOMED) askZoom(true); S.tab = t; window.scrollTo(0, 0); render(); }
 function render(){
   header();
   const v = $('#view');
@@ -2204,7 +2263,7 @@ function vMon(){
       <button class="btn sm" onclick="standDetect()" title="تعرّف على العارضة الحالية">🔍 تعرّف</button>`}
       ${!LOCKED && STAND.list().length ? `<button class="btn sm" onclick="standList()" title="العارضات المحفوظة">📋 (${STAND.list().length})</button>` : ''}
     </div>
-    <div class="live" id="live"><div id="abar"></div><div class="lvw"><canvas class="v" id="liveCv"></canvas><svg id="ov" viewBox="0 0 100 100" preserveAspectRatio="none"></svg><div class="lbl" id="lbl"></div>${S.drawMode ? '<canvas id="drawCv" style="position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair"></canvas>' : ''}</div>${S.drawMode ? '' : '<button class="fsb" onclick="fullLive()" title="ملء الشاشة">⛶</button>'}</div>
+    <div class="live" id="live"><div id="abar"></div><div class="lvw"><canvas class="v" id="liveCv"></canvas><svg id="ov" viewBox="0 0 100 100" preserveAspectRatio="none"></svg><div class="lbl" id="lbl"></div>${S.drawMode ? '<canvas id="drawCv" style="position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair"></canvas>' : ''}</div>${S.drawMode ? '' : '<button class="fsb" onclick="fullLive()" title="ملء الشاشة">⛶</button>'}${WALL ? `<div class="wbar"><button onclick="askZoom(false)">✕ رجوع للجدار</button>${LOCKED ? '' : `<button onclick="toggleDraw()">${S.drawMode ? '✓ إنهاء الرسم' : '✏️ رسم عارضة'}</button>`}<button onclick="missedForm()">🚩 فاتني شيء</button></div>` : ''}</div>
     ${SIMPLE ? '<div class="counts" id="counts"></div>' : ''}<div class="chips" id="chips"></div>
     ${S.zones.length && Math.max(...S.zones.map(z => z.w)) < 0.55 ? `<div class="note wa" style="margin-top:8px">📏 العارضة صغيرة في الصورة: كل علبة صارت بضع نقاط فيضعف الكشف. <b>قرّب الموبايل</b> حتى تملأ العارضة أغلب عرض الصورة، ثم احذف العارضة وارسمها من جديد.</div>` : ''}
     <div class="card feed" id="feed"></div>
@@ -2218,10 +2277,36 @@ function vMon(){
     ${isTest() && S.zones.length ? `<div class="note"><b>طريقة التجربة:</b><ol><li>ثبّت الكاميرا ولا تحركها (اسندها على شيء ثابت).</li><li>شِل قطعة من العارضة وابعد يدك عن الصورة.</li><li>خلال ثانيتين يظهر مربع برتقالي، ويبدأ العد التنازلي (${fmtGrace()}).</li><li>إذا أرجعتها قبل انتهاء العد تختفي الحالة بصمت. وإذا لم ترجعها يصبح المربع أحمر ويصدر صوت التنبيه.</li><li>جرّب أيضاً زر «تنظيف/عرض» قبل الشيل، أو سجّل بيعاً من تبويب المبيعات.</li></ol><div class="xs" style="margin-top:6px">انتبه لحالة العارضة تحت الصورة: «تراقب ✓» يعني جاهزة. إذا بقيت «تنتظر: حركة» أو «تنتظر: شخص» فالكاميرا غير ثابتة أو جسمك ظاهر فوق العارضة.</div></div>` : ''}
     <div class="kpis">${[['نواقص ضمن المهلة', c.pending, 'var(--wa)'], ['تنبيهات مفتوحة', c.incident, c.incident ? 'var(--da)' : 'var(--ok)'], ['حالات شيل اليوم', c.today], ['رجعت خلال المهلة', c.returned, 'var(--ok)'], ['مُباعة', c.sold, 'var(--ok)'], ['اختفاء غير مبرر اليوم', c.inc, c.inc ? 'var(--da)' : '']].map(([l, n, col]) => `<div class="kpi"><div class="l">${l}</div><div class="v" style="${col ? 'color:' + col : ''}">${n}</div></div>`).join('')}</div>`;
 }
-let liveRaf = 0;
+let liveRaf = 0, ZOOMED = false;
+const liveImg = () => S.bridgeImg && S.bridgeStop && S.src === 'camera' && !(S.drawMode && S.freeze) ? (S.fullImg && S.fullImg.naturalWidth ? S.fullImg : S.bridgeImg) : null;
+function askZoom(on){ try{ parent.postMessage({ mirsad: 'zoom', on }, PARENT); }catch(e){} }
+// التكبير بالجدار: البلاطة تملأ الشاشة ونسحب «الحجم الكامل» للكاميرا (صورتها الأصلية بكل صورها) لحد ما ينغلق التكبير. المحرك يبقى على بث البلاطة
+function setZoom(on){
+  ZOOMED = on; document.documentElement.classList.toggle('zoomed', on);
+  if(on && !S.fullImg && S.bridgeCam){ const im = S.fullImg = new Image(); im.src = bridgeUrl() + '/cam/' + encodeURIComponent(S.bridgeCam) + '.mjpg?full=1';
+    const t = setInterval(() => { if(S.fullImg !== im) return clearInterval(t); if(im.naturalWidth){ clearInterval(t); if(S.tab === 'mon' && !S.drawMode) mountMon(); } }, 300); }
+  if(!on && S.fullImg){ S.fullImg.src = ''; S.fullImg.remove(); S.fullImg = null; }
+  if(!on){ closeModal(); if(S.drawMode){ toggleDraw(); return; } if(S.tab !== 'mon'){ go('mon'); return; } }
+  if(S.tab === 'mon') mountMon();
+}
+function wallNote(t){ if(!WALL) return; let el = $('#wst'); if(!t){ if(el) el.remove(); return; } if(!el){ el = document.createElement('div'); el.id = 'wst'; document.body.appendChild(el); } el.textContent = t; }
+if(WALL){
+  const wb = document.createElement('button'); wb.id = 'wback'; wb.textContent = '✕ رجوع للكاميرا'; wb.onclick = () => go('mon'); document.body.appendChild(wb);
+  window.addEventListener('message', ev => { if(ev.source !== parent || ev.origin !== PARENT) return; const m = ev.data || {};
+    if(m.mirsadBC) BCX.all.forEach(c => { if(c.name === m.mirsadBC && c.onmessage) c.onmessage({ data: m.d }); });
+    else if(m.mirsad === 'zoom') setZoom(!!m.on);
+    else if(m.mirsad === 'open' && S.events.some(e => e.id === m.id)) openEv(m.id); });
+  window.addEventListener('keydown', ev => { if(ev.key === 'Escape' && ZOOMED && !$('#modal').innerHTML) askZoom(false); });
+}
 function mountMon(){
   cancelAnimationFrame(liveRaf);
   if(!S.src) return;
+  const im = liveImg(), cv0 = $('#liveCv'), lv0 = $('#live');
+  if(WALL && lv0) lv0.onclick = ev => { if(!ZOOMED && !S.drawMode && !ev.target.closest('button,a,.alertbar')) askZoom(true); };   // ضغطة على البلاطة تكبّرها
+  if(im && cv0){   // كاميرا الجسر: نعرض بثها نفسه بحجمه الكامل (كان يُعاد رسمه على لوحة بعرض 1280 كحد أقصى 60 مرة بالثانية: دقة ضائعة وحمل زائد)
+    im.className = 'v'; im.alt = ''; cv0.style.display = 'none'; cv0.parentNode.insertBefore(im, cv0);
+    if(lv0 && im.naturalWidth) lv0.style.setProperty('--ar', im.naturalWidth / im.naturalHeight);
+    mountDraw(); updMon(); return; }
   const draw = () => {
     const cv = $('#liveCv'); if(!cv || S.tab !== 'mon') return;
     if(S.drawMode && S.freeze){ if(cv.width !== S.freeze.width){ cv.width = S.freeze.width; cv.height = S.freeze.height; } cv.getContext('2d').drawImage(S.freeze, 0, 0); liveRaf = requestAnimationFrame(draw); return; }
@@ -2398,7 +2483,7 @@ function flipCam(){ facingNow = facingNow === 'environment' ? 'user' : 'environm
 /* ----- كاميرات هكفيجن عبر «جسر مِرصاد» (bridge/mirsad_bridge.py على كمبيوتر المحل) -----
    المتصفح لا يفتح RTSP؛ الجسر يسحب البث من الـ NVR (الرئيسي بالجودة العالية، أو الخفيف) ويقدّمه MJPEG على localhost، ونحن نرسمه على canvas ونحوّله لبث فيديو عادي،
    فيعمل المحرك والمقاطع وكل شيء كما مع كاميرا الموبايل */
-const bridgeUrl = () => (S.cfg.bridgeUrl || (/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(location.origin) ? location.origin : 'http://127.0.0.1:8765')).replace(/\/+$/, '');
+const bridgeUrl = () => (S.cfg.bridgeUrl || (BR_ORIGIN ? location.origin : 'http://127.0.0.1:8765')).replace(/\/+$/, '');
 async function pickBridge(){
   let L = null; try{ L = await (await fetch(bridgeUrl() + '/cameras', { cache: 'no-store' })).json(); }catch(e){}
   if(!L || !L.cameras){ openModal(`<h2>📡 كاميرات هكفيجن</h2><p class="sm">لم أجد «جسر مِرصاد» على <b dir="ltr">${esc(bridgeUrl())}</b>.</p>
@@ -2409,18 +2494,31 @@ async function pickBridge(){
 }
 function openBridgeCam(id){ if(id === CAM_ID) return startBridge(id); location.hash = 'cam-' + id; location.reload(); }
 async function startBridge(id){
-  const img = new Image(); img.crossOrigin = 'anonymous'; img.src = bridgeUrl() + '/cam/' + encodeURIComponent(id) + '.mjpg';
+  const url = bridgeUrl() + '/cam/' + encodeURIComponent(id) + '.mjpg', img = new Image(); img.crossOrigin = 'anonymous'; let dead = false;
+  const open = () => { if(!dead) img.src = url + '?r=' + Date.now(); };
+  img.onerror = () => setTimeout(open, 3000); open();
+  fetch(bridgeUrl() + '/cameras.json', { cache: 'no-store' }).then(r => r.json()).then(L => { const c = (L.cameras || []).find(c => c.id === id); if(c) XCAM.name = c.name; }).catch(() => {});   // اسم الكاميرا للحالات والتنبيهات من أول لحظة   // الجسر انطفى أو انعاد تشغيله: نرجع نتصل وحدنا بدل ما تبقى الصورة واگفة
   const cv = document.createElement('canvas'), x = cv.getContext('2d');
-  for(let i = 0; i < 150 && !img.naturalWidth; i++) await new Promise(r => setTimeout(r, 100));
-  if(!img.naturalWidth){ img.src = ''; toast('ما وصل بث من الجسر لهذه الكاميرا. تأكد أن الجسر شغّال وأن الكاميرا متصلة.', 7000); return; }
+  for(let n = 0; !img.naturalWidth; n++){
+    await new Promise(r => setTimeout(r, 100));
+    if(n >= 150 && !WALL){ dead = true; img.src = ''; toast('ما وصل بث من الجسر لهذه الكاميرا. تأكد أن الجسر شغّال وأن الكاميرا متصلة.', 7000); return; }
+    if(WALL && n % 30 === 0){ let h = ''; try{ const c = ((await (await fetch(bridgeUrl() + '/cameras.json', { cache: 'no-store' })).json()).cameras || []).find(c => c.id === id); h = c ? (c.hint || c.error || '') : 'هذه الكاميرا انحذفت من الإعدادات'; }catch(e){ h = 'برنامج مِرصاد مو شغّال'; }
+      if(!img.naturalWidth) wallNote('⏳ يتصل بالكاميرا…' + (h ? '\n' + h : '')); }   // بالجدار ما نستسلم: الجسر يعيد المحاولة ونبقى ننتظر
+  }
+  wallNote('');
   cv.width = img.naturalWidth; cv.height = img.naturalHeight;
   const draw = () => { if(img.naturalWidth){ if(cv.width !== img.naturalWidth){ cv.width = img.naturalWidth; cv.height = img.naturalHeight; } x.drawImage(img, 0, 0); } };
-  draw(); const tm = setInterval(draw, 80);
+  draw(); let stopTm;   // المؤقّت داخل Worker: مؤقّتات الصفحة تتباطأ لثانية كاملة لما الجدار مو بالواجهة، فيصير المحرك يشوف صورة قديمة
+  try{ const w = new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(1),70)'], { type: 'text/javascript' }))); w.onmessage = draw; stopTm = () => w.terminate(); }
+  catch(e){ const t = setInterval(draw, 80); stopTm = () => clearInterval(t); }
   // مراقبة صحة البث: إذا توقف الجسر عن استلام الصور من الـ NVR ننبّه مرة واحدة
-  let warned = false; const hc = setInterval(async () => { try{ const L = await (await fetch(bridgeUrl() + '/cameras', { cache: 'no-store' })).json(), c = (L.cameras || []).find(c => c.id === id); if(c) XCAM.name = c.name;
+  let warned = false; const hc = setInterval(async () => { try{ const L = await (await fetch(bridgeUrl() + '/cameras.json', { cache: 'no-store' })).json(), c = (L.cameras || []).find(c => c.id === id); if(c) XCAM.name = c.name;
     if(c && !c.ok && !warned){ warned = true; toast('انقطع بث الكاميرا «' + c.name + '» من جهاز التسجيل. الجسر يعيد المحاولة تلقائياً.', 8000); } if(c && c.ok) warned = false; }catch(e){} }, 15000);
   const st = cv.captureStream(12);
-  useStream(st, 'camera'); S.bridgeStop = () => { clearInterval(tm); clearInterval(hc); img.src = ''; }; S.bridgeCam = id;
+  useStream(st, 'camera');   // (يوقف أي مصدر سابق أولاً، فتسجيل هذا البث يجي بعده)
+  S.bridgeImg = img; S.bridgeCam = id;
+  S.bridgeStop = () => { dead = true; stopTm(); clearInterval(hc); img.src = ''; img.remove(); S.bridgeImg = null; if(S.fullImg){ S.fullImg.src = ''; S.fullImg.remove(); S.fullImg = null; } };
+  if(S.tab === 'mon') mountMon();
 }
 async function pickCamera(){
   try{
@@ -2799,12 +2897,14 @@ setInterval(() => { header(); if(S.tab === 'mon') updMon();
 }, 1000);
 (async () => {
   await DB.open();
-  LEARN.init(); VID.init(); window.addEventListener('storage', ev => { if(ev.key === 'haris_learn') LEARN.sync(); }); setTimeout(gate, 0);
+  LEARN.init(); VID.init(); window.addEventListener('storage', ev => { if(ev.key === 'haris_learn') LEARN.sync();
+    if(WALL && ev.key === 'haris_cfg'){ Object.assign(S.cfg, LS.get('haris_cfg', {})); refreshSoon(); } });   // إعداد تغيّر بكاميرا ثانية أو بالإعدادات المتقدمة: يوصل هنا بلا إعادة تحميل setTimeout(gate, 0);
   S.events = (await DB.all('events')).filter(e => (e.cam || '') === CAM_ID).sort((a, b) => b.t_start - a.t_start);
   S.sales = (await DB.all('sales')).sort((a, b) => b.t - a.t);
   if(!window.isSecureContext) toast('افتح الملف مباشرة من الكمبيوتر بمتصفح Chrome أو Edge', 6000);
   render();
-  if(CAM_ID) startBridge(CAM_ID);
+  if(/[?&]set=1\b/.test(location.search) && !CAM_ID) go('set');   // «إعدادات متقدمة» من جدار الكاميرات
+  if(CAM_ID && !GOWALL) startBridge(CAM_ID);
 })();
 </script>
 </body>

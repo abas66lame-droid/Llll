@@ -3,8 +3,8 @@
 #   flood: يكتب أخطاء فكّ ترميز كثيرة على stderr (كما يفعل ffmpeg الحقيقي مع بث RTSP متقطع على مدى أيام)
 #   stall: يرسل 10 صور ثم يسكت وهو حيّ (بث متجمّد)
 import os, sys, time
-#   slow / fast / nomain (جودة الصورة): على البث الرئيسي (‎…/101) يكتب سطور التقدّم out_time_us كل ثانيتين — slow: الفيديو يمشي بنصف سرعة
-#   الساعة (الحاسبة ما تلحّگ)، fast: بسرعتها، nomain: يفشل فوراً بلا صور. على البث الخفيف (‎…/102) يشتغل طبيعي دائماً
+#   slow / fast / nomain: على البث الرئيسي (‎…/101) يكتب سطور التقدّم out_time_us كل ثانيتين — slow: الفيديو يمشي بنص سرعة الساعة
+#   (الحاسبة ما تلحّگ)، fast: بسرعتها، nomain: يفشل فوراً بلا صور
 mode = os.environ.get('FAKE_MODE', 'flood'); n = 0
 main = any('Channels/101' in a for a in sys.argv); t0 = time.time(); tp = t0
 if mode == 'nomain' and main: sys.stderr.write('[rtsp @ 0x1] method DESCRIBE failed: 404 Not Found\n'); sys.exit(1)

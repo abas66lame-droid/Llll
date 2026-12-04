@@ -26,7 +26,7 @@ code{direction:ltr;unicode-bidi:isolate;background:var(--soft);border:1px solid 
 <svg viewBox="0 0 520 170" aria-label="مِرصاد"><path d="M28 26 L196 18 Q206 18 206 28 L192 146 Q191 154 182 154 L38 150 Q28 150 27 140 L18 36 Q17 27 28 26 Z" fill="none" stroke="#fff" stroke-width="10" stroke-linejoin="round"/><g fill="#b9d3f5"><rect x="46" y="46" width="38" height="30" rx="6"/><rect x="94" y="45" width="38" height="30" rx="6"/><rect x="142" y="44" width="38" height="30" rx="6"/><rect x="48" y="100" width="38" height="30" rx="6"/><rect x="96" y="100" width="38" height="30" rx="6"/><rect x="144" y="100" width="36" height="30" rx="6"/></g><rect x="10" y="84" width="208" height="8" rx="4" fill="#8be3ff"/><line x1="240" y1="26" x2="240" y2="146" stroke="#fff" stroke-opacity=".5" stroke-width="2"/><text x="262" y="84" font-family="Segoe UI,Tahoma,sans-serif" font-weight="700" font-size="58" fill="#fff" letter-spacing="2">MIRSAD</text><text x="262" y="146" font-family="Segoe UI,Tahoma,sans-serif" font-weight="700" font-size="50" fill="#fff">مِرصاد</text></svg></div>
 <main>
 <section class="w"><h2><i>١</i>شلون يشتغل</h2>
-<div class="flow"><b>كاميرات هكفيجن</b><span>←</span><b>جهاز التسجيل NVR</b><span>← RTSP (البث الخفيف) ←</span><b>Mirsad.exe على كمبيوتر بالشبكة</b><span>←</span><b>المتصفح على نفس الكمبيوتر</b><span>← تنبيه ←</span><b>موبايل المشرف</b></div>
+<div class="flow"><b>كاميرات هكفيجن</b><span>←</span><b>جهاز التسجيل NVR</b><span>← RTSP (البث الرئيسي) ←</span><b>Mirsad.exe على كمبيوتر بالشبكة</b><span>←</span><b>المتصفح على نفس الكمبيوتر</b><span>← تنبيه ←</span><b>موبايل المشرف</b></div>
 <p class="mut" style="margin:6px 0 0">البرنامج <b>يقرأ بس</b>، وما يغيّر أي إعداد بجهاز التسجيل. التسجيل الكامل يبقى بجهاز التسجيل مثل ما هو. مِرصاد يحلل الصورة على الكمبيوتر، ويحفظ مقاطع الحالات بس.</p></section>
 
 <section><h2><i>٢</i>المتطلبات</h2><ul>
@@ -39,19 +39,19 @@ code{direction:ltr;unicode-bidi:isolate;background:var(--soft);border:1px solid 
 <section><h2><i>٣</i>تجهيز جهاز التسجيل</h2><ol>
 <li>سوّوا مستخدم جديد <code>mirsad_view</code> من نوع Operator أو User، وصلاحيته <b>Live View بس</b> للقنوات المطلوبة.</li>
 <li>تأكدوا إن <b>RTSP</b> مفعّل (المنفذ 554)، وإن <b>ISAPI</b> مفعّل (بالإصدارات الجديدة: Network ← Advanced ← Integration Protocol).</li>
-<li><b>البث الخفيف (Sub-stream) المقترح:</b> H.264، و1280×720 (أو D1)، و6 إلى 10 صور بالثانية، و512 إلى 1024 كيلوبت.</li>
+<li><b>مِرصاد يسحب البث الرئيسي (Main stream) دائماً</b>، نفس صورة قسم المتابعة. المقترح: <b>H.264</b> (مو H.265+ ولا H.264+)، 15 إلى 25 صورة بالثانية. البث الخفيف ما ينستخدم.</li>
 <li>الوقت مضبوط (NTP)، حتى تطابق أوقات الحالات التسجيل.</li></ol></section>
 
 <section class="w"><h2><i>٤</i>المنافذ والاتصالات</h2><table>
 <tr><th>الاتجاه</th><th>العنوان والمنفذ</th><th>الغرض</th></tr>
 <tr><td>داخل الكمبيوتر</td><td><code>127.0.0.1:8765</code> TCP</td><td>صفحات الإعداد والجدار والتطبيق. <b>ما تنفتح للشبكة</b></td></tr>
-<tr><td>الكمبيوتر ← جهاز التسجيل</td><td><code>554/TCP</code> RTSP</td><td>البث الخفيف <code>/Streaming/Channels/&lt;قناة&gt;02</code></td></tr>
+<tr><td>الكمبيوتر ← جهاز التسجيل</td><td><code>554/TCP</code> RTSP</td><td>البث الرئيسي <code>/Streaming/Channels/&lt;قناة&gt;01</code> (اتصال لكل كاميرا، واتصال ثاني مؤقت للكاميرا المكبّرة)</td></tr>
 <tr><td>الكمبيوتر ← جهاز التسجيل</td><td><code>80/TCP</code> HTTP · ISAPI (Digest)</td><td>قائمة القنوات وصورة مصغّرة لكل قناة (قراءة بس)</td></tr>
 <tr><td>الكمبيوتر ← الشبكة المحلية</td><td><code>37020/UDP</code> بث متعدد على <code>239.255.255.250</code></td><td>البحث التلقائي عن أجهزة هكفيجن (SADP). وإذا انمنع، يفحص المنفذ 80 بالشبكة</td></tr>
 <tr><td>الكمبيوتر ← الإنترنت</td><td><code>api.anthropic.com:443</code></td><td>الحكم الذكي على الحالة المشبوهة بس (صور الحالة، بدون فيديو مستمر)</td></tr>
 <tr><td>الكمبيوتر ← الإنترنت</td><td>خادم Supabase الخاص بالشركة <code>:443</code></td><td>رفع مقاطع وصور الحالات وقراءتها</td></tr>
 <tr><td>الكمبيوتر ← الإنترنت (اختياري)</td><td><code>api.telegram.org:443</code></td><td>تنبيهات تليكرام إذا انفعّلت</td></tr>
-</table><p class="mut" style="margin:4px 0 0"><b>الحمل على الشبكة:</b> تقريباً 0.5 إلى 1 ميغابت لكل كاميرا بالبث الخفيف. وما ينطلب أي منفذ داخل من الإنترنت.</p></section>
+</table><p class="mut" style="margin:4px 0 0"><b>الحمل على الشبكة:</b> نفس معدّل البث الرئيسي بجهاز التسجيل (عادةً 2 إلى 8 ميغابت لكل كاميرا)، فكيبل الشبكة للسويچ أفضل من الواي فاي. وما ينطلب أي منفذ داخل من الإنترنت.</p></section>
 
 <section><h2><i>٥</i>البيانات والأمان</h2><ul>
 <li>الإعدادات وكلمة السر تنحفظ بملف <code>cameras.json</code> <b>جوّا المجلد بس</b>. احموا المجلد بصلاحيات ويندوز.</li>
@@ -68,7 +68,7 @@ code{direction:ltr;unicode-bidi:isolate;background:var(--soft);border:1px solid 
 <li>حطوا <code>mirsad.html</code> (نسخة الشركة) بنفس المجلد حتى يشتغل الحكم الذكي.</li></ol></section>
 
 <section class="w"><h2><i>★</i>تشغيل بدون توقف (مرة وحدة بس)</h2><ul>
-<li><b>البرنامج نفسه:</b> يمنع الحاسبة من النوم، وإذا تبويب كاميرا انسد أو علّك يفتحه من جديد خلال 3 دقايق، وبعد إعادة التشغيل يفتح نفس الكاميرات وحده.</li>
+<li><b>البرنامج نفسه:</b> يمنع الحاسبة من النوم، وإذا جدار الكاميرات انسد أو علّك يفتحه من جديد خلال 3 دقايق (وكل الكاميرات ترجع وياه)، والكاميرا اللي تعلّك وحدها يعيد تحميلها الجدار، وبعد إعادة التشغيل يفتح الجدار وحده.</li>
 <li><b>الكهرباء:</b> بالـ BIOS فعّلوا <code>Restore on AC Power Loss = Power On</code>، حتى الحاسبة تشتغل وحدها لما ترجع الكهرباء. ويفضّل <b>UPS</b>.</li>
 <li><b>دخول ويندوز تلقائي:</b> حساب محلي مخصص للمراقبة بدخول تلقائي (netplwiz)، حتى يشتغل مِرصاد بدون ما أحد يكتب كلمة سر.</li>
 <li><b>«تشغيل تلقائي مع ويندوز»:</b> من صفحة الإعداد.</li>
@@ -86,7 +86,7 @@ code{direction:ltr;unicode-bidi:isolate;background:var(--soft);border:1px solid 
 <tr><td>الجهاز يطلع «شبكة ثانية»</td><td>عنوانه بشبكة غير شبكة الكمبيوتر (مثلاً 10.0.5.x والكمبيوتر 192.168.1.x)</td><td>زر «🔗 خلّي الحاسبة توصل لهاي الشبكة»: يضيف للكمبيوتر عنوان ثاني بنفس الكارت (بدون كيبل ولا تغيير بالأجهزة)، وويندوز يسأل موافقة المدير. أو يدوياً: Advanced TCP/IP ← Add</td></tr>
 <tr><td>عدة أجهزة تسجيل</td><td>—</td><td>بعد حفظ جهاز: صفحة الإعداد ← «➕ أضف جهاز تسجيل ثاني». كل جهاز بعنوانه وحسابه، وكل الكاميرات بنفس الجدار</td></tr>
 <tr><td>البحث ما لكى جهاز</td><td>البث المتعدد ممنوع بالشبكة</td><td>اكتبوا العنوان بإيدكم</td></tr>
-<tr><td>الكاميرا «متوقف» بالجدار</td><td>البث الخفيف ماطافي، أو الجهاز وصل لحد الاتصالات</td><td>فعّلوا Sub-stream، وقللوا المشاهدين على الجهاز</td></tr>
+<tr><td>الكاميرا «متوقف» بالجدار</td><td>الجهاز وصل لحد الاتصالات أو لحد عرض الحزمة الخارجة</td><td>قللوا المشاهدين على الجهاز، أو نزّلوا معدّل البث الرئيسي (Bitrate) شوية</td></tr>
 <tr><td>ما تطلع صورة مصغّرة للقناة</td><td>ISAPI مطفي أو الصلاحية ناقصة</td><td>فعّلوا ISAPI، أو أضيفوا القناة برقمها</td></tr>
 </table></section>
 </main></body></html>

@@ -36,7 +36,7 @@ async def main():
             await pg.fill('#addch', '7'); await pg.click('text=أضف القناة'); await pg.wait_for_timeout(1200)
             res['manual_thumb'] = await pg.evaluate("document.querySelector('[data-ch=\"7\"]').closest('.cam').querySelector('img').naturalWidth > 0")
             await pg.fill('[data-nm="7"]', 'مخزن')
-            await pg.screenshot(path=os.environ.get('SHOT', '/dev/null'), full_page=True) if os.environ.get('SHOT') else None; await pg.click('text=حفظ وبدء المراقبة'); await pg.wait_for_timeout(5500); res['opened'] = pg.url.endswith('/app#cam-c1')
+            await pg.screenshot(path=os.environ.get('SHOT', '/dev/null'), full_page=True) if os.environ.get('SHOT') else None; await pg.click('text=حفظ وبدء المراقبة'); await pg.wait_for_timeout(5500); res['opened'] = pg.url.endswith('/cameras') and await pg.locator('#wall').count() == 1   # بعد الحفظ ينفتح جدار الكاميرات (هو الواجهة)
             html = await pg.content(); await pg.goto('http://127.0.0.1:%d/setup' % BR); html += await pg.content()
             res['pw_leak'] = 'S3cret!' in html
             await b.close()

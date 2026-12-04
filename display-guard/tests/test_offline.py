@@ -36,7 +36,7 @@ async def main():
                 else: blocked.append(u.split('?')[0][:80]); await route.abort()
             await ctx.route('**/*', gate)
             app = await ctx.new_page(); app.on('pageerror', lambda e: errs.append(str(e)))
-            await app.goto(U + '/app#cam-t')
+            await app.goto(U + '/app?solo=1#cam-t')
             for _ in range(90):
                 await app.wait_for_timeout(1000); st = await app.evaluate("({ s: MP.state, hand: !!MP.hand, obj: !!MP.obj, emb: !!MP.emb, pose: !!MP.pose, local: MP_SRC.local, run: !!S.running, err: MP.err })")
                 if st['s'] == 'ready' and st['emb'] and st['pose']: break

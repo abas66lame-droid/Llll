@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# الحارس بالجسر: تبويب كاميرا بطّل يرسل نبضة ← الجسر يفتحه من جديد؛ إيقاف بإيدك ← ما يرجّعه؛
-# وبعد إعادة تشغيل الحاسبة (الجسر من جديد) ← يفتح الكاميرات اللي كانت مفتوحة.   python3 tests/test_watchdog.py
+# الحارس بالجسر: جدار الكاميرات (هو اللي يشغّل كل الكاميرات) بطّل يرسل نبضة ← الجسر يفتحه من جديد؛ إيقاف باليد (زر ⏻) ← ما يرجّعه؛
+# وبعد إعادة تشغيل الحاسبة (الجسر من جديد) ← يفتح الجدار فقط (ما يفتح تبويبات كاميرات مثل قبل).   python3 tests/test_watchdog.py
 import json, os, subprocess, sys, tempfile, time, shutil, urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); PORT = 8841
 d = tempfile.mkdtemp(); shutil.copy(os.path.join(ROOT, 'bridge', 'mirsad_bridge.py'), d); log = os.path.join(d, 'opened.log')
@@ -15,15 +15,19 @@ def wait_up():
     for _ in range(40):
         try: get('/cameras.json'); return
         except Exception: time.sleep(0.25)
-opened = lambda: open(log).read().count('#cam-t') if os.path.exists(log) else 0
+opened = lambda k='/cameras': open(log).read().count(k) if os.path.exists(log) else 0
 res = {}; br = start(); wait_up()
 try:
-    res['hb'] = get('/hb?cam=t')['ok'] and json.load(open(os.path.join(d, 'tabs.json'))) == ['t']
+    res['hb'] = get('/hb?cam=t&st=green')['ok'] and get('/cameras.json')['cameras'][0]['hb'] is not None and not os.path.exists(os.path.join(d, 'tabs.json'))
     res['unknown'] = not get('/hb?cam=zz')['ok']
-    time.sleep(7); res['reopened'] = opened() >= 1
-    get('/hb?cam=t', post=True); n = opened(); time.sleep(7); res['stopped'] = opened() == n and json.load(open(os.path.join(d, 'tabs.json'))) == []
-    get('/hb?cam=t'); br.terminate(); br.wait(); n = opened()
-    br = start('--open'); wait_up(); time.sleep(3); res['reboot'] = opened() > n
+    for _ in range(6): get('/hb?wall=1'); time.sleep(1)          # الجدار ينبض: الحارس ما يفتح شي
+    res['quiet'] = opened() == 0
+    time.sleep(7); res['reopened'] = opened() >= 1                # الجدار سكت (انسد أو علّگ): ينفتح من جديد
+    get('/hb?wall=1'); get('/hb?wall=stop', post=True); n = opened(); time.sleep(7); res['stopped'] = opened() == n   # ⏻ باليد: يبقى موقّف
+    get('/hb?wall=1'); time.sleep(7); res['resumed'] = opened() > n   # رجع انفتح الجدار ثم سكت: الحراسة ترجع
+    json.dump(['t'], open(os.path.join(d, 'tabs.json'), 'w'))      # ملف تبويبات من إصدار قديم: ما ينقرا
+    br.terminate(); br.wait(); n = opened(); c = opened('#cam-')
+    br = start('--open'); wait_up(); time.sleep(3); res['reboot'] = opened() > n and opened('#cam-') == c
 finally:
     br.terminate()
 ok = all(res.values()); print('PASS' if ok else 'FAIL', 'bridge watchdog', res); sys.exit(0 if ok else 1)

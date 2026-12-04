@@ -41,7 +41,7 @@ async def main():
         async with async_playwright() as p:
             b = await (p.chromium.launch(executable_path=os.environ['CHROME']) if os.environ.get('CHROME') else p.chromium.launch()); pg = await b.new_page(); errs = []
             pg.on('pageerror', lambda e: errs.append(str(e)))
-            await pg.goto('http://127.0.0.1:%d/app#cam-t' % BR); await pg.wait_for_timeout(4000)
+            await pg.goto('http://127.0.0.1:%d/app?solo=1#cam-t' % BR); await pg.wait_for_timeout(4000)
             res['ok'] = await pg.evaluate("LOCALAI.ok")
             await pg.evaluate("""() => { const c = document.createElement('canvas'); c.width = 64; c.height = 36; const im = c.toDataURL('image/jpeg');
               const e = { id: 'L1', zone: (S.zones[0] || {}).id, kind: 'removal', status: 'pending', t_start: now(), box: { x: .2, y: .2, w: .1, h: .1 }, img_b: im, img_a: im, img_c: im }; S.events.unshift(e); JUDGE.ask(e); }""")
