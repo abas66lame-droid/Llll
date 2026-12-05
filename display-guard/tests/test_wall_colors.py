@@ -64,6 +64,7 @@ async def main():
             res['shared'] = bool(await until(lambda: fr(2).evaluate("LS.get('haris_cfg', {}).site === 'فرع جديد' && window._st > 0 && window._bc && window._bc.probe === 7"), 6, 0.25))
             # تنبيه بكاميرا 7: بلاطتها حمراء والبقية لا
             await fr(7).evaluate("() => { const e = { id: 'w1', cam: CAM_ID, zone: S.zones[0].id, kind: 'removal', status: 'incident', t_start: now(), box: { x: .2, y: .2, w: .1, h: .1 }, ai: { verdict: 'taken', summary: 'شخص أخذ علبة', confidence: .9, model: 'local:x' } }; S.events.unshift(e); putEvent(e); }")
+            await fr(7).evaluate("() => { CLIP.make(S.events.find(e => e.id === 'w1')); }")   # مقطع التنبيه: البلاطة ترسل صور الحدث والبرنامج يطلع MP4
             cls = lambda i: wall.evaluate("document.getElementById('t_c%d').className" % i)
             res['red'] = bool(await until(lambda: wall.evaluate("document.getElementById('t_c7').classList.contains('a-red') && document.querySelectorAll('.t.a-red').length === 1"), 12))
             # البلاطة فيديو فقط: شريط التنبيه ما يطلع فوگ الكاميرا (الإطار الأحمر هو اللي يحچي)، والتنبيه بقائمة وحدة لكل الكاميرات وبيه ✓ / ✗
@@ -73,8 +74,20 @@ async def main():
             res['ai_verdict'] = 'أُخذت' in await wall.inner_text('#cs .c[data-id=w1] .ai') and '90%' in await wall.inner_text('#cs .c[data-id=w1] .ai')
             res['ai_button'] = bool(await until(lambda: wall.evaluate("/🧠 (بدون ذكاء محلي|الذكاء)/.test(document.getElementById('ai').textContent)"), 12, 0.5))
             await wall.click('#ai'); res['ai_box'] = await wall.evaluate("document.getElementById('aib').classList.contains('on') && /5 غيغا/.test(document.getElementById('aib').textContent)"); await wall.click('#aix')
+            # (شكوى ميدانية: «الفيديوهات بأغلب التنبيهات ما تشتغل وتحمّل، وإذا اشتغلت تعلّگ وطويلة»): المقطع MP4 يطلعه البرنامج بثواني، يشتغل داخل
+            # نافذة التنبيه بالجدار، ومدته معروفة (يتقدّم ويرجع)، وينطلب بأجزاء (Range)
+            async def has_clip():
+                try: return any(c['id'] == 'w1' and c.get('clip') for c in json.load(urllib.request.urlopen(U + '/cases?days=1', timeout=5))['cases'])
+                except Exception: return False
+            got = bool(await until(has_clip, 25, 0.5)); rng = None
+            try: rr = urllib.request.urlopen(urllib.request.Request(U + '/clip/w1.mp4', headers={'Range': 'bytes=0-99'}), timeout=8); rng = (rr.status, rr.headers.get('Content-Type'), len(rr.read()), rr.headers.get('Content-Range', '')[:11])
+            except Exception as e: rng = str(e)
+            await wall.evaluate("cases()"); await asyncio.sleep(1.5)
             await wall.click('#cs .c[data-id=w1] b')   # الضغط على التنبيه يكبّر صورته، ومنه «🎥 الكاميرا» يكبّر كاميرته
             res['case_opens'] = await wall.evaluate("document.getElementById('vw').classList.contains('on')")
+            vid = await until(lambda: wall.evaluate("(() => { const v = document.getElementById('vv'); return !v.hidden && /\\/clip\\/w1\\.mp4$/.test(v.src) && v.readyState >= 1 && isFinite(v.duration) && v.duration > 1 ? { d: v.duration, w: v.videoWidth } : null; })()"), 12, 0.5)
+            ev7 = await fr(7).evaluate("(() => { const e = S.events.find(e => e.id === 'w1'); return e.clip || null; })()")
+            res['clip_mp4'] = got and rng == (206, 'video/mp4', 100, 'bytes 0-99/') and bool(vid) and bool(ev7) and ev7.get('type') == 'video/mp4' and ev7.get('srv') == 1; res['_clip'] = [got, rng, vid, ev7]
             await wall.click('#vb button[data-cam]'); res['case_opens'] = res['case_opens'] and bool(await until(lambda: fr(7).evaluate("ZOOMED && S.tab === 'mon'"), 6, 0.25)) and 'zoom' in await cls(7)
             res['full_size'] = bool(await until(lambda: fr(7).evaluate("!!(S.fullImg && S.fullImg.naturalWidth) && liveImg() === S.fullImg"), 15)) and [c['full'] for c in cams()] == [i == 7 for i in range(N)]
             await fr(7).click('.wbar button >> nth=0')   # ✕ رجوع للجدار

@@ -1120,6 +1120,10 @@ def cases_refresh(days=31, old_every=300, pause=0.03):
         try: names = os.listdir(d)
         except OSError: continue
         for fn in names:
+            if fn.startswith('clip_') and fn.endswith(('.mp4', '.webm')) and not fn.endswith('.tmp.mp4'):
+                k = fn[5:].rsplit('.', 1)[0]
+                if fn.endswith('.mp4') or k not in CLIPF: CLIPF[k] = os.path.join(d, fn)
+                continue
             if not (fn.startswith('case_') and fn.endswith('.json')): continue
             f = os.path.join(d, fn); seen.add(f)
             try: mt = os.stat(f).st_mtime_ns
@@ -1151,6 +1155,48 @@ def cases_scan(days=31):
         for r in CASEF.values():
             if r['id'] not in by or by[r['id']]['_mt'] < r['_mt']: by[r['id']] = r
         return list(by.values())
+# مقاطع التنبيهات: (شكوى ميدانية 2026-12: «الفيديوهات بأغلب التنبيهات ما تشتغل وتحمّل، وإذا اشتغلت تعلّگ وطويلة، والبث يقطّع»).
+# القديم: كل بلاطة تعيد رسم صور الحدث صورة صورة بالوقت الحقيقي وتسجلها VP9 بالمتصفح: مقطع 30 ث = 30 ث ترميز ثقيل لكل تنبيه (وبوضع الاختبار
+# التنبيهات متواصلة)، والناتج webm بلا مدة ولا فهرس (يحمّل وما يتقدّم، وتليكرام ما يشغّله). الجديد: البلاطة ترسل صور الحدث مرة وحدة، و ffmpeg
+# يطلع MP4 (H.264، faststart) بثانية أو ثنتين بخيطين فقط، مقطع واحد بكل مرة. المربع والنافذة المكبّرة مثل قبل.
+CLIPF, CLIP_LOCK, CLIP_ID = {}, threading.Lock(), re.compile(r'[\w-]{1,60}')
+def clip_frames(body):
+    """صور الحدث: كل صورة مسبوقة بطولها (4 بايت)"""
+    out, i = [], 0
+    while i + 4 <= len(body) and len(out) < 700:
+        n = int.from_bytes(body[i:i + 4], 'big'); i += 4
+        if n <= 0 or i + n > len(body): break
+        if body[i:i + 2] == SOI: out.append(body[i:i + n])
+        i += n
+    return out
+def clip_make(cid, frames, fps=10, box=None, cut=0, day=None):
+    """يرجّع مسار clip_<id>.mp4 أو None. box = (x, y, w, h) نسب من الصورة؛ cut = رقم أول صورة «بعد» الحدث (المربع يصير أحمر)."""
+    if len(frames) < 4: return None
+    d = os.path.join(HERE, 'نسخة مرصاد', day or time.strftime('%Y-%m-%d')); os.makedirs(d, exist_ok=True)
+    out = os.path.join(d, 'clip_%s.mp4' % cid); tmp = out + '.tmp.mp4'
+    vf, graph = ['scale=trunc(iw/2)*2:trunc(ih/2)*2'], ''
+    if box:
+        x, y, w, h = [max(0.0, min(1.0, float(v))) for v in box]; cx, cy = x + w / 2, y + h / 2
+        sw, sh = min(1.0, max(w * 2, 0.12)), min(1.0, max(h * 2, 0.12)); sx, sy = max(0.0, min(1 - sw, cx - sw / 2)), max(0.0, min(1 - sh, cy - sh / 2))
+        bx = "x=iw*%.4f:y=ih*%.4f:w=iw*%.4f:h=ih*%.4f:t=4" % (x, y, w, h)
+        vf += ["drawbox=%s:color=0xf0a020:enable='lt(n,%d)'" % (bx, cut), "drawbox=%s:color=0xe53e3e:enable='gte(n,%d)'" % (bx, cut)]
+        if sw < 0.7:   # نافذة مكبّرة للمكان بالزاوية البعيدة عنه
+            ox = '16' if cx > 0.5 else 'W-w-16'; oy = '16' if cy > 0.5 else 'H-h-16'
+            graph = ','.join(vf) + ",split[m][z];[z]crop=iw*%.4f:ih*%.4f:iw*%.4f:ih*%.4f,scale=trunc(iw*%.4f/2)*2:-2,drawbox=x=0:y=0:w=iw:h=ih:color=white:t=3[zz];[m][zz]overlay=%s:%s" % (sw, sh, sx, sy, 0.36 / sw, ox, oy)
+    with CLIP_LOCK:   # مقطع واحد بكل مرة: عشرة تنبيهات سوا ما تاخذ المعالج من البث
+        for enc in (['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '27'], ['-c:v', 'mpeg4', '-q:v', '6']):
+            try:
+                r = subprocess.run([FFMPEG, '-nostdin', '-loglevel', 'error', '-y', '-threads', '2', '-f', 'image2pipe', '-framerate', str(max(1, min(30, int(fps)))), '-c:v', 'mjpeg', '-i', 'pipe:0',
+                                    *(['-filter_complex', graph] if graph else ['-vf', ','.join(vf)]), *enc, '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-an', tmp],
+                                   input=b''.join(frames), capture_output=True, timeout=120, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                if r.returncode == 0 and os.path.getsize(tmp) > 1000: os.replace(tmp, out); CLIPF[cid] = out; return out
+            except Exception: pass
+        try: os.remove(tmp)
+        except OSError: pass
+    return None
+def clip_path(cid):
+    f = CLIPF.get(cid)
+    return f if f and os.path.isfile(f) else None
 def strip_img(v, depth=0):
     """نسخة من الحالة بلا صور: أي مفتاح يبدي بـ img، وأي نص طويل أو data: ينحذف (الملف يطلع برا الحاسبة بيد المستخدم، فلا صورة من المحل بيه)"""
     if isinstance(v, dict): return {k: strip_img(x, depth + 1) for k, x in v.items() if not str(k).startswith('img') and depth < 6}
@@ -1169,7 +1215,7 @@ def cases_export(days=31, limit=3000):
     g = gpu_info()
     return {'mirsad_export': 1, 'made': time.strftime('%Y-%m-%d %H:%M:%S'), 'days': days, 'images': False, 'count': len(out), 'stats_week': case_stats(rows, 7), 'model': local_model()[0] or '',
             'gpu': g, 'load': load_state(), 'vid_train': vt_state(), 'rules': rules_state().get('rules', []), 'diag': diag_text(), 'cases': out}
-def case_row(r): return {k: v for k, v in r.items() if k[0] != '_'}
+def case_row(r): return {k: v for k, v in r.items() if k[0] != '_'} | ({'clip': 1} if r.get('id') in CLIPF else {})
 def cases_summary(days=1, limit=1500, rows=None):
     # القائمة = كل حالة مفتوحة (تنبيه أو ضمن المهلة) من أي يوم بآخر شهر + كل حالات آخر 24 ساعة. (كانت «اليوم» فقط: بلاطة حمراء
     # على تنبيه من البارحة وما إله أثر بالقائمة.)
@@ -1266,14 +1312,14 @@ def wall_page():
 #side{width:340px;flex:none;background:#111a33;overflow:auto;padding:8px;display:none}#side.on{display:block}#side h2{font-size:14px;margin:2px 0 8px}
 .c{padding:8px 0;border-top:1px solid #24345c;font-size:13px}.c img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px;display:block;cursor:zoom-in;background:#000}.c b{display:block;margin-top:5px;font-size:13.5px}.c small{color:#9fb0d0}
 .bt{display:flex;gap:6px;margin-top:6px}.bt button{flex:1;border:0;border-radius:8px;padding:7px 4px;font:inherit;font-size:13px;font-weight:700;cursor:pointer}.bt .y{background:#22c55e;color:#06142e}.bt .n{background:#7f1d1d;color:#fff}.bt .o{background:#1d2a4d;color:#e8ecf5;border:1px solid #2c3d6b;font-weight:400}.bt a{flex:1;border-radius:8px;padding:7px 4px;font-size:13px}
-#vw{position:fixed;inset:0;z-index:40;background:#000d;display:none;align-items:center;justify-content:center;flex-direction:column;gap:10px;padding:14px}#vw.on{display:flex}#vw img{max-width:100%;max-height:calc(100% - 110px);border-radius:10px}#vw p{margin:0;font-size:15px;text-align:center;white-space:pre-line}#vw .bt{width:min(560px,100%)}#vw .bt button{font-size:15px;padding:10px}
+#vw{position:fixed;inset:0;z-index:40;background:#000d;display:none;align-items:center;justify-content:center;flex-direction:column;gap:10px;padding:14px}#vw.on{display:flex}#vw img,#vw video{max-width:100%;max-height:calc(100% - 110px);border-radius:10px}#vw video{background:#000}#vw p{margin:0;font-size:15px;text-align:center;white-space:pre-line}#vw .bt{width:min(560px,100%)}#vw .bt button{font-size:15px;padding:10px}
 #empty{margin:auto;text-align:center;color:#9fb0d0;font-size:15px;line-height:2}#empty a{color:#7dd3fc}
 #aib{position:fixed;top:44px;left:10px;z-index:45;width:min(420px,92vw);background:#111a33;border:1px solid #2c3d6b;border-radius:12px;padding:12px 14px;font-size:13.5px;line-height:1.7;display:none;box-shadow:0 10px 30px #000a}#aib.on{display:block}#aib p{margin:6px 0}#acb{position:fixed;top:44px;left:10px;z-index:45;width:min(440px,92vw);max-height:84vh;overflow:auto;background:#111a33;border:1px solid #2c3d6b;border-radius:12px;padding:12px 14px;font-size:13.5px;line-height:1.7;display:none;box-shadow:0 10px 30px #000a}#acb.on{display:block}#rb{position:fixed;top:44px;left:10px;z-index:46;width:min(560px,94vw);max-height:86vh;overflow:auto;background:#111a33;border:1px solid #2c3d6b;border-radius:12px;padding:12px 14px;font-size:13.5px;line-height:1.7;display:none;box-shadow:0 10px 30px #000a}#rb.on{display:block}#rb p{margin:6px 0;color:#9fb0d0}#rb input,#rb textarea,#rb select{width:100%;background:#0b1020;color:#e8ecf5;border:1px solid #2c3d6b;border-radius:8px;padding:7px 9px;font:inherit;font-size:13.5px;margin:3px 0}#rb textarea{height:58px;resize:vertical}#rb .row{display:flex;gap:8px;align-items:center}#rb .row>*{flex:1}#rb .chips{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0}#rb .chips button,#rl .rr button{background:#1d2a4d;color:#e8ecf5;border:1px solid #2c3d6b;border-radius:99px;padding:3px 10px;font:inherit;font-size:12.5px;cursor:pointer}#rl .rr{border-top:1px solid #24345c;padding:7px 0}#rl .rr b{display:block}#rl .rr small{color:#9fb0d0;display:block}#rl .rr .m{display:inline-block;border-radius:99px;padding:0 8px;font-size:12px;margin-inline-start:6px}#rl .m.trial{background:#f5c518;color:#06142e}#rl .m.on{background:#22c55e;color:#06142e}#rl .m.off{background:#33415f}#rt{margin:8px 0;padding:8px 10px;border-radius:8px;background:#0b1020;display:none}#rt.on{display:block}#rt .ra{display:flex;gap:10px;align-items:flex-start;padding:6px 0;border-top:1px solid #24345c}#rt .ra:first-child{border-top:0}#rt .ra img{width:150px;max-width:40%;border-radius:6px;flex:none}#rt .ra b{font-size:17px}#rt .a-yes{color:#fbbf24}#rt .a-no{color:#e8ecf5}#rt .a-unclear{color:#9fb0d0}#rt small{color:#9fb0d0}#rq{font-size:15px!important}#acb table{width:100%;border-collapse:collapse;margin:8px 0}#acb td,#acb th{padding:3px 6px;border-bottom:1px solid #24345c;text-align:start}#acb th{color:#9fb0d0;font-weight:400;font-size:12.5px}#acb p{margin:6px 0;color:#9fb0d0}.ag{color:#4ade80;font-weight:700}.ar{color:#f87171;font-weight:700}#acc small{color:#9fb0d0}#ch{color:#9fb0d0;font-size:12.5px;margin:0 0 6px}#more{width:100%;margin:10px 0;background:#1d2a4d;color:#e8ecf5;border:1px solid #2c3d6b;border-radius:8px;padding:8px;font:inherit;cursor:pointer}.c .ai{display:block;color:#c4b5fd;font-size:12.5px;margin-top:2px}
 </style></head><body>
 <div id="top"><b>مِرصاد</b><span id="sum">…</span><span id="lg">🟢 طبيعي · 🟡 ضمن المهلة · 🔴 تنبيه</span><span id="ld" title="حمل الحاسبة">⚙ …</span><span class="sp"></span>
 <button id="ai" title="حالة الذكاء المحلي (يتنصب وحده). اضغط للتفاصيل">🧠 …</button><button id="tst" title="وضع الاختبار السريع: التنبيه يطلع بعد 10 ثواني بدل المهلة الطويلة، حتى تصير حالات أكثر وتصححها. اضغط للتبديل">…</button><button id="acc" title="نسبة الصح والخطأ من تصحيحك للحالات (✓ / ✗) بآخر 24 ساعة. اضغط للتفاصيل لكل كاميرا ولكل نوع">✓ صح — · ✗ خطأ —</button><a href="/cases/export" download id="ex" title="ملف التصحيحات: كل الحالات وتصحيحك ✓/✗ وأرقام القرار، بدون أي صورة. نزّله وأرسله للتحليل">📤 ملف التصحيحات</a><a href="/diag.txt" target="_blank" id="dg" title="تشخيص: سبب كل فصلة لكل كاميرا. افتحه وانسخ النص وأرسله">🩺</a><button id="rbtn" title="اكتب سؤال عن اللي تشوفه الكاميرا، جوابه نعم أو لا">🧩 اسأل الكاميرا</button><a href="/pick" id="pk">▦ اختيار الكاميرات</a><button id="cb">🔔 التنبيهات<span id="cn" class="cn" hidden></span></button><button id="snd" title="صوت التنبيه">🔈 الصوت</button><button id="fs" title="ملء الشاشة">⛶</button><button id="pw" title="إيقاف المراقبة كلها">⏻</button></div>
 <div id="main"><div id="wall"></div><aside id="side"><h2>🔔 تنبيهات كل الكاميرات</h2><div id="ch"></div><div id="cs">…</div></aside></div>
-<div id="vw"><img id="vi" alt=""><p id="vt"></p><div class="bt" id="vb"></div></div>
+<div id="vw"><video id="vv" controls muted playsinline loop preload="metadata" hidden></video><img id="vi" alt=""><p id="vt"></p><div class="bt" id="vb"></div></div>
 <div id="aib"></div><div id="acb"></div><div id="rb"></div>
 <script>
 window.name='mirsad_wall';
@@ -1403,8 +1449,10 @@ async function vtLoad(){ try{ VTJ=await (await fetch('/vid/train.json',{cache:'n
 document.getElementById('acc').onclick=()=>{ const b=document.getElementById('acb'); b.classList.toggle('on'); if(b.classList.contains('on')){ accBox(); vtLoad(); } };
 document.getElementById('acb').onclick=async ev=>{ if(ev.target.id==='acx') document.getElementById('acb').classList.remove('on');
   if(ev.target.id==='vtb'){ try{ await fetch('/vid/train',{method:'POST'}); }catch(e){} for(const ms of [300,2500,6000,15000]) setTimeout(vtLoad,ms); } };
-function view(id){ const c=CASES.find(x=>x.id===id), v=document.getElementById('vw'); VIEW=c?id:null; v.classList.toggle('on',!!c); if(!c) return;
-  const im=document.getElementById('vi'); if(im.getAttribute('src')!==c.img) im.src=c.img||''; document.getElementById('vt').textContent=ttl(c)+' — '+sub(c)+(aiv(c)?'\\n'+aiv(c):'');
+function view(id){ const c=CASES.find(x=>x.id===id), v=document.getElementById('vw'); VIEW=c?id:null; v.classList.toggle('on',!!c); if(!c){ const q=document.getElementById('vv'); q.pause(); q.removeAttribute('src'); q.load(); q.dataset.u=''; q.hidden=true; document.getElementById('vi').hidden=false; return; }
+  const im=document.getElementById('vi'), vv=document.getElementById('vv'), cu=c.clip?'/clip/'+encodeURIComponent(c.id)+'.mp4':'';
+  if(vv.dataset.u!==cu){ vv.dataset.u=cu; vv.hidden=!cu; im.hidden=!!cu; if(cu){ vv.poster=c.img||''; vv.src=cu; vv.onerror=()=>{ vv.hidden=true; im.hidden=false; }; vv.play().catch(()=>{}); } else { vv.removeAttribute('src'); vv.load(); } }
+  if(im.getAttribute('src')!==c.img) im.src=c.img||''; document.getElementById('vt').textContent=ttl(c)+' — '+sub(c)+(aiv(c)?'\\n'+aiv(c):'');
   const h=btns(c)+(T[c.cam]?'<button class="o" data-cam="'+E(c.cam)+'">🎥 الكاميرا</button>':'')+'<button class="o" data-x="1">✕ إغلاق</button>', b=document.getElementById('vb'); if(b._h!==h){ b._h=h; b.innerHTML=h; } }
 function judge(id,ok){ const c=CASES.find(x=>x.id===id); if(!c) return; if(c.kind==='rule') fetch('/cases/judge',{method:'POST',body:JSON.stringify({id,ok:!!ok})}).then(cases,()=>{}); else if(!T[c.cam]) return; else post(c.cam,{mirsad:'teach',id,ok:!!ok}); c.truth=ok?'ok':'false'; document.getElementById('cs')._h=''; setTimeout(cases,1200); setTimeout(cases,4000); }
 document.getElementById('cs').onclick=ev=>{ if(ev.target.id==='more'){ SHOW+=150; cases(); return; } const b=ev.target.closest('button[data-id]'); if(b){ judge(b.dataset.id,b.dataset.ok==='1'); b.parentNode.remove(); return; } const c=ev.target.closest('.c'); if(c) view(c.dataset.id); };
@@ -1532,6 +1580,17 @@ class H(BaseHTTPRequestHandler):
             subprocess.run(['powershell', '-NoProfile', '-Command', "Start-Process powershell -Verb RunAs -WindowStyle Hidden -Wait -ArgumentList '-NoProfile','-Command',\"%s\"" % ps.replace('"', '`"')], capture_output=True)
             ok = subprocess.run(['ping', '-n', '1', '-w', '800', ip], capture_output=True).returncode == 0
             return self.jsend({'ok': ok, 'mine': mine, 'error': '' if ok else 'انضاف العنوان بس الجهاز بعده ما يرد. تأكد إنه على نفس السويچ'})
+        if route == 'clip':   # البلاطة ترسل صور الحدث، والجسر يطلع MP4 خفيف (بدل تسجيل المتصفح الثقيل)
+            n = int(self.headers.get('Content-Length', 0) or 0)
+            if n > 200 * 1024 * 1024 or not self.local_host(): self.rfile.read(n); return self.plain(403)
+            body = self.rfile.read(n); q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query); cid = (q.get('id') or [''])[0]
+            if not CLIP_ID.fullmatch(cid): return self.jsend({'ok': False})
+            try: box = [float(v) for v in (q.get('box') or [''])[0].split(',')]; box = box if len(box) == 4 else None
+            except Exception: box = None
+            num = lambda k, d: int((q.get(k) or [str(d)])[0]) if (q.get(k) or [str(d)])[0].isdigit() else d
+            old = [r['_fp'] for r in cases_scan() if r['id'] == cid]
+            f = clip_make(cid, clip_frames(body), num('fps', 10), box, num('cut', 0), os.path.basename(os.path.dirname(old[0])) if old else None)
+            return self.jsend({'ok': bool(f), 'kb': round(os.path.getsize(f) / 1024) if f else 0, 'url': '/clip/%s.mp4' % cid})
         if route == 'backup':   # نسخة محلية: كل حالة (بصورها) وكل مقطع ينحفظ بمجلد «نسخة مرصاد» يمّ البرنامج
             n = int(self.headers.get('Content-Length', 0) or 0)
             if n > 60 * 1024 * 1024: self.rfile.read(n); return self.jsend({'ok': False})
@@ -1731,6 +1790,22 @@ class H(BaseHTTPRequestHandler):
             self.send_header('Content-Disposition', 'attachment; filename="mirsad-tashih-%s.json"' % time.strftime('%Y-%m-%d-%H%M')); self.send_header('Cache-Control', 'no-store'); self.end_headers(); self.wfile.write(body); return
         if path == 'cases/have':   # شنو محفوظ من حالات هذي الكاميرا: الإطار يعيد إرسال اللي ما وصل
             cam = (qs.get('cam') or [''])[0]; return self.jsend({'ready': IDX['ready'], 'have': {r['id']: r.get('sig') or '' for r in cases_scan() if (r.get('cam') or '') == cam}})
+        if path.startswith('clip/'):
+            cid = path[5:].rsplit('.', 1)[0]; f = clip_path(cid) if CLIP_ID.fullmatch(cid) else None
+            if not f: return self.plain(404)
+            size = os.path.getsize(f); a0, b0 = 0, size - 1; m = re.fullmatch(r'bytes=(\d*)-(\d*)', self.headers.get('Range', '') or '')
+            if m and (m.group(1) or m.group(2)):
+                if m.group(1): a0 = int(m.group(1)); b0 = min(size - 1, int(m.group(2))) if m.group(2) else size - 1
+                else: a0 = max(0, size - int(m.group(2)))
+                if a0 > b0 or a0 >= size: self.send_response(416); self.send_header('Content-Range', 'bytes */%d' % size); self.end_headers(); return
+            self.send_response(206 if m and (m.group(1) or m.group(2)) else 200); self.send_header('Content-Type', 'video/mp4' if f.endswith('.mp4') else 'video/webm')
+            self.send_header('Accept-Ranges', 'bytes'); self.send_header('Content-Length', str(b0 - a0 + 1)); self.send_header('Cache-Control', 'private, max-age=3600')
+            if m and (m.group(1) or m.group(2)): self.send_header('Content-Range', 'bytes %d-%d/%d' % (a0, b0, size))
+            self.end_headers()
+            try:
+                with open(f, 'rb') as fh: fh.seek(a0); self.wfile.write(fh.read(b0 - a0 + 1))
+            except OSError: pass
+            return
         if path == 'cases/img':
             im = case_img((qs.get('id') or [''])[0])
             if not im: return self.plain(404)

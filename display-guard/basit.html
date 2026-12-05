@@ -1414,9 +1414,11 @@ const CLIP = { buf: [], fps: 10, pre: 8, post: 4, keep: 90, last: 0, urls: {}, W
   async make(e){
     const t0 = e.t_start, wait = ms => new Promise(r => setTimeout(r, ms)), load = b => b ? createImageBitmap(b).catch(() => null) : null;
     // (طلب ميداني) زر «فات النظام» يُضغط بعد الحدث بمدة: مقطعه يرجع لآخر دقيقة ونصف كاملة لا 8 ثوانٍ
-    const an = this.anchor(e), from = e.kind === 'missed' ? t0 - this.keep : Math.max(t0 - 60, Math.min(t0 - this.pre, an ? an - 3 : t0));
+    const an = this.anchor(e), from = e.kind === 'missed' ? t0 - this.keep : Math.max(t0 - 25, Math.min(t0 - this.pre, an ? an - 3 : t0));   // (شكوى ميدانية: «المقاطع طويلة») أقصاه 25 ث قبل الحدث
     await wait(this.post * 1000 + 400);
-    const fr = this.buf.filter(f => f.t >= from && f.t <= t0 + this.post); if(fr.length < 4 || !window.MediaRecorder) return;
+    const fr = this.buf.filter(f => f.t >= from && f.t <= t0 + this.post); if(fr.length < 4) return;
+    if(onBridge() && await this.viaBridge(e, fr, t0, an)) return;   // على حاسبة المتابعة: البرنامج يطلع MP4 خفيف بثانية (التسجيل داخل المتصفح ثقيل وبطيء وناتجه ما يتقدّم)
+    if(!window.MediaRecorder) return;
     const mime = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'].find(m => MediaRecorder.isTypeSupported(m)); if(!mime) return;
     const im0 = await load(fr[0].b); if(!im0) return;
     const cv = document.createElement('canvas'); cv.width = im0.width; cv.height = im0.height; const x = cv.getContext('2d'), b = e.box;
@@ -1440,10 +1442,21 @@ const CLIP = { buf: [], fps: 10, pre: 8, post: 4, keep: 90, last: 0, urls: {}, W
     this.urls[e.id] = URL.createObjectURL(blob); e.clip = { type: blob.type, kb: Math.round(blob.size / 1024), from: +fr[0].t.toFixed(2), to: +fr[fr.length - 1].t.toFixed(2), anchor: an ? +an.toFixed(2) : 0, n: fr.length }; putEvent(e); refreshSoon();
     await this.upload(e, blob);
   },
+  async viaBridge(e, fr, t0, an){
+    try{
+      const parts = []; for(const f of fr){ const h = new Uint8Array(4); new DataView(h.buffer).setUint32(0, f.b.size); parts.push(h, f.b); }
+      const cut = fr.findIndex(f => f.t >= t0), b = e.box;
+      const r = await fetch('/clip?id=' + encodeURIComponent(e.id) + '&fps=' + this.fps + '&cut=' + (cut < 0 ? fr.length : cut) + (b ? '&box=' + [b.x, b.y, b.w, b.h].map(v => (+v).toFixed(4)).join(',') : ''), { method: 'POST', body: new Blob(parts) });
+      const j = r.ok ? await r.json() : null; if(!j || !j.ok) return false;
+      this.urls[e.id] = j.url; e.clip = { type: 'video/mp4', kb: j.kb, from: +fr[0].t.toFixed(2), to: +fr[fr.length - 1].t.toFixed(2), anchor: an ? +an.toFixed(2) : 0, n: fr.length, srv: 1 }; e.clipLocal = 1; putEvent(e); refreshSoon();
+      await this.upload(e, null); return true;
+    }catch(_){ return false; }
+  },
   async upload(e, blob){
     if(e.alerted && !e.tgClip) tgClip(e); // التنبيه سبق المقطع: نرسله هسه
-    if(onBridge() && !e.clipLocal) fetch('/backup?name=' + encodeURIComponent('clip_' + e.id + (blob.type.includes('mp4') ? '.mp4' : '.webm')), { method: 'POST', body: blob }).then(r => { if(r.ok){ e.clipLocal = 1; DB.put('events', e); } }).catch(() => {});
+    if(blob && onBridge() && !e.clipLocal) fetch('/backup?name=' + encodeURIComponent('clip_' + e.id + (blob.type.includes('mp4') ? '.mp4' : '.webm')), { method: 'POST', body: blob }).then(r => { if(r.ok){ e.clipLocal = 1; DB.put('events', e); } }).catch(() => {});
     const U = window.SB_URL, K = window.SB_KEY; if(!U || !K) return;
+    if(!blob){ try{ blob = await (await fetch(this.urls[e.id])).blob(); }catch(_){ return; } }
     const path = 'clips/' + e.id + (blob.type.includes('mp4') ? '.mp4' : '.webm');
     try{ const r = await fetch(`${U}/storage/v1/object/samples/${path}`, { method: 'POST', headers: { apikey: K, Authorization: 'Bearer ' + K, 'Content-Type': blob.type }, body: blob });
       if(r.ok || r.status === 409 || r.status === 400){ e.clip.path = path; putEvent(e); } }catch(err){}
@@ -2721,6 +2734,7 @@ function standDetect(){
 // الجلسة فقط: تختفي بعد إعادة التحميل، ولا يظهر شيء أثناء تجهيزها (20–40 ث بعد الحدث). الآن: من الذاكرة، أو من الخادم، أو «يتجهّز»
 const VSTY = 'width:100%;border-radius:8px;margin-bottom:6px;background:#000';
 function clipHtml(e){
+  if(!CLIP.urls[e.id] && e.clip && e.clip.srv && onBridge()) CLIP.urls[e.id] = '/clip/' + encodeURIComponent(e.id) + '.mp4';   // بعد إعادة التحميل: المقطع محفوظ عند البرنامج
   if(CLIP.urls[e.id]) return `<video src="${CLIP.urls[e.id]}" controls muted playsinline loop autoplay style="${VSTY}"></video>`;
   if(e.clip && e.clip.path && window.SB_URL) return `<video data-cid="${esc(e.id)}" data-cp="${esc(e.clip.path)}" controls muted playsinline loop style="${VSTY}"></video>`;
   if(!e.clip && CLIP.want(e) && S.running && now() - e.t_start < 150) return `<div class="xs mut" style="padding:10px;border:1px dashed var(--line,#ccc);border-radius:8px;margin-bottom:6px;text-align:center">⏳ المقطع يتجهّز… يظهر هنا خلال دقيقة</div>`;
