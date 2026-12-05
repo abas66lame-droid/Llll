@@ -76,17 +76,22 @@ async def main():
             await wall.click('#ai'); res['ai_box'] = await wall.evaluate("document.getElementById('aib').classList.contains('on') && /5 غيغا/.test(document.getElementById('aib').textContent)"); await wall.click('#aix')
             # (شكوى ميدانية: «الفيديوهات بأغلب التنبيهات ما تشتغل وتحمّل، وإذا اشتغلت تعلّگ وطويلة»): المقطع MP4 يطلعه البرنامج بثواني، يشتغل داخل
             # نافذة التنبيه بالجدار، ومدته معروفة (يتقدّم ويرجع)، وينطلب بأجزاء (Range)
-            async def has_clip():
-                try: return any(c['id'] == 'w1' and c.get('clip') for c in json.load(urllib.request.urlopen(U + '/cases?days=1', timeout=5))['cases'])
-                except Exception: return False
-            got = bool(await until(has_clip, 25, 0.5)); rng = None
-            try: rr = urllib.request.urlopen(urllib.request.Request(U + '/clip/w1.mp4', headers={'Range': 'bytes=0-99'}), timeout=8); rng = (rr.status, rr.headers.get('Content-Type'), len(rr.read()), rr.headers.get('Content-Range', '')[:11])
-            except Exception as e: rng = str(e)
-            await wall.evaluate("cases()"); await asyncio.sleep(1.5)
+            # (طلب المستخدم: «يصنع لكل حالة فيديو، بس لما أدخل قائمة التنبيهات أو التفاصيل يتوقف عن إنشاء المقاطع»): القائمة مفتوحة → المقطع ينتظر
+            # (صوره على القرص) والقائمة تگول «مقطع ينتظر»؛ أفتح التنبيه نفسه → مقطعه ينصنع فوراً ويشتغل
+            def cj(): return json.load(urllib.request.urlopen(U + '/cases?days=1', timeout=5))
+            async def waiting(): return cj().get('clips_wait') == 1
+            held = bool(await until(waiting, 15, 0.5)); await asyncio.sleep(3); await wall.hover('#cs'); await wall.mouse.move(1300, 400); await wall.mouse.move(1310, 420)
+            j0 = cj(); held = held and j0.get('clips_wait') == 1 and not any(c['id'] == 'w1' and c.get('clip') for c in j0['cases']) and bool(glob.glob(os.path.join(d, 'نسخة مرصاد', '*', 'clip_w1.job')))
+            await wall.evaluate("cases()"); await asyncio.sleep(0.6); held = held and 'مقطع ينتظر' in await wall.inner_text('#ch')
             await wall.click('#cs .c[data-id=w1] b')   # الضغط على التنبيه يكبّر صورته، ومنه «🎥 الكاميرا» يكبّر كاميرته
             res['case_opens'] = await wall.evaluate("document.getElementById('vw').classList.contains('on')")
+            async def has_clip(): return any(c['id'] == 'w1' and c.get('clip') for c in cj()['cases'])
+            got = bool(await until(has_clip, 12, 0.5)); rng = None
+            try: rr = urllib.request.urlopen(urllib.request.Request(U + '/clip/w1.mp4', headers={'Range': 'bytes=0-99'}), timeout=8); rng = (rr.status, rr.headers.get('Content-Type'), len(rr.read()), rr.headers.get('Content-Range', '')[:11])
+            except Exception as e: rng = str(e)
             vid = await until(lambda: wall.evaluate("(() => { const v = document.getElementById('vv'); return !v.hidden && /\\/clip\\/w1\\.mp4$/.test(v.src) && v.readyState >= 1 && isFinite(v.duration) && v.duration > 1 ? { d: v.duration, w: v.videoWidth } : null; })()"), 12, 0.5)
             ev7 = await fr(7).evaluate("(() => { const e = S.events.find(e => e.id === 'w1'); return e.clip || null; })()")
+            res['clip_hold'] = held and got and not glob.glob(os.path.join(d, 'نسخة مرصاد', '*', 'clip_w1.job'))
             res['clip_mp4'] = got and rng == (206, 'video/mp4', 100, 'bytes 0-99/') and bool(vid) and bool(ev7) and ev7.get('type') == 'video/mp4' and ev7.get('srv') == 1; res['_clip'] = [got, rng, vid, ev7]
             await wall.click('#vb button[data-cam]'); res['case_opens'] = res['case_opens'] and bool(await until(lambda: fr(7).evaluate("ZOOMED && S.tab === 'mon'"), 6, 0.25)) and 'zoom' in await cls(7)
             res['full_size'] = bool(await until(lambda: fr(7).evaluate("!!(S.fullImg && S.fullImg.naturalWidth) && liveImg() === S.fullImg"), 15)) and [c['full'] for c in cams()] == [i == 7 for i in range(N)]

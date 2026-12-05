@@ -1194,6 +1194,28 @@ def clip_make(cid, frames, fps=10, box=None, cut=0, day=None):
         try: os.remove(tmp)
         except OSError: pass
     return None
+# (طلب المستخدم 2026-12: «خليه يصنع لكل حالة فيديو، بس لما أدخل على قائمة التنبيهات أو التفاصيل يتوقف عن إنشاء المقاطع»)
+# الجدار يدگ «hold» كل كم ثانية وهو بالقائمة أو بنافذة تنبيه؛ المقاطع اللي توصل بهالوقت تنحفظ صورها على القرص وتنتظر، وتنصنع أول ما يطلع.
+# الحالة المفتوحة نفسها تنصنع فوراً (وإلا المستخدم يفتح تنبيه حتى يشوف مقطعه والمقطع واگف بسببه).
+CLIP_HOLD = {'t': 0.0, 'now': '', 'wait': 0}
+def clip_held(cid): return time.time() - CLIP_HOLD['t'] < 12 and CLIP_HOLD['now'] != cid
+def clip_job(cid, body, fps, box, cut, day):
+    """يصنع المقطع، وإذا المستخدم بالقائمة ينتظر (لحد 20 دقيقة) والصور على القرص مو بالذاكرة"""
+    frames = clip_frames(body)
+    if len(frames) < 4: return None
+    if clip_held(cid):
+        d = os.path.join(HERE, 'نسخة مرصاد', day or time.strftime('%Y-%m-%d')); os.makedirs(d, exist_ok=True); job = os.path.join(d, 'clip_%s.job' % cid)
+        try:
+            open(job, 'wb').write(body); frames = body = None; CLIP_HOLD['wait'] += 1; t0 = time.time()
+            try:
+                while clip_held(cid) and time.time() - t0 < 1200: time.sleep(0.5)
+            finally: CLIP_HOLD['wait'] -= 1
+            frames = clip_frames(open(job, 'rb').read())
+        except OSError: return None
+        finally:
+            try: os.remove(job)
+            except OSError: pass
+    return clip_make(cid, frames, fps, box, cut, day)
 def clip_path(cid):
     f = CLIPF.get(cid)
     return f if f and os.path.isfile(f) else None
@@ -1396,10 +1418,10 @@ const btns=c=>(!c.truth&&(c.kind==='rule'||T[c.cam])?'<button class="y" data-ok=
 let SHOW=150, ST=null;
 // القائمة: كل حالة مفتوحة من أي يوم + كل حالات آخر 24 ساعة (الصور تنطلب وحدها وقت ما تبين)، والأقدم بزر «عرض الأقدم»
 async function cases(){ if(STOP) return; let L=[], j; try{ j=await (await fetch('/cases?days=1',{cache:'no-store'})).json(); L=j.cases||[]; }catch(e){ return; }
-  ST=j.stats||null; accShow();
+  ST=j.stats||null; CWAIT=j.clips_wait||0; accShow();
   const o={incident:0,pending:1}; L.sort((a,b)=>((o[a.status]??2)-(o[b.status]??2))||b.t_start-a.t_start); CASES=L;
   const n=L.filter(c=>c.status==='incident').length, pn=L.filter(c=>c.status==='pending').length, wn=L.filter(c=>!c.truth).length, cn=document.getElementById('cn'); cn.hidden=!n; cn.textContent=n;
-  document.getElementById('ch').textContent=L.length?L.length+' حالة · 🔴 '+n+' تنبيه · 🟡 '+pn+' ضمن المهلة · '+wn+' ما مراجَعة':'';
+  document.getElementById('ch').textContent=(L.length?L.length+' حالة · 🔴 '+n+' تنبيه · 🟡 '+pn+' ضمن المهلة · '+wn+' ما مراجَعة':'')+(CWAIT?' · ⏸ '+CWAIT+' مقطع ينتظر تسكّر القائمة':'');
   const cs=document.getElementById('cs'), h=L.length?L.slice(0,SHOW).map(c=>'<div class="c" data-id="'+E(c.id)+'">'+(c.img?'<img loading="lazy" src="'+E(c.img)+'" alt="">':'')+'<b>'+E(ttl(c))+'</b><small>'+E(sub(c))+'</small>'+(aiv(c)?'<span class="ai">'+E(aiv(c))+'</span>':'')+(btns(c)?'<div class="bt">'+btns(c)+'</div>':'')+'</div>').join('')+(L.length>SHOW?'<button id="more">عرض الأقدم ('+(L.length-SHOW)+')</button>':''):'ماكو تنبيهات.';
   if(cs._h!==h){ cs._h=h; cs.innerHTML=h; } if(VIEW) view(VIEW); }   // ما ننعيد رسم القائمة إلا إذا تغيّرت (حتى الضغطة ما تضيع)
 // مؤشر الصح والخطأ يم زر الاختبار: من أحكامك (✓ / ✗) بآخر 24 ساعة، والتفاصيل لكل كاميرا ولكل نوع حالة
@@ -1449,7 +1471,13 @@ async function vtLoad(){ try{ VTJ=await (await fetch('/vid/train.json',{cache:'n
 document.getElementById('acc').onclick=()=>{ const b=document.getElementById('acb'); b.classList.toggle('on'); if(b.classList.contains('on')){ accBox(); vtLoad(); } };
 document.getElementById('acb').onclick=async ev=>{ if(ev.target.id==='acx') document.getElementById('acb').classList.remove('on');
   if(ev.target.id==='vtb'){ try{ await fetch('/vid/train',{method:'POST'}); }catch(e){} for(const ms of [300,2500,6000,15000]) setTimeout(vtLoad,ms); } };
-function view(id){ const c=CASES.find(x=>x.id===id), v=document.getElementById('vw'); VIEW=c?id:null; v.classList.toggle('on',!!c); if(!c){ const q=document.getElementById('vv'); q.pause(); q.removeAttribute('src'); q.load(); q.dataset.u=''; q.hidden=true; document.getElementById('vi').hidden=false; return; }
+let CWAIT=0, ACT=0;
+// صنع المقاطع يتوقف والمستخدم يتصفح القائمة (آخر حركة بيها قبل أقل من دقيقة) أو فاتح تفاصيل تنبيه؛ التنبيه المفتوح نفسه مقطعه ينصنع فوراً
+function holding(){ return document.getElementById('vw').classList.contains('on') || (document.getElementById('side').classList.contains('on') && Date.now()-ACT<60000); }
+function hold(){ if(!holding()) return; fetch('/clip/hold',{method:'POST',body:JSON.stringify({now:VIEW||''})}).catch(()=>{}); }
+['pointermove','pointerdown','wheel','keydown','touchstart','scroll'].forEach(k=>document.getElementById('side').addEventListener(k,()=>{ const was=Date.now()-ACT>4000; ACT=Date.now(); if(was) hold(); },{passive:true,capture:true}));
+setInterval(hold,4000);
+function view(id){ const c=CASES.find(x=>x.id===id), v=document.getElementById('vw'), fresh=VIEW!==(c?id:null); VIEW=c?id:null; v.classList.toggle('on',!!c); if(c&&fresh){ hold(); if(!c.clip){ setTimeout(cases,2500); setTimeout(cases,6000); } } if(!c){ const q=document.getElementById('vv'); q.pause(); q.removeAttribute('src'); q.load(); q.dataset.u=''; q.hidden=true; document.getElementById('vi').hidden=false; return; }
   const im=document.getElementById('vi'), vv=document.getElementById('vv'), cu=c.clip?'/clip/'+encodeURIComponent(c.id)+'.mp4':'';
   if(vv.dataset.u!==cu){ vv.dataset.u=cu; vv.hidden=!cu; im.hidden=!!cu; if(cu){ vv.poster=c.img||''; vv.src=cu; vv.onerror=()=>{ vv.hidden=true; im.hidden=false; }; vv.play().catch(()=>{}); } else { vv.removeAttribute('src'); vv.load(); } }
   if(im.getAttribute('src')!==c.img) im.src=c.img||''; document.getElementById('vt').textContent=ttl(c)+' — '+sub(c)+(aiv(c)?'\\n'+aiv(c):'');
@@ -1458,7 +1486,7 @@ function judge(id,ok){ const c=CASES.find(x=>x.id===id); if(!c) return; if(c.kin
 document.getElementById('cs').onclick=ev=>{ if(ev.target.id==='more'){ SHOW+=150; cases(); return; } const b=ev.target.closest('button[data-id]'); if(b){ judge(b.dataset.id,b.dataset.ok==='1'); b.parentNode.remove(); return; } const c=ev.target.closest('.c'); if(c) view(c.dataset.id); };
 document.getElementById('vw').onclick=ev=>{ const b=ev.target.closest('button'); if(!b){ if(ev.target.id==='vw') view(null); return; }
   if(b.dataset.id){ judge(b.dataset.id,b.dataset.ok==='1'); view(null); } else if(b.dataset.cam){ view(null); zoom(b.dataset.cam); } else view(null); };
-document.getElementById('cb').onclick=()=>{ document.getElementById('side').classList.toggle('on'); fit(); cases(); };
+document.getElementById('cb').onclick=()=>{ document.getElementById('side').classList.toggle('on'); ACT=Date.now(); hold(); fit(); cases(); };
 document.getElementById('fs').onclick=()=>{ document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen(); };
 function halt(msg){ STOP=true; ZOOM=null; for(const k in T){ T[k].el.remove(); delete T[k]; } W.style.gridTemplateColumns=W.style.gridTemplateRows=''; W.innerHTML='<div id="empty">'+msg+'</div>'; document.getElementById('sum').textContent='متوقفة'; }
 document.getElementById('pw').onclick=async()=>{ if(STOP){ location.reload(); return; } if(!confirm('إيقاف مراقبة كل الكاميرات؟')) return; halt('⏻ المراقبة متوقفة.<br>اضغط ⏻ مرة ثانية حتى ترجع تشتغل.'); try{ await fetch('/hb?wall=stop',{method:'POST',body:''}); }catch(e){} };
@@ -1580,6 +1608,13 @@ class H(BaseHTTPRequestHandler):
             subprocess.run(['powershell', '-NoProfile', '-Command', "Start-Process powershell -Verb RunAs -WindowStyle Hidden -Wait -ArgumentList '-NoProfile','-Command',\"%s\"" % ps.replace('"', '`"')], capture_output=True)
             ok = subprocess.run(['ping', '-n', '1', '-w', '800', ip], capture_output=True).returncode == 0
             return self.jsend({'ok': ok, 'mine': mine, 'error': '' if ok else 'انضاف العنوان بس الجهاز بعده ما يرد. تأكد إنه على نفس السويچ'})
+        if route == 'clip/hold':   # الجدار: المستخدم بقائمة التنبيهات أو بتفاصيل تنبيه → صنع المقاطع ينتظر (والتنبيه المفتوح ينصنع فوراً)
+            n = int(self.headers.get('Content-Length', 0) or 0)
+            if n > 4096 or not self.local_host(): self.rfile.read(n); return self.plain(403)
+            try: now_id = str(json.loads(self.rfile.read(n).decode('utf-8') or '{}').get('now') or '')
+            except Exception: now_id = ''
+            CLIP_HOLD['t'] = time.time(); CLIP_HOLD['now'] = now_id if CLIP_ID.fullmatch(now_id) else ''
+            return self.jsend({'ok': True, 'wait': CLIP_HOLD['wait']})
         if route == 'clip':   # البلاطة ترسل صور الحدث، والجسر يطلع MP4 خفيف (بدل تسجيل المتصفح الثقيل)
             n = int(self.headers.get('Content-Length', 0) or 0)
             if n > 200 * 1024 * 1024 or not self.local_host(): self.rfile.read(n); return self.plain(403)
@@ -1589,7 +1624,7 @@ class H(BaseHTTPRequestHandler):
             except Exception: box = None
             num = lambda k, d: int((q.get(k) or [str(d)])[0]) if (q.get(k) or [str(d)])[0].isdigit() else d
             old = [r['_fp'] for r in cases_scan() if r['id'] == cid]
-            f = clip_make(cid, clip_frames(body), num('fps', 10), box, num('cut', 0), os.path.basename(os.path.dirname(old[0])) if old else None)
+            f = clip_job(cid, body, num('fps', 10), box, num('cut', 0), os.path.basename(os.path.dirname(old[0])) if old else None)
             return self.jsend({'ok': bool(f), 'kb': round(os.path.getsize(f) / 1024) if f else 0, 'url': '/clip/%s.mp4' % cid})
         if route == 'backup':   # نسخة محلية: كل حالة (بصورها) وكل مقطع ينحفظ بمجلد «نسخة مرصاد» يمّ البرنامج
             n = int(self.headers.get('Content-Length', 0) or 0)
@@ -1782,7 +1817,7 @@ class H(BaseHTTPRequestHandler):
             return self.jsend({'ok': bool(m), 'model': m or '', 'installed': tags[:20], 'ollama': ollama_up(), 'gpu': g, 'suggest': pick_model(g['vram_gb']), 'pull': PULL, 'inst': INST, 'win': os.name == 'nt', 'auto': AUTO['state'], 'auto_on': AUTO['on'], 'err': AUTO['err']})
         if path == 'cases':   # كل حالات كل الكاميرات (من النسخة المحلية): للجدار والتقرير اليومي
             days = max(1, min(31, int((qs.get('days') or ['1'])[0] or 1) if (qs.get('days') or ['1'])[0].isdigit() else 1))
-            rows = cases_scan(); return self.jsend({'cases': cases_summary(days, rows=rows), 'stats': case_stats(rows, days), 'total': len(rows)})
+            rows = cases_scan(); return self.jsend({'cases': cases_summary(days, rows=rows), 'stats': case_stats(rows, days), 'total': len(rows), 'clips_wait': CLIP_HOLD['wait']})
         if path == 'cases/export':   # «📤 ملف التصحيحات»: تنزيل من نفس الحاسبة فقط، بلا ترويسات CORS (موقع خارجي ما يگدر يقراه)
             if not self.local_host(): return self.plain(403)
             body = json.dumps(cases_export(), ensure_ascii=False).encode('utf-8')
