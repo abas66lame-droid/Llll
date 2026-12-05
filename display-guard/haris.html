@@ -113,6 +113,7 @@ html.wallmode:not(.zoomed) .alertbar .btns{flex-direction:row;flex-wrap:wrap;jus
 .wbar button{background:#000c;color:#fff;border:1px solid #fff6;border-radius:9px;padding:8px 14px;font:inherit;font-size:14px;cursor:pointer}
 html.wallmode .toast{top:8px}
 html.wallmode:not(.zoomed) .alertbar,html.wallmode:not(.zoomed) .toast{display:none!important}
+body.held::after{content:'⏸ استراحة';position:fixed;top:6px;inset-inline-start:6px;z-index:6;background:rgba(0,0,0,.7);color:#f5c518;padding:2px 8px;border-radius:6px;font-size:12px}
 #wst{position:fixed;inset:0;z-index:1;display:flex;align-items:center;justify-content:center;text-align:center;white-space:pre-line;padding:12px;background:#000;color:#9fb0d0;font-size:14px}
 </style>
 </head>
@@ -882,8 +883,17 @@ function startLoop(){
   try{ navigator.wakeLock && navigator.wakeLock.request('screen').catch(() => {}); }catch(e){}
 }
 let busy = false;
+// «استراحة» (طلب المستخدم: «أريدها توگف شوي وأنا بالتنبيهات حتى يخف الأداء»): الجدار يگول للكاميرا توگف، فيوگف التحليل والتقاط صور
+// المقاطع وسحب البث (الصورة تبقى واگفة على آخر لقطة). ترجع أول ما الجدار يگول، أو وحدها إذا سكت الجدار 15 ثانية. بعد الرجوع المحرك
+// يقارن بالمرجع القديم، فاللي انشال أثناء الاستراحة ينكشف كنقص (بلا مقطع للحظة نفسها). المهل ما تنحسب بالاستراحة ولا أول ثواني بعدها
+const HOLD = { on: false, t: 0, until: 0 };
+function setHold(on){ on = !!on; HOLD.t = now(); if(on === HOLD.on) return; HOLD.on = on; if(!on) HOLD.until = now() + Math.max(5, 2 * pollSec() + 1);
+  try{ if(S.bridgeHold) S.bridgeHold(on); }catch(e){} document.body.classList.toggle('held', on); }
+setInterval(() => { if(HOLD.on && now() - HOLD.t > 15) setHold(false); }, 3000);
 function loop(){
-  ENG.deadlines(); VID.tick();
+  if(HOLD.on) return;
+  if(now() >= HOLD.until) ENG.deadlines();
+  VID.tick();
   if(!S.running || busy) return;
   // كشف الإخفاء يحتاج قراءات سريعة (الحركة تستغرق ثانية أو ثانيتين): كل 0.4ث أثناء وجود أشخاص أو حركة، وكل 2ث في الهدوء
   if(!isCeil() && MP.pose && now() - (S.poseAt || 0) >= (now() - (S.activeAt || 0) < 8 ? 0.4 : 2)){
@@ -1400,6 +1410,7 @@ const CLIP = { buf: [], fps: 10, pre: 8, post: 4, keep: 90, last: 0, urls: {}, W
     let s = a.length ? a[a.length - 1].a : 0; if(ft && (!s || ft < s)) s = ft; return s && t0 - s < 60 ? s : 0; },
   tick(){
     if(!S.running){ this.buf = []; return; }
+    if(HOLD.on) return;
     const t = now(); if(t - this.last < 1 / this.fps - 0.01) return;
     const v = $('#vid'), src = v && v.videoWidth ? v : null; if(!src) return; this.last = t;
     const sw = src.videoWidth || src.width, sh = src.videoHeight || src.height, w = Math.min(this.W, sw);
@@ -2336,6 +2347,7 @@ if(WALL){
   window.addEventListener('message', ev => { if(ev.source !== parent || ev.origin !== PARENT) return; const m = ev.data || {};
     if(m.mirsadBC) BCX.all.forEach(c => { if(c.name === m.mirsadBC && c.onmessage) c.onmessage({ data: m.d }); });
     else if(m.mirsad === 'zoom') setZoom(!!m.on);
+    else if(m.mirsad === 'hold') setHold(!!m.on);
     else if(m.mirsad === 'open' && S.events.some(e => e.id === m.id)) openEv(m.id);
     else if(m.mirsad === 'teach' && S.events.some(e => e.id === m.id)) teach(m.id, !!m.ok); });   // ✓ / ✗ من قائمة تنبيهات الجدار
   window.addEventListener('keydown', ev => { if(ev.key === 'Escape' && ZOOMED && !$('#modal').innerHTML) askZoom(false); });
@@ -2537,8 +2549,8 @@ async function pickBridge(){
 function openBridgeCam(id){ if(id === CAM_ID) return startBridge(id); location.hash = 'cam-' + id; location.reload(); }
 async function startBridge(id){
   const url = bridgeUrl() + '/cam/' + encodeURIComponent(id) + '.mjpg', img = new Image(); img.crossOrigin = 'anonymous'; let dead = false;
-  const open = () => { if(!dead) img.src = url + '?r=' + Date.now(); };
-  img.onerror = () => setTimeout(open, 3000); open();
+  let held = false; const open = () => { if(!dead && !held) img.src = url + '?r=' + Date.now(); };
+  img.onerror = () => { if(!held) setTimeout(open, 3000); }; open();
   fetch(bridgeUrl() + '/cameras.json', { cache: 'no-store' }).then(r => r.json()).then(L => { const c = (L.cameras || []).find(c => c.id === id); if(c) XCAM.name = c.name; }).catch(() => {});   // اسم الكاميرا للحالات والتنبيهات من أول لحظة   // الجسر انطفى أو انعاد تشغيله: نرجع نتصل وحدنا بدل ما تبقى الصورة واگفة
   const cv = document.createElement('canvas'), x = cv.getContext('2d');
   for(let n = 0; !img.naturalWidth; n++){
@@ -2550,7 +2562,7 @@ async function startBridge(id){
   wallNote('');
   if(!window.FORCE_AW && !window.SIMPLE) AW = img.naturalWidth >= 1600 ? 1280 : 960;   // كاميرا لـ4 كاميرات: الجسر يرسل 1920 والمحرك يحلل 1280 (رصد أقوى)؛ أكثر من 4: 1280 والتحليل 960
   cv.width = img.naturalWidth; cv.height = img.naturalHeight;
-  const draw = () => { if(img.naturalWidth){ if(cv.width !== img.naturalWidth){ cv.width = img.naturalWidth; cv.height = img.naturalHeight; } x.drawImage(img, 0, 0); } };
+  const draw = () => { if(held) return; if(img.naturalWidth){ if(cv.width !== img.naturalWidth){ cv.width = img.naturalWidth; cv.height = img.naturalHeight; } x.drawImage(img, 0, 0); } };
   draw(); let stopTm;   // المؤقّت داخل Worker: مؤقّتات الصفحة تتباطأ لثانية كاملة لما الجدار مو بالواجهة، فيصير المحرك يشوف صورة قديمة
   try{ const w = new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(1),70)'], { type: 'text/javascript' }))); w.onmessage = draw; stopTm = () => w.terminate(); }
   catch(e){ const t = setInterval(draw, 80); stopTm = () => clearInterval(t); }
@@ -2560,7 +2572,9 @@ async function startBridge(id){
   const st = cv.captureStream(12);
   useStream(st, 'camera');   // (يوقف أي مصدر سابق أولاً، فتسجيل هذا البث يجي بعده)
   S.bridgeImg = img; S.bridgeCam = id;
-  S.bridgeStop = () => { dead = true; stopTm(); clearInterval(hc); img.src = ''; img.remove(); S.bridgeImg = null; if(S.fullImg){ S.fullImg.src = ''; S.fullImg.remove(); S.fullImg = null; } };
+  // استراحة: نسكّر سحب البث ونخلي آخر لقطة واگفة بمكانه (البلاطة ما تسودّ)، والرجوع يفتحه من جديد
+  S.bridgeHold = on => { if(on === held) return; if(on){ let u = ''; try{ draw(); u = cv.toDataURL('image/jpeg', 0.8); }catch(e){} if(!u) return; held = true; img.src = u; } else { held = false; open(); } };
+  S.bridgeStop = () => { dead = true; S.bridgeHold = null; stopTm(); clearInterval(hc); img.src = ''; img.remove(); S.bridgeImg = null; if(S.fullImg){ S.fullImg.src = ''; S.fullImg.remove(); S.fullImg = null; } };
   if(S.tab === 'mon') mountMon();
 }
 async function pickCamera(){

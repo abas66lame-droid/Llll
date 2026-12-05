@@ -70,6 +70,14 @@ async def main():
             # البلاطة فيديو فقط: شريط التنبيه ما يطلع فوگ الكاميرا (الإطار الأحمر هو اللي يحچي)، والتنبيه بقائمة وحدة لكل الكاميرات وبيه ✓ / ✗
             res['tile_clean'] = await fr(7).evaluate("[...document.querySelectorAll('.alertbar, .toast, header, nav.tabs')].every(e => getComputedStyle(e).display === 'none')")
             await wall.click('#cb'); res['wall_case'] = bool(await until(lambda: wall.evaluate("document.querySelectorAll('#cs .c[data-id=w1] .bt button').length === 2"), 12))
+            # (طلب المستخدم: «أريدها توگف شوي وأنا بالتنبيهات حتى يخف الأداء»): القائمة مفتوحة ← كل الكاميرات تاخذ استراحة: لا تحليل، والبث
+            # مسكّر وآخر لقطة واگفة بمكانه، وسطر أصفر يگول. كاميرا مكبّرة أو قائمة مسكّرة ← الكل يرجع يراقب وحده
+            async def held_all(v):
+                for i in range(N):
+                    if not await fr(i).evaluate("HOLD.on && /^data:/.test(S.bridgeImg.src) && S.bridgeImg.naturalWidth > 0" if v else "!HOLD.on && /\\.mjpg/.test(S.bridgeImg.src)"): return False
+                return True
+            pz = bool(await until(lambda: held_all(True), 10, 0.5)); f7 = await fr(7).evaluate("S.frames"); await wall.mouse.move(1300, 400); await asyncio.sleep(2.5); await wall.mouse.move(1310, 420)
+            res['pause_on'] = pz and await fr(7).evaluate("S.frames") == f7 and await wall.evaluate("document.body.classList.contains('paused') && getComputedStyle(document.getElementById('pz')).display !== 'none'")
             # حكم الذكاء يطلع داخل التنبيه، وزر «🧠» يگول حالة الذكاء المحلي دائماً ويفتح تفاصيلها
             res['ai_verdict'] = 'أُخذت' in await wall.inner_text('#cs .c[data-id=w1] .ai') and '90%' in await wall.inner_text('#cs .c[data-id=w1] .ai')
             res['ai_button'] = bool(await until(lambda: wall.evaluate("/🧠 (بدون ذكاء محلي|الذكاء)/.test(document.getElementById('ai').textContent)"), 12, 0.5))
@@ -94,6 +102,7 @@ async def main():
             res['clip_hold'] = held and got and not glob.glob(os.path.join(d, 'نسخة مرصاد', '*', 'clip_w1.job'))
             res['clip_mp4'] = got and rng == (206, 'video/mp4', 100, 'bytes 0-99/') and bool(vid) and bool(ev7) and ev7.get('type') == 'video/mp4' and ev7.get('srv') == 1; res['_clip'] = [got, rng, vid, ev7]
             await wall.click('#vb button[data-cam]'); res['case_opens'] = res['case_opens'] and bool(await until(lambda: fr(7).evaluate("ZOOMED && S.tab === 'mon'"), 6, 0.25)) and 'zoom' in await cls(7)
+            res['zoom_live'] = bool(await until(lambda: held_all(False), 8, 0.5))
             res['full_size'] = bool(await until(lambda: fr(7).evaluate("!!(S.fullImg && S.fullImg.naturalWidth) && liveImg() === S.fullImg"), 15)) and [c['full'] for c in cams()] == [i == 7 for i in range(N)]
             await fr(7).click('.wbar button >> nth=0')   # ✕ رجوع للجدار
             res['unzoom'] = bool(await until(lambda: wall.evaluate("!document.querySelector('.t.zoom')"), 5, 0.25)) and not await fr(7).evaluate("ZOOMED || S.fullImg")
@@ -127,7 +136,9 @@ async def main():
             fz = bool(await until(lambda: wall.evaluate("(() => { const f = document.getElementById('fresh'); return !!f && /1 تنبيه جديد/.test(f.textContent) && !document.querySelector('#cs .c[data-id=w2]') && document.getElementById('t_c7').classList.contains('a-red'); })()"), 12, 0.4))
             await wall.mouse.move(1305, 410); await asyncio.sleep(2.5); quiet = await wall.evaluate("window._bp === 0 && !document.querySelector('#cs .c[data-id=w2]') && !!document.getElementById('fresh')")
             await wall.click('#fresh'); shown = bool(await until(lambda: wall.evaluate("document.querySelectorAll('#cs .c[data-id=w2] .bt button').length === 2 && !document.getElementById('fresh')"), 12))
-            await wall.click('#cb'); rang = bool(await until(lambda: wall.evaluate("window._bp >= 1"), 8, 0.3)); await wall.click('#cb')
+            await wall.click('#cb'); rang = bool(await until(lambda: wall.evaluate("window._bp >= 1"), 8, 0.3))
+            f7 = await fr(7).evaluate("S.frames"); res['pause_off'] = bool(await until(lambda: held_all(False), 8, 0.5)) and bool(await until(lambda: fr(7).evaluate("S.frames > %d" % f7), 12, 0.5)) and not await wall.evaluate("document.body.classList.contains('paused')")
+            await wall.click('#cb')
             res['list_freeze'] = fz and quiet and shown and rang; res['_freeze'] = [fz, quiet, shown, rang]
             await until(lambda: wall.evaluate("document.querySelectorAll('#cs .c[data-id=w2] .bt button').length === 2"), 12); await wall.click('#cs .c[data-id=w2] button[data-ok="0"]')   # ✗ غلط
             res['acc_half'] = bool(await until(lambda: wall.evaluate("/صح 50%/.test(document.getElementById('acc').textContent) && /خطأ 50%/.test(document.getElementById('acc').textContent)"), 12))
