@@ -119,7 +119,16 @@ async def main():
             dg = urllib.request.urlopen(U + '/diag.txt', timeout=8).read().decode('utf-8'); res['diag'] = 'كاميرا 7' in dg and 'فصلات: 0' in dg and 'الحالات بالفهرس' in dg and 'حمل المعالج' in dg   # «🩺»: حالة كل كاميرا وسبب الفصلات
             res['list_light'] = 'data:' not in json.dumps(cj) and os.path.exists(os.path.join(bk, '2026-11-30', 'case_old1.idx')) and im.headers['Content-Type'] == 'image/jpeg' and im.read()[:2] == b'\xff\xd8'
             res['acc_pill'] = bool(await until(lambda: wall.evaluate("/صح 100%/.test(document.getElementById('acc').textContent) && /1 حالة/.test(document.getElementById('acc').textContent)"), 12))
+            # (شكوى ميدانية: «أضغط على الإشعارات ويبقى يرسل إشعارات وتنبيهات»): والمستخدم بالقائمة، تنبيه جديد ما يطلع بيها ولا يدگ صوت (الكاميرا نفسها
+            # تحمرّ: المراقبة ما وگفت)؛ سطر «ينتظر» يگول العدد وبضغطة يطلع، وأول ما يسكّر القائمة يدگ الصوت
+            await wall.hover('#cs'); await wall.mouse.move(1300, 400); await wall.mouse.move(1312, 424); await wall.evaluate("cases()"); await asyncio.sleep(0.6)
+            await wall.evaluate("() => { window._bp = 0; const b = window.beep; window.beep = () => { window._bp++; b(); }; }")
             await fr(7).evaluate("() => { const e = { id: 'w2', cam: CAM_ID, zone: S.zones[0].id, kind: 'removal', status: 'incident', t_start: now(), box: { x: .5, y: .2, w: .1, h: .1 } }; S.events.unshift(e); putEvent(e); }")
+            fz = bool(await until(lambda: wall.evaluate("(() => { const f = document.getElementById('fresh'); return !!f && /1 تنبيه جديد/.test(f.textContent) && !document.querySelector('#cs .c[data-id=w2]') && document.getElementById('t_c7').classList.contains('a-red'); })()"), 12, 0.4))
+            await wall.mouse.move(1305, 410); await asyncio.sleep(2.5); quiet = await wall.evaluate("window._bp === 0 && !document.querySelector('#cs .c[data-id=w2]') && !!document.getElementById('fresh')")
+            await wall.click('#fresh'); shown = bool(await until(lambda: wall.evaluate("document.querySelectorAll('#cs .c[data-id=w2] .bt button').length === 2 && !document.getElementById('fresh')"), 12))
+            await wall.click('#cb'); rang = bool(await until(lambda: wall.evaluate("window._bp >= 1"), 8, 0.3)); await wall.click('#cb')
+            res['list_freeze'] = fz and quiet and shown and rang; res['_freeze'] = [fz, quiet, shown, rang]
             await until(lambda: wall.evaluate("document.querySelectorAll('#cs .c[data-id=w2] .bt button').length === 2"), 12); await wall.click('#cs .c[data-id=w2] button[data-ok="0"]')   # ✗ غلط
             res['acc_half'] = bool(await until(lambda: wall.evaluate("/صح 50%/.test(document.getElementById('acc').textContent) && /خطأ 50%/.test(document.getElementById('acc').textContent)"), 12))
             # «📤 ملف التصحيحات» (الاتفاق: المستخدم يرسل الملف كل فترة للتحليل): كل الحالات بتصحيحها وأرقامها والتشخيص، ولا صورة وحدة، ومن نفس الحاسبة فقط
