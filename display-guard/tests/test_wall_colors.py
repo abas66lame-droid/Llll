@@ -104,6 +104,13 @@ async def main():
             await fr(7).evaluate("() => { const e = { id: 'w2', cam: CAM_ID, zone: S.zones[0].id, kind: 'removal', status: 'incident', t_start: now(), box: { x: .5, y: .2, w: .1, h: .1 } }; S.events.unshift(e); putEvent(e); }")
             await until(lambda: wall.evaluate("document.querySelectorAll('#cs .c[data-id=w2] .bt button').length === 2"), 12); await wall.click('#cs .c[data-id=w2] button[data-ok="0"]')   # ✗ غلط
             res['acc_half'] = bool(await until(lambda: wall.evaluate("/صح 50%/.test(document.getElementById('acc').textContent) && /خطأ 50%/.test(document.getElementById('acc').textContent)"), 12))
+            # «📤 ملف التصحيحات» (الاتفاق: المستخدم يرسل الملف كل فترة للتحليل): كل الحالات بتصحيحها وأرقامها والتشخيص، ولا صورة وحدة، ومن نفس الحاسبة فقط
+            raw = urllib.request.urlopen(U + '/cases/export', timeout=20); disp = raw.headers.get('Content-Disposition', ''); cors = raw.headers.get('Access-Control-Allow-Origin'); raw = raw.read().decode('utf-8'); ex = json.loads(raw)
+            try: urllib.request.urlopen(urllib.request.Request(U + '/cases/export', headers={'Origin': 'https://evil.example'}), timeout=8); outside = True
+            except Exception: outside = False
+            w1x = [c for c in ex['cases'] if str(c.get('id')) == 'w1']
+            res['export'] = ('data:' not in raw and 'base64' not in raw and bool(w1x) and w1x[0].get('truth') and 'old1' in [str(c.get('id')) for c in ex['cases']] and ex['images'] is False and 'حمل' in ex['diag']
+                             and 'attachment' in disp and cors is None and not outside and await wall.locator('#ex').count() == 1)
             await wall.click('#acc'); res['acc_box'] = await wall.evaluate("document.getElementById('acb').classList.contains('on') && /كاميرا 7/.test(document.getElementById('acb').textContent) && /نقص/.test(document.getElementById('acb').textContent)"); await wall.click('#acx')
             # حالة ضاعت من الجسر (ما وصلت أو انمسح ملفها): الإطار يعيد إرسالها وحده
             for f in glob.glob(os.path.join(bk, '*', 'case_w1.json')): os.remove(f)
