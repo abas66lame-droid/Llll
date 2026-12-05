@@ -6,7 +6,7 @@
 #   - تنبيه = بلاطته حمراء + يظهر بقائمة الحالات؛ الضغط على الحالة يكبّر كاميرتها ويفتح تفاصيلها؛ «✓ صحيح» يرجّعها خضراء
 #   - التكبير يسحب الحجم الكامل للكاميرا وينطفي بعد الرجوع؛ والنسخة المحلية (مجلد «نسخة مرصاد») تنحفظ من داخل الإطار
 #   CHROME=/usr/bin/google-chrome python3 tests/test_wall_colors.py
-import asyncio, glob, json, os, subprocess, sys, tempfile, time, shutil, urllib.request
+import asyncio, glob, json, os, re, subprocess, sys, tempfile, time, shutil, urllib.request
 from playwright.async_api import async_playwright
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); PORT = 8851; N = 9; U = 'http://127.0.0.1:%d' % PORT
 def cams(): return json.load(urllib.request.urlopen(U + '/cameras.json', timeout=5))['cameras']
@@ -72,10 +72,9 @@ async def main():
             await wall.click('#cb'); res['wall_case'] = bool(await until(lambda: wall.evaluate("document.querySelectorAll('#cs .c[data-id=w1] .bt button').length === 2"), 12))
             # (طلب المستخدم: «أريدها توگف شوي وأنا بالتنبيهات حتى يخف الأداء»): القائمة مفتوحة ← كل الكاميرات تاخذ استراحة: لا تحليل، والبث
             # مسكّر وآخر لقطة واگفة بمكانه، وسطر أصفر يگول. كاميرا مكبّرة أو قائمة مسكّرة ← الكل يرجع يراقب وحده
-            async def held_all(v):
-                for i in range(N):
-                    if not await fr(i).evaluate("HOLD.on && /^data:/.test(S.bridgeImg.src) && S.bridgeImg.naturalWidth > 0" if v else "!HOLD.on && /\\.mjpg/.test(S.bridgeImg.src)"): return False
-                return True
+            async def states(): return [await fr(i).evaluate("HOLD.on ? (/^data:/.test(S.bridgeImg.src) && S.bridgeImg.naturalWidth > 0 ? 'held' : /\\.mjpg/.test(S.bridgeImg.src) ? 'live' : '?') : (/\\.mjpg/.test(S.bridgeImg.src) ? 'run' : '?')") for i in range(N)]
+            async def held_all(v): return await states() == ['held' if v else 'run'] * N
+            async def zoom7(): return await states() == ['live' if i == 7 else 'held' for i in range(N)]   # المكبّرة صورتها حية بلا تحليل، والباقي واگف
             pz = bool(await until(lambda: held_all(True), 10, 0.5)); f7 = await fr(7).evaluate("S.frames"); await wall.mouse.move(1300, 400); await asyncio.sleep(2.5); await wall.mouse.move(1310, 420)
             res['pause_on'] = pz and await fr(7).evaluate("S.frames") == f7 and await wall.evaluate("document.body.classList.contains('paused') && getComputedStyle(document.getElementById('pz')).display !== 'none'")
             # حكم الذكاء يطلع داخل التنبيه، وزر «🧠» يگول حالة الذكاء المحلي دائماً ويفتح تفاصيلها
@@ -102,7 +101,7 @@ async def main():
             res['clip_hold'] = held and got and not glob.glob(os.path.join(d, 'نسخة مرصاد', '*', 'clip_w1.job'))
             res['clip_mp4'] = got and rng == (206, 'video/mp4', 100, 'bytes 0-99/') and bool(vid) and bool(ev7) and ev7.get('type') == 'video/mp4' and ev7.get('srv') == 1; res['_clip'] = [got, rng, vid, ev7]
             await wall.click('#vb button[data-cam]'); res['case_opens'] = res['case_opens'] and bool(await until(lambda: fr(7).evaluate("ZOOMED && S.tab === 'mon'"), 6, 0.25)) and 'zoom' in await cls(7)
-            res['zoom_live'] = bool(await until(lambda: held_all(False), 8, 0.5))
+            res['zoom_live'] = bool(await until(zoom7, 8, 0.5))
             res['full_size'] = bool(await until(lambda: fr(7).evaluate("!!(S.fullImg && S.fullImg.naturalWidth) && liveImg() === S.fullImg"), 15)) and [c['full'] for c in cams()] == [i == 7 for i in range(N)]
             await fr(7).click('.wbar button >> nth=0')   # ✕ رجوع للجدار
             res['unzoom'] = bool(await until(lambda: wall.evaluate("!document.querySelector('.t.zoom')"), 5, 0.25)) and not await fr(7).evaluate("ZOOMED || S.fullImg")
@@ -138,6 +137,15 @@ async def main():
             await wall.click('#fresh'); shown = bool(await until(lambda: wall.evaluate("document.querySelectorAll('#cs .c[data-id=w2] .bt button').length === 2 && !document.getElementById('fresh')"), 12))
             await wall.click('#cb'); rang = bool(await until(lambda: wall.evaluate("window._bp >= 1"), 8, 0.3))
             f7 = await fr(7).evaluate("S.frames"); res['pause_off'] = bool(await until(lambda: held_all(False), 8, 0.5)) and bool(await until(lambda: fr(7).evaluate("S.frames > %d" % f7), 12, 0.5)) and not await wall.evaluate("document.body.classList.contains('paused')")
+            # (شكوى ميدانية: «لما أدخل على التفاصيل يظل يراقب ويرسل»): القائمة مسكّرة، والمستخدم داخل الكاميرا المكبّرة فاتح تفاصيل حالة ← الكل ياخذ
+            # استراحة (المكبّرة صورتها حية)، والتنبيه اللي يجي بهالوقت ينتظر؛ يرجع لصورة الكاميرا ← الكل يرجع يراقب والتنبيه المنتظر ينرسل
+            await wall.evaluate("zoom('c7')"); await until(lambda: fr(7).evaluate("ZOOMED"), 5, 0.25)
+            await fr(7).evaluate("() => { window._na = 0; const n = notifyAll; notifyAll = (...a) => { window._na++; }; openEv('w2'); }"); await fr(7).hover('body')
+            rv = bool(await until(zoom7, 10, 0.5)); await fr(7).evaluate("alertEv(S.events.find(e => e.id === 'w2'))")
+            rv = rv and await fr(7).evaluate("window._na === 0 && HOLD.q.length === 1") and await wall.evaluate("document.body.classList.contains('paused')")
+            await fr(7).evaluate("() => { closeModal(); go('mon'); }")
+            res['details_pause'] = rv and bool(await until(lambda: held_all(False), 12, 0.5)) and bool(await until(lambda: fr(7).evaluate("window._na === 1 && HOLD.q.length === 0"), 8, 0.5))
+            await wall.evaluate("zoom(null)"); await until(lambda: fr(7).evaluate("!ZOOMED"), 5, 0.25)
             await wall.click('#cb')
             res['list_freeze'] = fz and quiet and shown and rang; res['_freeze'] = [fz, quiet, shown, rang]
             await until(lambda: wall.evaluate("document.querySelectorAll('#cs .c[data-id=w2] .bt button').length === 2"), 12); await wall.click('#cs .c[data-id=w2] button[data-ok="0"]')   # ✗ غلط
@@ -177,11 +185,14 @@ async def main():
     json.dump({'port': P2, 'fps': 6, 'width': 1920, 'cameras': [{'id': 'a', 'name': 'الأولى', 'file': still}, {'id': 'b', 'name': 'الثانية', 'file': still}]}, open(os.path.join(d2, 'cameras.json'), 'w'))
     json.dump({'seeded': True, 'd': {'haris_cfg': json.dumps({'site': 'فرع الذاكرة'}), 'haris_zones_a': json.dumps([{'id': 'zm', 'name': 'عارضة من الجسر', 'section': '', 'x': .1, 'y': .1, 'w': .8, 'h': .8}])}}, open(os.path.join(d2, 'store.json'), 'w'))
     # (ميداني: البلاطات عرضت الواجهة القديمة كاملة) ملف mirsad.html قديم يمّ البرنامج ما ينعرض: الصفحة تجي من إصدار البرنامج نفسه، وشاشة الاختيار تنبّه
-    open(os.path.join(d2, 'mirsad.html'), 'w', encoding='utf-8').write('<!doctype html><meta charset="utf-8"><title>old</title><body>واجهة قديمة</body>')
+    open(os.path.join(d2, 'mirsad.html'), 'w', encoding='utf-8').write('<!doctype html><meta charset="utf-8"><meta name="mirsad-ui" content="3"><title>old</title><body>واجهة قديمة</body>')   # مثل ملف الشركة ليوم 4/12: ما يعرف الاستراحة ولا المقاطع الجديدة
     br = subprocess.Popen([sys.executable, os.path.join(d2, 'mirsad_bridge.py'), os.path.join(d2, 'cameras.json')], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         time.sleep(1.5)
-        res['old_page'] = b'name="mirsad-ui"' in urllib.request.urlopen(U2 + '/app').read(4096) and json.load(urllib.request.urlopen(U2 + '/pick.json'))['old_page'] is True
+        pv = int(re.search(r'name="mirsad-ui" content="(\d+)"', open(os.path.join(HERE, '..', 'src', 'page.html'), encoding='utf-8').read(4096)).group(1))
+        bv = int(re.search(r'^UI_VER, UI_RE, APP = (\d+),', open(os.path.join(HERE, '..', 'bridge', 'mirsad_bridge.py'), encoding='utf-8').read(), re.M).group(1))
+        served = urllib.request.urlopen(U2 + '/app').read(4096)
+        res['old_page'] = pv == bv and (b'name="mirsad-ui" content="%d"' % bv) in served and b'<title>old</title>' not in served and json.load(urllib.request.urlopen(U2 + '/pick.json'))['old_page'] is True
         async with async_playwright() as p:
             b = await (p.chromium.launch(executable_path=os.environ['CHROME']) if os.environ.get('CHROME') else p.chromium.launch()); ctx = await b.new_context(viewport={'width': 1600, 'height': 900}); errs2 = []
             await ctx.route(lambda u: 'jsdelivr' in u or 'googleapis' in u, lambda r: r.abort())
