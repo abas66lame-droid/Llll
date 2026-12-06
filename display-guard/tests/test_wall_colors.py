@@ -162,6 +162,10 @@ async def main():
             await wall.click('#cb')
             res['list_freeze'] = fz and quiet and shown and rang; res['_freeze'] = [fz, quiet, shown, rang]
             await until(lambda: wall.evaluate("document.querySelectorAll('#cs .c[data-id=w2] .bt button').length === 2"), 12); await wall.click('#cs .c[data-id=w2] button[data-ok="0"]')   # ✗ غلط
+            # ✗ يسأل «ليش؟» والسبب يوصل للكاميرا ويشتغل: «إعلان أو شاشة أو انعكاس» = المكان ينحفظ (مرتين = ينتجاهل)
+            res['why_asked'] = bool(await until(lambda: wall.evaluate("document.querySelectorAll('#cs .c[data-id=w2] button[data-why]').length === 7"), 8, 0.3))
+            await wall.click('#cs .c[data-id=w2] button[data-why="notprod"]')
+            res['why_sent'] = bool(await until(lambda: fr(7).evaluate("(() => { const e = S.events.find(e => e.id === 'w2'); return e.truth === 'false' && e.why === 'notprod' && (S.zones[0].ign || []).length === 1; })()"), 10, 0.4))
             res['acc_half'] = bool(await until(lambda: wall.evaluate("/صح 50%/.test(document.getElementById('acc').textContent) && /خطأ 50%/.test(document.getElementById('acc').textContent)"), 12))
             # «📤 ملف التصحيحات» (الاتفاق: المستخدم يرسل الملف كل فترة للتحليل): كل الحالات بتصحيحها وأرقامها والتشخيص، ولا صورة وحدة، ومن نفس الحاسبة فقط
             raw = urllib.request.urlopen(U + '/cases/export', timeout=20); disp = raw.headers.get('Content-Disposition', ''); cors = raw.headers.get('Access-Control-Allow-Origin'); raw = raw.read().decode('utf-8'); ex = json.loads(raw)

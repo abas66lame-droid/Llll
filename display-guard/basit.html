@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
-<meta name="mirsad-ui" content="5">
+<meta name="mirsad-ui" content="6">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>مِرصاد — MIRSAD</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%20120%20104%22%20role%3D%22img%22%20aria-label%3D%22MIRSAD%22%3E%20%3Cdefs%3E%3Cfilter%20id%3D%22mg%22%20x%3D%22-20%25%22%20y%3D%22-200%25%22%20width%3D%22140%25%22%20height%3D%22500%25%22%3E%3CfeGaussianBlur%20stdDeviation%3D%222.2%22/%3E%3C/filter%3E%3C/defs%3E%20%3Cpath%20d%3D%22M19%2012%20L101%208%20Q107%208%20107.5%2014%20L112%2086%20Q112.5%2092%20106%2092%20L14%2096%20Q8%2096.3%208.4%2090%20L13%2018%20Q13.4%2012.3%2019%2012%20Z%22%20fill%3D%22%23fff%22%20stroke%3D%22%230B3D91%22%20stroke-width%3D%229%22%20stroke-linejoin%3D%22round%22/%3E%20%3Cg%20fill%3D%22%234B7BAA%22%3E%20%20%3Crect%20x%3D%2227%22%20y%3D%2224%22%20width%3D%2218%22%20height%3D%2215%22%20rx%3D%223%22/%3E%3Crect%20x%3D%2251%22%20y%3D%2223%22%20width%3D%2218%22%20height%3D%2215%22%20rx%3D%223%22/%3E%3Crect%20x%3D%2275%22%20y%3D%2222%22%20width%3D%2218%22%20height%3D%2215%22%20rx%3D%223%22/%3E%20%20%3Crect%20x%3D%2225%22%20y%3D%2265%22%20width%3D%2219%22%20height%3D%2216%22%20rx%3D%223%22/%3E%3Crect%20x%3D%2250%22%20y%3D%2264%22%20width%3D%2219%22%20height%3D%2216%22%20rx%3D%223%22/%3E%3Crect%20x%3D%2275%22%20y%3D%2263%22%20width%3D%2219%22%20height%3D%2216%22%20rx%3D%223%22/%3E%20%3C/g%3E%20%3Crect%20x%3D%220%22%20y%3D%2248%22%20width%3D%22120%22%20height%3D%227%22%20rx%3D%223.5%22%20fill%3D%22%2322D3EE%22%20filter%3D%22url%28%23mg%29%22%20opacity%3D%22.8%22/%3E%20%3Crect%20x%3D%220%22%20y%3D%2249.5%22%20width%3D%22120%22%20height%3D%224%22%20rx%3D%222%22%20fill%3D%22%2322D3EE%22/%3E%3C/svg%3E">
@@ -454,7 +454,8 @@ const DET = (() => {
     return out;
   }
   // فحص سريع للحركة بين لقطتين (مربعات 16×16، مع تسامح ±2 بكسل وتجاهل تغيّر الإضاءة العام)
-  function motion(prev, cur, z, block = 16, thr = 14){
+  // skip: مستطيلات (نسبة من الصورة) ما تنحسب حركتها: أماكن علّمها المستخدم «مو منتج» (شاشة إعلان، انعكاس، مروحة)، حتى ما تخلي العارضة كلها «تتحرك» للأبد
+  function motion(prev, cur, z, block = 16, thr = 14, skip){
     const W = prev.w, H = prev.h, W1 = W + 1;
     let x0 = Math.max(2, Math.floor(z.x * W)), y0 = Math.max(2, Math.floor(z.y * H));
     let nx = Math.floor(Math.min(W - 2 - x0, Math.floor(z.w * W)) / block), ny = Math.floor(Math.min(H - 2 - y0, Math.floor(z.h * H)) / block);
@@ -471,8 +472,12 @@ const DET = (() => {
       const med = Array.from(diff).sort((p, q) => p - q)[n >> 1];
       for(let k = 0; k < n; k++) bestd[k] = Math.min(bestd[k], Math.abs(diff[k] - med) / Math.max(1, Math.max(thr, 0.1 * a[k]) / thr));
     }
-    let c = 0; for(let k = 0; k < n; k++) if(bestd[k] > thr) c++;
-    return [c / n, c];
+    let c = 0, m = n;
+    for(let k = 0; k < n; k++){
+      if(skip && skip.length){ const cx = (x0 + (k % nx) * block + block / 2) / W, cy = (y0 + Math.floor(k / nx) * block + block / 2) / H;
+        if(skip.some(g => cx >= g.x && cx <= g.x + g.w && cy >= g.y && cy <= g.y + g.h)){ m--; continue; } }
+      if(bestd[k] > thr) c++; }
+    return [c / Math.max(1, m), c];
   }
   function rebase(base, F, z){
     const W = F.w, H = F.h, x0 = Math.max(0, Math.floor(z.x * W)), y0 = Math.max(0, Math.floor(z.y * H));
@@ -1042,12 +1047,17 @@ const ENG = {
       // صغير (أقل من 4% من الصورة) بعيد عن كل شخص ويد، ساكن في مكانه، وتكرر في قراءتين؛ ونعتمده مرجعاً لمكانه وحده لا للصورة كلها
       let crowd = false;
       const ez = { x: Math.max(0, z.x - 0.04), y: Math.max(0, z.y - 0.04) }; ez.w = Math.min(1 - ez.x, z.w + 0.08); ez.h = Math.min(1 - ez.y, z.h + 0.08);
-      const [frac, cnt] = DET.motion(this.prev, F, ez);
+      const [frac, cnt] = DET.motion(this.prev, F, ez, 16, 14, ignRects(z));   // حركة الأماكن المعلَّمة «مو منتج» ما تنحسب
       // كشف الأشخاص فقط إذا تحرك شيء في العارضة أو كان فيها شخص في القراءة السابقة (توفير المعالج والبطارية)
       const ppl = (frac > 0 || cnt > 0 || zs.busy || zs.still) ? P() : [];
       if(this.blind.length && ppl.length) this.blindSeen(ppl);
       // اليد داخل العارضة تمنع الحكم دائماً؛ الشخص يمنعه فقط إذا غطّى جزءاً كبيراً منها
       const hands = ppl.filter(b => b.kind === 'يد' && ix(b, ez)), persons = ppl.filter(b => b.kind === 'شخص' && coverage(b, z) > 0.35);
+      // (طلب المستخدم 2026-12: «نخلص من الاشتباه مع البشر») حالة مفتوحة وعند مكانها شخص أو يد أو حركة: نسجّل الوقت، والمهلة ما تخلص وهو هناك
+      // (ممكن يرجّعها بيده). الحكم يصير بعد ما يفضى المكان (deadlines)
+      for(const e of S.events){ if(e.status !== 'pending' || e.zone !== z.id || !e.box) continue;
+        const g = { x: e.box.x - e.box.w * 0.3, y: e.box.y - e.box.h * 0.3, w: e.box.w * 1.6, h: e.box.h * 1.6 };
+        if(ppl.some(b => ix(b, g)) || ((frac > 0 || cnt > 0) && DET.motion(this.prev, F, g, 16, 14, ignRects(z))[1] > 0)) e.busyAt = now(); }
       if(hands.length || ppl.some(b => b.kind === 'شخص' && ix(b, ez))) CLIP.activity(z.id); // بداية وجود شخص/يد عند العارضة: مرساة المقطع
       if(z.auto && (frac > 0 || cnt > 0)) VID.seen(now());
       if(!hands.length && persons.length && frac < 0.01 && cnt < 3){ zs.still = (zs.still || 0) + 1; } else zs.still = 0;
@@ -1396,6 +1406,9 @@ const ENG = {
     for(const e of S.events){
       if(e.status !== 'pending' || e.deadline > t) continue;
       if(e.aiPending && t < e.deadline + 45) continue; // ننتظر حكم Claude قليلاً قبل التنبيه
+      // أحد واقف أو يتحرك عند المكان: ننتظر يفضى (قراءتين ساكنتين)؛ إذا رجّعها المحرك يسكّرها «رجعت». بحد أقصى (دقيقة بالاختبار، 10 دقايق عادي)
+      // حتى ما يقدر أحد يأجّل التنبيه للأبد بوقوفه قدام المكان
+      if(e.kind !== 'night' && e.busyAt && t - e.busyAt < (isTest() ? 3 : 2 * pollSec() + 1) && t - e.deadline < (isTest() ? 60 : 600)) continue;
       if(trySale(e)) continue;
       const cu = S.cleaning[e.zone] || 0;
       if(cu > t){ e.deadline = cu + 60; putEvent(e); continue; }
@@ -1916,6 +1929,7 @@ function occl(bcv, acv, r){
   return { bg: +toBg.toFixed(1), prev: +toBefore.toFixed(1) };
 }
 // أماكن «مو منتج» (مروحة، إعلان يتحرك…): تغيّر داخلها ما يفتح حالة. تُعلَّم من «✗ خطأ ← مو منتج» مرتين بنفس المكان
+const ignRects = z => (z && z.ign ? z.ign.filter(g => g.n >= 2) : []);
 const ignoredAt = (zid, box) => { const z = zoneOf(zid); return !!(z && z.ign && box && z.ign.some(g => g.n >= 2 && DET.overlap(box, g) > 0.6)); };
 function markNotProd(e){
   const z = S.zones.find(q => q.id === e.zone); if(!z || !e.box) return;
@@ -2366,7 +2380,7 @@ if(WALL){
     else if(m.mirsad === 'zoom') setZoom(!!m.on);
     else if(m.mirsad === 'hold') setHold(!!m.on, !!m.live);
     else if(m.mirsad === 'open' && S.events.some(e => e.id === m.id)) openEv(m.id);
-    else if(m.mirsad === 'teach' && S.events.some(e => e.id === m.id)) teach(m.id, !!m.ok); });   // ✓ / ✗ من قائمة تنبيهات الجدار
+    else if(m.mirsad === 'teach' && S.events.some(e => e.id === m.id)) teach(m.id, !!m.ok, !m.ok && m.why && WHY_NO[m.why] ? m.why : undefined); });   // ✓ / ✗ (وسببه) من قائمة تنبيهات الجدار   // ✓ / ✗ من قائمة تنبيهات الجدار
   window.addEventListener('keydown', ev => { if(ev.key === 'Escape' && ZOOMED && !$('#modal').innerHTML) askZoom(false); });
   // (شكوى ميدانية: «لما أدخل على التفاصيل يظل يراقب ويرسل»): المستخدم داخل الكاميرا المكبّرة بقائمة حالاتها أو بنافذة تفاصيل ← نگول للجدار «يراجع»
   // فياخذ الكل استراحة. ما نگول إذا عاف الحاسبة 3 دقايق (ولا فيديو يشتغل)، حتى ما تبقى المراقبة واگفة
@@ -2496,7 +2510,7 @@ function ackEv(id){ const e = S.events.find(x => x.id === id); if(e){ e.ack = tr
 const TRUTH = { blocked: 'blocked', weak: 'removal', removal: 'removal', night: 'removal', added: 'added', moved: 'moved', swap: 'swap' };
 // أسباب جاهزة بضغطة: «صحيح لكن…» و«خطأ لأن…» — تعلّمنا أكثر من ✓/✗ وحدها
 const WHY_OK = { box: 'المربع أكبر أو أصغر من القطعة', merged: 'دمج أكثر من قطعة', kind: 'النوع غلط (مثلاً نقل لا سرقة)' };
-const WHY_NO = { flip: 'قلب أو تحريك بسيط', light: 'ظل أو إضاءة', staff: 'يد موظف أو ترتيب', back: 'القطعة رجعت', kind: 'النوع غلط (صار شي بس مو هذا)', notprod: 'مو منتج (مروحة، إعلان، ستارة…)', blocked: 'المنتج موجود بس شي واقف قدامه', none: 'لم يحدث شيء' };
+const WHY_NO = { flip: 'قلب أو تحريك بسيط', light: 'ظل أو إضاءة', staff: 'يد موظف أو ترتيب', back: 'القطعة رجعت', kind: 'النوع غلط (صار شي بس مو هذا)', notprod: 'مو منتج (إعلان، شاشة، انعكاس، مروحة…)', blocked: 'المنتج موجود بس شي واقف قدامه', none: 'لم يحدث شيء' };
 // «فاتني شيء»: حدث لم يرصده النظام = أثمن مثال تدريب (يُحفظ بصورة المرجع والصورة الآن)
 const MISSED = { removal: 'سرقة / شيل', returned: 'إرجاع', added: 'إضافة', moved: 'نقل أو تحريك', other: 'شيء آخر' };
 function missedForm(){

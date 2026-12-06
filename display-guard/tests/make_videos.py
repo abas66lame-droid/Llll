@@ -476,5 +476,35 @@ def field7():
     write_y4m('movesteal.y4m', [f(M0) for _ in range(24)] + [f(M1) for _ in range(60)] + [f(M1[1:]) for _ in range(110)])
 
 
+
+# ===================== (طلب المستخدم 2026-12: «نخلص من الاشتباه مع البشر والإعلان والانعكاس») =====================
+def review8():
+    B = (30, 110, 220); R = (220, 60, 60); G = (40, 160, 90)
+    shelf = [(130, B), (240, R), (350, B), (460, G)]; nored = [s_ for s_ in shelf if s_[1] != R]
+    path = [((240, 470), None, shelf), ((240, 330), None, shelf), ((240, 300), R, nored), ((240, 420), R, nored), ((240, 520), R, nored)]
+    # comeback: زبون ياخذ العلبة الحمراء ويبتعد ثواني، يرجع يتفرّج عليها قدّام مكانها (يده تتحرك) لحد ما تخلص المهلة، وبعدين يرجّعها ويمشي
+    #   — يُفترض: لا تنبيه (ما نحكم وأحد واقف عند المكان)، والحالة تنسكر «رجعت»
+    rng = np.random.default_rng(88); f = lambda it, h=None, c=None: noisy(rng, white_scene(it, h, c), 3)
+    seq = [f(shelf) for _ in range(24)]
+    for pt, col, sc in path: seq += [f(sc, pt, col)] * 2
+    seq += [f(nored) for _ in range(28)] + [f(nored, (240, 520), R)] * 2
+    hover = [(240, 340), (262, 350), (220, 335), (250, 325)]
+    seq += [f(nored, hover[k % 4], R) for k in range(84)]
+    seq += [f(nored, (240, 330), R)] * 2 + [f(shelf, (240, 330), None)] * 2 + [f(shelf, (240, 470), None)] * 2 + [f(shelf) for _ in range(170)]
+    write_y4m('comeback.y4m', seq)
+    # adscreen: شاشة إعلان صغيرة داخل العارضة تتغيّر كل لحظة، والمستخدم علّمها «مو منتج» مرتين؛ يد تاخذ العلبة الحمراء
+    #   — يُفترض: شيل وتنبيه (الشاشة كانت تخلي العارضة كلها «تتحرك» فما تنفحص أبداً)
+    rng = np.random.default_rng(89)
+    def g(it, k, h=None, c=None):
+        im = white_scene(it, h, c); d = ImageDraw.Draw(im); r = np.random.default_rng(1000 + k)
+        for i in range(4):
+            for j in range(4): d.rectangle([520 + i * 20, 90 + j * 20, 539 + i * 20, 109 + j * 20], fill=tuple(int(v) for v in r.integers(0, 255, 3)))
+        return noisy(rng, im, 3)
+    seq = [g(shelf, k) for k in range(24)]; k = 24
+    for pt, col, sc in path:
+        for _ in range(2): seq.append(g(sc, k, pt, col)); k += 1
+    seq += [g(nored, k + i) for i in range(220)]
+    write_y4m('adscreen.y4m', seq)
+
 if __name__ == '__main__':
-    live(); gum(); user(); focus(); steal(); tamper(); relocate(); stock(); conceal(); hands(); carry(); field7()
+    live(); gum(); user(); focus(); steal(); tamper(); relocate(); stock(); conceal(); hands(); carry(); field7(); review8()

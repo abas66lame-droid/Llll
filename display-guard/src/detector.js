@@ -272,7 +272,8 @@ const DET = (() => {
     return out;
   }
   // فحص سريع للحركة بين لقطتين (مربعات 16×16، مع تسامح ±2 بكسل وتجاهل تغيّر الإضاءة العام)
-  function motion(prev, cur, z, block = 16, thr = 14){
+  // skip: مستطيلات (نسبة من الصورة) ما تنحسب حركتها: أماكن علّمها المستخدم «مو منتج» (شاشة إعلان، انعكاس، مروحة)، حتى ما تخلي العارضة كلها «تتحرك» للأبد
+  function motion(prev, cur, z, block = 16, thr = 14, skip){
     const W = prev.w, H = prev.h, W1 = W + 1;
     let x0 = Math.max(2, Math.floor(z.x * W)), y0 = Math.max(2, Math.floor(z.y * H));
     let nx = Math.floor(Math.min(W - 2 - x0, Math.floor(z.w * W)) / block), ny = Math.floor(Math.min(H - 2 - y0, Math.floor(z.h * H)) / block);
@@ -289,8 +290,12 @@ const DET = (() => {
       const med = Array.from(diff).sort((p, q) => p - q)[n >> 1];
       for(let k = 0; k < n; k++) bestd[k] = Math.min(bestd[k], Math.abs(diff[k] - med) / Math.max(1, Math.max(thr, 0.1 * a[k]) / thr));
     }
-    let c = 0; for(let k = 0; k < n; k++) if(bestd[k] > thr) c++;
-    return [c / n, c];
+    let c = 0, m = n;
+    for(let k = 0; k < n; k++){
+      if(skip && skip.length){ const cx = (x0 + (k % nx) * block + block / 2) / W, cy = (y0 + Math.floor(k / nx) * block + block / 2) / H;
+        if(skip.some(g => cx >= g.x && cx <= g.x + g.w && cy >= g.y && cy <= g.y + g.h)){ m--; continue; } }
+      if(bestd[k] > thr) c++; }
+    return [c / Math.max(1, m), c];
   }
   function rebase(base, F, z){
     const W = F.w, H = F.h, x0 = Math.max(0, Math.floor(z.x * W)), y0 = Math.max(0, Math.floor(z.y * H));
