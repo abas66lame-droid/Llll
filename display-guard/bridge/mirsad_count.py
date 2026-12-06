@@ -42,10 +42,10 @@ def line_pos(line, p):
 
 
 class Track:
-    __slots__ = ('id', 'box', 'vel', 'ps', 'n', 'miss', 'side', 'cross', 't0', 't', 'best', 'done')
+    __slots__ = ('id', 'box', 'vel', 'ps', 'n', 'miss', 'side', 'cross', 't0', 't', 'best', 'done', 'pend')
     def __init__(self, tid, d, t):
         self.id, self.box, self.vel, self.ps, self.n, self.miss = tid, list(d[:4]), [0.0, 0.0], [d[4]], 1, 0
-        self.side, self.cross, self.t0, self.t, self.best, self.done = 0, [], t, t, (d[4], list(d[:4])), False
+        self.side, self.cross, self.t0, self.t, self.best, self.done, self.pend = 0, [], t, t, (d[4], list(d[:4])), False, None
     def pred(self):
         return [self.box[0] + self.vel[0], self.box[1] + self.vel[1], self.box[2] + self.vel[0], self.box[3] + self.vel[1]]
     def center(self): return ((self.box[0] + self.box[2]) / 2, (self.box[1] + self.box[3]) / 2)
@@ -57,8 +57,8 @@ class Track:
 class Tracker:
     """تتبّع بسيط (تطابق تداخل + توقّع الحركة). العبور = مركز الصندوق ينتقل من جهة للجهة الثانية بفرق أكبر من الهامش،
     وضمن طول الخط. كل عبور ينحسب مرة وحدة؛ رجوع نفس الكرتونة يُحسب عبور معاكس (يعني صافي صفر)."""
-    def __init__(self, line, in_side=1, margin=0.03, max_miss=6, lo=0.25):
-        self.line, self.in_side, self.margin, self.max_miss, self.lo = line, in_side, margin, max_miss, lo
+    def __init__(self, line, in_side=1, margin=0.03, max_miss=6, lo=0.25, confirm=2):
+        self.line, self.in_side, self.margin, self.max_miss, self.lo, self.confirm = line, in_side, margin, max_miss, lo, confirm
         self.tracks, self.nid = [], 1
 
     def update(self, dets, t):
@@ -69,7 +69,9 @@ class Tracker:
             pb = tr.pred(); cx, cy = (pb[0] + pb[2]) / 2, (pb[1] + pb[3]) / 2; w = max(0.02, pb[2] - pb[0], pb[3] - pb[1])
             for j, d in enumerate(dets):
                 o = iou(pb, d); dist = math.hypot((d[0] + d[2]) / 2 - cx, (d[1] + d[3]) / 2 - cy) / w
-                if o > 0.15 or dist < 0.8: pairs.append((o - 0.1 * dist, i, j))
+                ar = ((d[2] - d[0]) * (d[3] - d[1])) / max(1e-6, (pb[2] - pb[0]) * (pb[3] - pb[1]))
+                # 3 صور/ث: الكرتونة بإيد الموظف تگدر تتحرك أكثر من حجمها بين صورتين، فنقبل مسافة لحد 1.5 من حجمها إذا الحجم مقارب
+                if o > 0.15 or (dist < 1.5 and 0.4 < ar < 2.5): pairs.append((o - 0.1 * dist, i, j))
         used_t, used_d = set(), set()
         for _, i, j in sorted(pairs, reverse=True):
             if i in used_t or j in used_d: continue
@@ -89,12 +91,20 @@ class Tracker:
             if abs(dist) < self.margin or not (-0.05 <= u <= 1.05): continue
             s = 1 if dist > 0 else -1
             if tr.side == 0: tr.side = s; continue
-            if s != tr.side:
-                tr.side = s; dr = 'in' if s == self.in_side else 'out'
-                tr.cross.append((dr, t)); crossings.append((tr, dr, t))
+            if s == tr.side: tr.pend = None; continue
+            # تثبيت العبور (نفس فكرة minimum_crossing_threshold بمكتبة supervision): لازم الكرتونة تبقى صورتين بالجهة الثانية،
+            # حتى الهزّة گرب الخط ما تنحسب. إذا اختفت بعد صورة وحدة بس وهي بعيدة عن الخط بوضوح، تنحسب بنهاية المسار
+            tr.pend = (s, (tr.pend[1] + 1) if tr.pend and tr.pend[0] == s else 1, t, abs(dist))
+            if tr.pend[1] >= self.confirm: self._cross(tr, crossings)
         ended = [tr for tr in self.tracks if tr.miss > self.max_miss]
+        for tr in ended:
+            if tr.pend and tr.pend[3] >= 2 * self.margin: self._cross(tr, crossings)
         self.tracks = [tr for tr in self.tracks if tr.miss <= self.max_miss]
         return ended, crossings
+
+    def _cross(self, tr, crossings):
+        s, _, t, _ = tr.pend; tr.side, tr.pend = s, None; dr = 'in' if s == self.in_side else 'out'
+        tr.cross.append((dr, t)); crossings.append((tr, dr, t))
 
 
 def in_hours(t, hours, off_days=()):

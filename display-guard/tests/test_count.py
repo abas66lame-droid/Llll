@@ -29,6 +29,8 @@ check('tracker_flip_side', run_track(lambda k: 0.2 + 0.6 * k / 39, in_side=-1) =
 check('tracker_jitter_once', run_track(lambda k: 0.2 + 0.015 * k if k < 20 else 0.5 + 0.01 * ((-1) ** k)) == [] and
       run_track(lambda k: 0.3 + 0.02 * k if k < 15 else 0.6 + 0.012 * ((-1) ** k)) == ['in'], run_track(lambda k: 0.3 + 0.02 * k if k < 15 else 0.6 + 0.012 * ((-1) ** k)))
 check('tracker_return', run_track(lambda k: 0.2 + 0.03 * k if k < 20 else 0.8 - 0.03 * (k - 20)) == ['in', 'out'])
+check('tracker_one_frame_flicker', run_track(lambda k: 0.2 + 0.005 * k if k != 12 else 0.6) == [])   # صورة وحدة غلط بالجهة الثانية ما تنحسب
+check('tracker_leaves_after_crossing', run_track(lambda k: 0.2 + 0.1 * k if k <= 5 else None) == ['in'] and run_track(lambda k: 0.2 + 0.12 * k if k <= 4 else None) == ['in'])   # تعبر وتطلع من الصورة فوراً: تنحسب
 check('tracker_gap', run_track(lambda k: None if 18 <= k <= 21 else 0.2 + 0.6 * k / 39) == ['in'])   # الكرتونة تختفي ورا إيد ثانيتين وترجع: نفس المسار
 check('tracker_outside_segment', mc.Tracker([0.6, 0.5, 0.9, 0.5]).update([(0.1, 0.1, 0.2, 0.2, 0.9)], 0) is not None and
       run_track(lambda k: 0.2 + 0.6 * k / 39) == ['in'])
