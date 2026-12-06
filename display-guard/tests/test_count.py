@@ -41,6 +41,12 @@ t = time.mktime((2026, 12, 7, 9, 0, 0, 0, 0, -1))
 check('hours', mc.in_hours(t, '08:00-22:00') and not mc.in_hours(t, '10:00-22:00') and mc.in_hours(t, '22:00-10:00') and not mc.in_hours(t, '08:00-22:00', [time.localtime(t).tm_wday]))
 qa = {'p': 0.38, 'box': [0, 0, .1, .1], 'cross': 'in'}; qb = {'p': 0.38, 'box': [.5, .5, .6, .6]}; qc = {'p': 0.27, 'box': [.5, .5, .6, .6]}
 check('q_priority', mc.q_priority(qa, []) > mc.q_priority(qb, []) > mc.q_priority(qc, []) and mc.q_priority(qb, [[.5, .5, .6, .6]]) < mc.q_priority(qb, []))
+r0 = mc.roi_crop([0.6, 0.5, 0.8, 0.55])
+check('roi_zooms_short_line_same_aspect', abs((r0[2] - r0[0]) - (r0[3] - r0[1])) < 1e-9 and r0[2] - r0[0] < 0.95 and r0[0] <= 0.6 and r0[2] >= 0.8 and r0[1] <= 0.5 and r0[3] >= 0.55 and 0 <= r0[0] and r0[3] <= 1, r0)
+check('roi_full_for_wide_line', mc.roi_crop([0.05, 0.72, 0.95, 0.72]) == (0.0, 0.0, 1.0, 1.0) and mc.roi_crop(None) == (0.0, 0.0, 1.0, 1.0))
+mo = mc.Motion(); a0 = np.full((90, 160, 3), 80, np.uint8); a1 = a0.copy(); a1[30:60, 40:80] = 200
+noise = np.clip(a0.astype(int) + np.random.randint(-6, 7, a0.shape), 0, 255).astype(np.uint8)
+check('motion_gate', mo(a0, (0, 0, 1, 1), 0) and not mo(a0, (0, 0, 1, 1), 1) and not mo(noise, (0, 0, 1, 1), 2) and mo(a1, (0, 0, 1, 1), 3))
 img = (np.random.rand(37, 53, 3) * 255).astype(np.uint8)
 check('bmp_roundtrip', np.array_equal(mc.bmp_decode(mc.bmp_encode(img)), img))
 
@@ -106,7 +112,24 @@ try:
         except Exception: time.sleep(0.5)
     check('page_served', 'عدّاد الكراتين'.encode() in get('count'))
     check('bad_line_refused', post('count/settings', {'line': [0.1, 0.1, 0.1, 0.11]}).get('code') == 400)
-    r = post('count/settings', {'cam': 'door', 'enabled': True, 'line': [0.1, 0.5, 0.9, 0.5], 'in_side': 1, 'fps': 5, 'hours': '00:00-23:59'})
+    s0 = get('count/state.json'); b0 = get('count/badge.json')
+    check('not_configured_at_first', not s0['configured'] and not b0['on'] and s0['cams'][0]['id'] == 'door', (s0.get('configured'), b0))
+    ui = None
+    try:
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:   # الصفحة: أول شي صور الكاميرات، ضغطة وحدة على الصورة تشغّل العدّاد بخط جاهز
+            br = pw.chromium.launch(executable_path=os.environ.get('CHROME') or None); pg = br.new_page(viewport={'width': 1000, 'height': 800})
+            pg.goto(U + 'count'); pg.wait_for_selector('#pcams .cam', timeout=10000)
+            first = pg.evaluate("()=>({pick:!document.getElementById('pick').hidden,main:!document.getElementById('main').hidden,tabs:!document.getElementById('tabs').hidden})")
+            pg.click('#pcams .cam'); pg.wait_for_function("()=>!document.getElementById('main').hidden", timeout=10000)
+            ui = {'first': first, 'status': pg.inner_text('#hstat')}
+            br.close()
+    except ImportError: ui = 'skip'
+    s1 = get('count/state.json')
+    print('  one-tap:', ui, s1['settings']['line'], s1['settings']['in_side'], flush=True)
+    check('one_tap_start', (ui == 'skip' or (ui['first'] == {'pick': True, 'main': False, 'tabs': False} and 'غيّر الكاميرا' in ui['status'])) and s1['configured'] and
+          s1['settings']['line'] == mc.DEFAULT_LINE and s1['settings']['in_side'] == -1 and s1['settings']['cam'] == 'door', (ui, s1['settings']))
+    r = post('count/settings', {'cam': 'door', 'enabled': True, 'line': [0.1, 0.5, 0.9, 0.5], 'in_side': 1, 'fps': 5, 'hours': '00:00-23:59', 'verify': 1})
     check('settings_saved', r.get('ok') and r['settings']['cam'] == 'door', r)
     t0 = None
     for _ in range(60):
@@ -118,6 +141,7 @@ try:
         time.sleep(2); s = get('count/state.json')
     s = get('count/state.json'); h = s['hb']
     print('  stats:', {k: h.get(k) for k in ('in_fps', 'an_fps', 'delay', 'det_ms', 'dropped', 'cpu', 'mem', 'ff_cpu', 'ff_mem')}, 'rec', s['rec'], flush=True)
+    check('motion_gate_rests', h.get('idle', 0) > 10, h.get('idle'))
     check('stats_shown', h.get('an_fps', 0) >= 3 and h.get('delay') is not None and h.get('delay') < 2 and h.get('mem') and s['rec']['up'], h)
     time.sleep(16)   # المقاطع تنسوى بعد 8 ث من العدّة + نهاية القطعة
     E = sorted(get('count/events.json')['events'], key=lambda e: e['t'])
@@ -132,10 +156,25 @@ try:
     q = get('count/q/next.json')
     check('question_first_is_crossing', q['q'] and q['q'].get('cross') == 'in' and 0.25 <= q['q']['p'] < 0.5, q)
     check('question_img', get('count/q/img?qid=' + q['q']['qid'])[:2] == b'\xff\xd8')
+    import io; from PIL import Image
+    def box_on_carton(qq):   # المربع الأصفر لازم يكون على الكرتونة بنفس الصورة (خطأ قديم: المربع من صورة أقدم فيطلع على مكان فارغ)
+        im = np.asarray(Image.open(io.BytesIO(get('count/q/img?qid=' + qq['qid']))).convert('RGB')).astype(int); hh, ww = im.shape[:2]; b = qq['box']
+        c = im[int(b[1] * hh):int(b[3] * hh), int(b[0] * ww):int(b[2] * ww)]
+        return float(((c[..., 0] > 170) & (c[..., 1] > 70) & (c[..., 1] < 170)).mean()) if c.size else 0
+    QA = [json.loads(l) for l in open(os.path.join(T, 'count', 'questions.jsonl'), encoding='utf-8')]
+    fr = [round(box_on_carton(x), 2) for x in QA if x.get('cross')]
+    check('question_box_on_carton', fr and min(fr) > 0.5, fr)
     check('questions_static_mid', q['open'] >= 2, q)
     post('count/answer', {'qid': q['q']['qid'], 'ans': 'yes'})
     E = get('count/events.json')['events']; c = [e for e in E if e.get('qid') == q['q']['qid']]
     check('answer_settles_count', c and c[0]['status'] == 'ok', c)
+    Qs = [json.loads(l) for l in open(os.path.join(T, 'count', 'questions.jsonl'), encoding='utf-8')]
+    vq = [x for x in Qs if x.get('verify') and x.get('cross') == 'out']
+    check('confident_counts_asked_too', len([x for x in Qs if x.get('verify')]) >= 3 and vq and get('count/badge.json')['n'] >= 2, [(x.get('cross'), x.get('verify'), x['p']) for x in Qs])
+    if vq:
+        n_out = get('count/state.json')['today']['out']; post('count/answer', {'qid': vq[0]['qid'], 'ans': 'no'})
+        ev = [e for e in get('count/events.json')['events'] if e.get('qid') == vq[0]['qid']]
+        check('no_removes_count', ev and ev[0]['status'] == 'no' and get('count/state.json')['today']['out'] == n_out - 1, (ev, n_out))
     q2 = get('count/q/next.json')['q']
     r = post('count/answer', {'qid': q2['qid'], 'ans': 'add', 'boxes': [[0.1, 0.1, 0.2, 0.2]]})
     check('add_missed', r.get('ok') and r['a']['boxes'] == [[0.1, 0.1, 0.2, 0.2]], r)
@@ -165,7 +204,11 @@ try:
         if s['sup']['worker_restarts'] >= 1 and s['hb_age'] is not None and s['hb_age'] < 3: ok = True; break
     check('watchdog_restarts_stuck_worker', ok, s['sup'])
     cams = get('cameras'); cam = [c for c in cams['cameras'] if c['id'] == 'door'][0]
-    check('wall_unaffected', n0 > 5 and seen['n'] - n0 > 100 and time.time() - seen.get('t', 0) < 2 and cam['ok'] and cam['restarts'] == 0, (n0, seen, cam))
+    for _ in range(10):
+        if time.time() - seen.get('t', 0) < 2: break
+        time.sleep(0.5)
+    age = round(time.time() - seen.get('t', 0), 1)
+    check('wall_unaffected', n0 > 5 and seen['n'] - n0 > 100 and age < 2 and cam['ok'] and cam['restarts'] == 0, (n0, seen['n'], age, cam))
     check('log_has_events', 'علّگ' in get('count/log.txt').decode('utf-8'))
     r = post('count/soak', {'hours': 0.002})
     time.sleep(12); s = get('count/state.json')

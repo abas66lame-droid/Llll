@@ -18,7 +18,9 @@ NOWIN = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 LOWPRI = 0x00004000 if os.name == 'nt' else 0   # BELOW_NORMAL_PRIORITY_CLASS: التحليل ما ياخذ المعالج من البث
 
 DEFAULTS = {'enabled': False, 'cam': '', 'stream': 2, 'fps': 3, 'line': None, 'in_side': 1, 'hours': '08:00-22:00', 'off_days': [],
-            'keep_days': 30, 'q_per_day': 30, 'retrain_at': 200, 'hi': 0.5, 'lo': 0.25, 'classes': [21], 'threads': 2, 'pre': 8, 'post': 8}
+            'keep_days': 30, 'q_per_day': 30, 'retrain_at': 200, 'hi': 0.5, 'lo': 0.25, 'classes': [21], 'threads': 2, 'pre': 8, 'post': 8,
+            'verify': 0.5, 'gate': True}
+DEFAULT_LINE = [0.05, 0.72, 0.95, 0.72]   # خط أفقي قرب أسفل الصورة: الكرتونة الطالعة تنزل باتجاه الكاميرا = «طلع»
 
 
 # ======================= منطق صافي (ينفحص بلا كاميرا) =======================
@@ -124,6 +126,34 @@ def q_priority(q, asked):
     u = 1 - abs(q.get('p', 0.4) - 0.375) / 0.375
     near = max([iou(q['box'], a) for a in asked] or [0])
     return round((2.0 if q.get('cross') else 0) + u - 0.8 * near, 4)
+
+
+def roi_crop(line, pad=0.3, minf=0.5):
+    """مربع حول خط العدّ بنفس نسبة الصورة (نفس الكسر بالعرض والطول): الكرتونة تطلع أكبر للكاشف فيصير أدق،
+    وما تتشوّه أكثر من الصورة الكاملة. خط يعبر الصورة كلها = الصورة كلها."""
+    if not line: return (0.0, 0.0, 1.0, 1.0)
+    x0, x1 = min(line[0], line[2]) - pad, max(line[0], line[2]) + pad
+    y0, y1 = min(line[1], line[3]) - pad, max(line[1], line[3]) + pad
+    f = max(minf, x1 - x0, y1 - y0)
+    if f >= 0.95: return (0.0, 0.0, 1.0, 1.0)
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    x0 = min(max(0.0, cx - f / 2), 1 - f); y0 = min(max(0.0, cy - f / 2), 1 - f)
+    return (x0, y0, x0 + f, y0 + f)
+
+
+class Motion:
+    """بوابة الحركة: فرق رمادي مصغّر حول الخط. ماكو حركة = ما نشغّل الكاشف (يوفّر المعالج والحاسبة تبقى سلسة)؛
+    الكرتونة اللي تتحرك دائماً تسوّي حركة، فما تفوت."""
+    def __init__(self, thr=18, frac=0.0025):
+        self.prev, self.last, self.thr, self.frac = None, 0.0, thr, frac
+    def __call__(self, rgb, roi, t):
+        import numpy as np
+        h, w = rgb.shape[:2]
+        g = rgb[int(roi[1] * h):max(int(roi[1] * h) + 1, int(roi[3] * h)):4, int(roi[0] * w):max(int(roi[0] * w) + 1, int(roi[2] * w)):4].astype(np.int16).sum(2) // 3
+        pv, self.prev = self.prev, g
+        if pv is None or pv.shape != g.shape: self.last = t; return True
+        if float((np.abs(g - pv) > self.thr).mean()) > self.frac: self.last = t; return True
+        return False
 
 
 # ----- طبقة التصحيح المتعلَّمة (numpy): تعيد حساب ثقة كل صندوق من خصائصه، تتعلم من «نعم/لا» -----
@@ -337,6 +367,9 @@ def worker_main(argv):
 
     threading.Thread(target=reader, daemon=True).start(); threading.Thread(target=freezer, daemon=True).start()
     tr = Tracker(S.get('line'), int(S.get('in_side') or 1), lo=float(S['lo'])); hi, lo = float(S['hi']), float(S['lo'])
+    roi = roi_crop(S.get('line')); mo = Motion(); last_det, gate, verify = 0.0, bool(S.get('gate', True)), float(S.get('verify') or 0)
+    st['idle'] = 0; shown = []; recent = collections.deque(maxlen=12)   # آخر الصور (BMP) حتى صورة السؤال تكون نفس صورة المربع
+    import random
     model, mt = None, 0; mfile = os.path.join(D, 'models', 'current.json'); live_flag = os.path.join(D, 'want_live')
     me, ffu, last_hb, last_live, delays, det_ms = Usage(), Usage(), 0.0, 0.0, collections.deque(maxlen=40), collections.deque(maxlen=20)
     recent_q, last_q, saveq = collections.deque(maxlen=200), 0.0, []
@@ -345,7 +378,7 @@ def worker_main(argv):
     def save_q(rgb, q):
         try:
             jp = os.path.join(D, 'review', q['qid'] + '.jpg')
-            subprocess.run([FF, '-nostdin', '-loglevel', 'error', '-y', '-f', 'image2pipe', '-c:v', 'bmp', '-i', '-', '-q:v', '3', jp], input=bmp_encode(rgb), timeout=20, creationflags=NOWIN)
+            subprocess.run([FF, '-nostdin', '-loglevel', 'error', '-y', '-f', 'image2pipe', '-c:v', 'bmp', '-i', '-', '-q:v', '3', jp], input=rgb if isinstance(rgb, bytes) else bmp_encode(rgb), timeout=20, creationflags=NOWIN)
             if os.path.exists(jp): say({'q': q})
         except Exception as e: say({'log': 'ما انحفظت صورة السؤال: %s' % e})
 
@@ -362,19 +395,33 @@ def worker_main(argv):
                     m2 = os.path.getmtime(mfile)
                     if m2 != mt: mt = m2; cur = jread(mfile, {}); model = jread(os.path.join(D, 'models', 'rescore_v%d.json' % cur['rescore'])) if cur.get('rescore') else None
                 except OSError: model = None
-                t0 = time.time(); raw = det(rgb); det_ms.append(1000 * (time.time() - t0))
-                dets = [(d[0], d[1], d[2], d[3], rescore(model, d[4], d)) for d in raw]
-                ended, crossings = tr.update(dets, ft)
+                recent.append((ft, b)); moving = mo(rgb, roi, ft)
+                idle = gate and not moving and ft - mo.last > 1.5 and now - last_det < 4   # ماكو حركة قرب الخط: نرتاح (المسارات تبقى مثل ما هي)
+                if idle:
+                    st['idle'] += 1; raw, ended, crossings = [], [], []
+                else:
+                    last_det = now; t0 = time.time()
+                    if roi != (0.0, 0.0, 1.0, 1.0):   # نقص المنطقة حول الخط ونكبّرها للكاشف، ونرجّع المربعات لمكانها بالصورة الكاملة
+                        H0, W0 = rgb.shape[:2]; x0, y0, x1, y1 = int(roi[0] * W0), int(roi[1] * H0), int(roi[2] * W0), int(roi[3] * H0)
+                        fx, fy = (x1 - x0) / W0, (y1 - y0) / H0
+                        raw = [(roi[0] + d[0] * fx, roi[1] + d[1] * fy, roi[0] + d[2] * fx, roi[1] + d[3] * fy, d[4]) for d in det(rgb[y0:y1, x0:x1])]
+                    else: raw = det(rgb)
+                    det_ms.append(1000 * (time.time() - t0))
+                    shown = [(d[0], d[1], d[2], d[3], rescore(model, d[4], d)) for d in raw]
+                    ended, crossings = tr.update(shown, ft)
+                dets = [] if idle else shown
                 # عبور ثقته مو عالية: سؤال للمستخدم (الأهم، لأنه يغيّر العدّ)، والعدّة تنتظر جوابه. البقية: وحدة كل 10 ث بالأكثر وما نكرر نفس المكان
                 for trk, dr, t in crossings:
-                    qid = 'q%d_%d' % (int(t * 1000), trk.id) if trk.conf() < hi else None
+                    ver = trk.conf() >= hi and random.random() < verify   # عدّة واثقة: نسأل عن قسم منها حتى نتأكد ونتعلّم («لا» تشيلها)
+                    qid = 'q%d_%d' % (int(t * 1000), trk.id) if trk.conf() < hi or ver else None
                     say({'cross': {'track': trk.id, 'dir': dr, 't': round(t, 2), 'p': round(trk.conf(), 3), 'box': [round(v, 4) for v in trk.box], 'qid': qid}})
                     if qid:
-                        q = {'qid': qid, 't': round(t, 2), 'box': [round(v, 4) for v in trk.best[1]], 'p': round(trk.conf(), 3), 'raw': None, 'cross': dr, 'track': trk.id}
-                        recent_q.append((now, q['box'])); threading.Thread(target=save_q, args=(rgb, q), daemon=True).start()
+                        q = {'qid': qid, 't': round(t, 2), 'box': [round(v, 4) for v in trk.box], 'p': round(trk.conf(), 3), 'raw': None, 'cross': dr, 'track': trk.id, 'verify': ver}
+                        img = next((fb for ff, fb in recent if ff == trk.t), b); q['t'] = round(trk.t, 2)   # الصورة اللي انشافت بيها الكرتونة بهذا المربع
+                        recent_q.append((now, q['box'])); threading.Thread(target=save_q, args=(img, q), daemon=True).start()
                 if now - last_q > 10:
                     for d, rd in zip(dets, raw):
-                        if lo <= d[4] < hi and all(iou(d, bx) < 0.5 for tq, bx in recent_q if now - tq < 3600):
+                        if min(lo, 0.15) <= d[4] < hi and all(iou(d, bx) < 0.5 for tq, bx in recent_q if now - tq < 3600):
                             q = {'qid': 'q%d_%d' % (int(now * 1000), len(recent_q)), 't': round(ft, 2), 'box': [round(v, 4) for v in d[:4]], 'p': round(d[4], 3), 'raw': round(rd[4], 3)}
                             recent_q.append((now, q['box'])); last_q = now; threading.Thread(target=save_q, args=(rgb, q), daemon=True).start(); break
                 for trk in ended:
@@ -382,7 +429,7 @@ def worker_main(argv):
                 st['an'].append(time.time()); delays.append(time.time() - ft)
                 if os.path.exists(live_flag) and now - os.path.getmtime(live_flag) < 10 and now - last_live > 1:
                     last_live = now; tmp = os.path.join(D, 'live.bmp.tmp'); open(tmp, 'wb').write(b); os.replace(tmp, os.path.join(D, 'live.bmp'))
-                    jwrite(os.path.join(D, 'live.json'), {'t': ft, 'dets': [[round(v, 4) for v in d] for d in dets], 'tracks': [[t2.id] + [round(v, 4) for v in t2.box] for t2 in tr.tracks]})
+                    jwrite(os.path.join(D, 'live.json'), {'t': ft, 'dets': [[round(v, 4) for v in d] for d in shown], 'tracks': [[t2.id] + [round(v, 4) for v in t2.box] for t2 in tr.tracks]})
             except Exception as e:
                 say({'log': 'خطأ بالتحليل: %s' % str(e)[:160]}); time.sleep(0.5)
         if now - last_hb >= 1:
@@ -391,7 +438,7 @@ def worker_main(argv):
             say({'hb': {'t': round(now, 2), 'up': st['up'], 'in_fps': rate(st['in']), 'an_fps': rate(st['an']), 'delay': round(max(delays), 2) if delays else None,
                         'delay_avg': round(sum(delays) / len(delays), 2) if delays else None, 'det_ms': round(sum(det_ms) / len(det_ms)) if det_ms else None,
                         'dropped': st['dropped'], 'reconnects': st['reconnects'], 'freezes': st['freezes'], 'err': st['err'], 'size': [st['w'], st['h']],
-                        'cpu': c1, 'mem': m1, 'ff_cpu': c2, 'ff_mem': m2, 'tracks': len(tr.tracks)}})
+                        'cpu': c1, 'mem': m1, 'ff_cpu': c2, 'ff_mem': m2, 'tracks': len(tr.tracks), 'idle': st['idle'], 'roi': [round(v, 3) for v in roi]}})
 
 
 # ======================= داخل الجسر: المشرف، المقاطع، الأسئلة، التقارير، التعلّم =======================
@@ -426,6 +473,8 @@ class Counter:
         if 'fps' in ok: ok['fps'] = max(3, min(5, int(ok['fps'])))
         if 'q_per_day' in ok: ok['q_per_day'] = max(1, min(200, int(ok['q_per_day'])))
         if 'retrain_at' in ok: ok['retrain_at'] = max(20, min(5000, int(ok['retrain_at'])))
+        if 'verify' in ok: ok['verify'] = max(0.0, min(1.0, float(ok['verify'])))
+        if ok.get('enabled') and not ok.get('line') and not self.S.get('line'): ok['line'], ok['in_side'] = list(DEFAULT_LINE), -1   # ضغطة وحدة: خط جاهز
         if 'hours' in ok and not re.fullmatch(r'\d\d:\d\d-\d\d:\d\d', str(ok['hours'])): raise ValueError('أوقات الدوام مثل 08:00-22:00')
         with self.lock:
             old = dict(self.S); self.S.update(ok); jwrite(self.p('settings.json'), self.S)
@@ -737,7 +786,7 @@ class Counter:
                 'sup': self.sup, 'rec': {'up': bool(self.rec and self.rec.poll() is None), **dict(zip(('cpu', 'mem'), self.ru(self.rec) if self.rec and self.rec.poll() is None else (None, None)))},
                 'model': bool(self.model_path()), 'today': self.day_report(DAY(time.time())), 'q': {k: v for k, v in self.q_next().items() if k != 'q'},
                 'models': self.models(), 'soak': self.soak and {**{k: v for k, v in self.soak.items() if k not in ('delays',)}, 'now': self.soak_result()},
-                'cam_ok': bool(cc), 'need': int(self.S['retrain_at']), 'rows': len(self.train_rows())}
+                'cam_ok': bool(cc), 'configured': bool(self.S.get('enabled') and self.S.get('cam') and self.S.get('line')), 'need': int(self.S['retrain_at']), 'rows': len(self.train_rows())}
 
 
 if __name__ == '__main__' and '--count-worker' in sys.argv:

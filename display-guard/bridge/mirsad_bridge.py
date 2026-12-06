@@ -1418,9 +1418,11 @@ function zoom(id){ ZOOM=id&&T[id]?id:null; for(const k in T){ const on=k===ZOOM;
 function beep(){ try{ AC=AC||new (window.AudioContext||window.webkitAudioContext)(); [880,660,880].forEach((f,i)=>{ const o=AC.createOscillator(), g=AC.createGain(), t=AC.currentTime+i*.18; o.frequency.value=f; g.gain.setValueAtTime(.0001,t); g.gain.exponentialRampToValueAtTime(.25,t+.02); g.gain.exponentialRampToValueAtTime(.0001,t+.16); o.connect(g).connect(AC.destination); o.start(t); o.stop(t+.17); }); }catch(e){} }
 function sndShow(){ const ok=AC&&AC.state==='running'; const b=document.getElementById('snd'); b.classList.toggle('on',!!ok); b.textContent=ok?'🔊 الصوت شغّال':'🔈 فعّل الصوت'; }
 document.getElementById('snd').onclick=()=>{ beep(); if(AC&&AC.resume) AC.resume().then(sndShow); setTimeout(sndShow,300); };
+let CB=0; async function cntBadge(){ if(Date.now()-CB<8000) return; CB=Date.now(); const a=document.getElementById('cnt'); if(!a) return;   // عدّاد الكراتين: كم سؤال ينتظرك
+  try{ const j=await (await fetch('/count/badge.json',{cache:'no-store'})).json(); a.innerHTML='📦 العدّاد'+(j.n?'<span class="cn">'+j.n+'</span>':''); a.title=j.n?('العدّاد يسألك '+j.n+' سؤال: اضغط وجاوب بنعم أو لا'):j.on?'عدّاد الكراتين شغّال':'عدّاد الكراتين: اضغط واختار الكاميرا (ضغطة وحدة)'; }catch(e){} }
 async function tick(){ if(STOP) return; let L; try{ const J=await (await fetch('/cameras.json',{cache:'no-store'})).json(); L=J.cameras||[]; loadShow(J.load); }catch(e){ document.getElementById('sum').textContent='⚠ برنامج مِرصاد مو شغّال على هاي الحاسبة'; return; }
   if(!L.length){ location.replace('/pick'); return; }   // ماكو كاميرات مختارة: نرجع لشاشة الاختيار
-  CAMS=L; let ch=false;
+  CAMS=L; let ch=false; cntBadge();
   L.forEach(c=>{ let t=T[c.id];
     if(!t){ const el=document.createElement('div'); el.className='t a-off'; el.id='t_'+c.id; el.innerHTML='<iframe allow="autoplay; fullscreen; screen-wake-lock"></iframe><b></b><i></i>';
       t=T[c.id]={el,f:el.firstChild,host:c.host,t0:Date.now(),wait:300000}; W.appendChild(el); ch=true;
@@ -1852,7 +1854,9 @@ class H(BaseHTTPRequestHandler):
             self.send_header('Cache-Control', 'no-store'); self.end_headers()
             try: self.wfile.write(b)
             except OSError: pass
-        if r == 'state.json': return self.plain(200, C.state() | {'cams': [{'id': c['id'], 'name': c.get('name', c['id'])} for c in CFG.get('cameras', [])]})
+        if r == 'state.json': return self.plain(200, C.state() | {'cams': [{'id': c['id'], 'name': c.get('name', c['id']), 'ch': c.get('channel'), 'wall': c['id'] in (CFG.get('wall') or [])} for c in CFG.get('cameras', [])]})
+        if r == 'badge.json':   # خفيف لزر الجدار: كم سؤال ينتظرك
+            q = C.q_next(); return self.plain(200, {'on': C.active(), 'n': min(q['open'], q['left'])})
         if r == 'live.bmp':   # الصورة الحية للعدّاد (العملية تكتبها بس لما هالصفحة مفتوحة)
             open(C.p('want_live'), 'w').close(); return send_file(C.p('live.bmp'), 'image/bmp')
         if r == 'live.json': open(C.p('want_live'), 'w').close(); return self.plain(200, mirsad_count.jread(C.p('live.json'), {}))
