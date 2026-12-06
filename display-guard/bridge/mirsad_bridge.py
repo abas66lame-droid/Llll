@@ -1237,7 +1237,32 @@ def cases_export(days=31, limit=3000):
         out.append(e); time.sleep(0.005)   # ملفات الحالات كبيرة (بيها صور): نتنفس بين ملف وملف حتى البث ما يتأثر
     g = gpu_info()
     return {'mirsad_export': 1, 'made': time.strftime('%Y-%m-%d %H:%M:%S'), 'days': days, 'images': False, 'count': len(out), 'stats_week': case_stats(rows, 7), 'model': local_model()[0] or '',
-            'gpu': g, 'load': load_state(), 'vid_train': vt_state(), 'rules': rules_state().get('rules', []), 'diag': diag_text(), 'cases': out}
+            'gpu': g, 'load': load_state(), 'vid_train': vt_state(), 'rules': rules_state().get('rules', []), 'learn': learn_state(), 'diag': diag_text(), 'cases': out}
+def learn_state():
+    """(شكوى: «صارلي أدرّبه 3 أيام وما أحس بفرق») شنو تعلّم مِرصاد فعلاً من ✓/✗: من التخزين المشترك (اللي تكتبه الكاميرات)، بلا صور."""
+    def js(k, d):
+        try: return json.loads(STORE['d'].get(k) or 'null') or d
+        except Exception: return d
+    L, now = js('haris_learn', {}), time.time(); app_file()
+    st = {'company': os.path.basename(APP['fp'] or '') == 'mirsad.html', 'n': int(L.get('n') or 0), 'n_ai': int(L.get('nAi') or 0), 'mem_hits': int(L.get('memHits') or 0),
+          'rows': len(js('haris_rows', [])), 'need': 30, 'fits': (L.get('fits') or [])[-5:], 'mem': len([m for m in js('haris_fmem', []) if isinstance(m, dict) and now - (m.get('t') or 0) < 30 * 86400])}
+    cau = []
+    for k, z in (L.get('zones') or {}).items():
+        fp = [t for t in z.get('fp') or [] if now - t < 14 * 86400]; tp = [t for t in z.get('tp') or [] if now - t < 14 * 86400]
+        if len(fp) >= 3 and len(fp) >= 3 * len(tp): cau.append(k.split(':')[0])
+    names = {c['id']: c.get('name', c['id']) for c in CFG.get('cameras', []) if isinstance(c, dict) and 'id' in c}
+    st['cautious'] = sorted({names.get(c, c) for c in cau})
+    ign = pend = 0
+    for k, v in STORE['d'].items():
+        if not k.startswith('haris_zones'): continue
+        try: Z = json.loads(v)
+        except Exception: continue
+        for z in Z if isinstance(Z, list) else []:
+            for g in (z.get('ign') or []) if isinstance(z, dict) else []:
+                if (g.get('n') or 0) >= 2: ign += 1
+                else: pend += 1
+    st['ign'], st['ign_wait'] = ign, pend
+    return st
 def case_row(r): return {k: v for k, v in r.items() if k[0] != '_'} | ({'clip': 1} if r.get('id') in CLIPF else {})
 def cases_summary(days=1, limit=1500, rows=None):
     # القائمة = كل حالة مفتوحة (تنبيه أو ضمن المهلة) من أي يوم بآخر شهر + كل حالات آخر 24 ساعة. (كانت «اليوم» فقط: بلاطة حمراء
@@ -1337,7 +1362,7 @@ def wall_page():
 .bt{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.bt .why{flex-basis:100%;font-size:12px;color:#9fb0d0}.bt button{flex:1 1 30%;border:0;border-radius:8px;padding:7px 4px;font:inherit;font-size:13px;font-weight:700;cursor:pointer}.bt .y{background:#22c55e;color:#06142e}.bt .n{background:#7f1d1d;color:#fff}.bt .o{background:#1d2a4d;color:#e8ecf5;border:1px solid #2c3d6b;font-weight:400}.bt a{flex:1;border-radius:8px;padding:7px 4px;font-size:13px}
 #vw{position:fixed;inset:0;z-index:40;background:#000d;display:none;align-items:center;justify-content:center;flex-direction:column;gap:10px;padding:14px}#vw.on{display:flex}#vw img,#vw video{max-width:100%;max-height:calc(100% - 110px);border-radius:10px}#vw video{background:#000}#vw p{margin:0;font-size:15px;text-align:center;white-space:pre-line}#vw .bt{width:min(560px,100%)}#vw .bt button{font-size:15px;padding:10px}
 #empty{margin:auto;text-align:center;color:#9fb0d0;font-size:15px;line-height:2}#empty a{color:#7dd3fc}
-#aib{position:fixed;top:44px;left:10px;z-index:45;width:min(420px,92vw);background:#111a33;border:1px solid #2c3d6b;border-radius:12px;padding:12px 14px;font-size:13.5px;line-height:1.7;display:none;box-shadow:0 10px 30px #000a}#aib.on{display:block}#aib p{margin:6px 0}#acb{position:fixed;top:44px;left:10px;z-index:45;width:min(440px,92vw);max-height:84vh;overflow:auto;background:#111a33;border:1px solid #2c3d6b;border-radius:12px;padding:12px 14px;font-size:13.5px;line-height:1.7;display:none;box-shadow:0 10px 30px #000a}#acb.on{display:block}#rb{position:fixed;top:44px;left:10px;z-index:46;width:min(560px,94vw);max-height:86vh;overflow:auto;background:#111a33;border:1px solid #2c3d6b;border-radius:12px;padding:12px 14px;font-size:13.5px;line-height:1.7;display:none;box-shadow:0 10px 30px #000a}#rb.on{display:block}#rb p{margin:6px 0;color:#9fb0d0}#rb input,#rb textarea,#rb select{width:100%;background:#0b1020;color:#e8ecf5;border:1px solid #2c3d6b;border-radius:8px;padding:7px 9px;font:inherit;font-size:13.5px;margin:3px 0}#rb textarea{height:58px;resize:vertical}#rb .row{display:flex;gap:8px;align-items:center}#rb .row>*{flex:1}#rb .chips{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0}#rb .chips button,#rl .rr button{background:#1d2a4d;color:#e8ecf5;border:1px solid #2c3d6b;border-radius:99px;padding:3px 10px;font:inherit;font-size:12.5px;cursor:pointer}#rl .rr{border-top:1px solid #24345c;padding:7px 0}#rl .rr b{display:block}#rl .rr small{color:#9fb0d0;display:block}#rl .rr .m{display:inline-block;border-radius:99px;padding:0 8px;font-size:12px;margin-inline-start:6px}#rl .m.trial{background:#f5c518;color:#06142e}#rl .m.on{background:#22c55e;color:#06142e}#rl .m.off{background:#33415f}#rt{margin:8px 0;padding:8px 10px;border-radius:8px;background:#0b1020;display:none}#rt.on{display:block}#rt .ra{display:flex;gap:10px;align-items:flex-start;padding:6px 0;border-top:1px solid #24345c}#rt .ra:first-child{border-top:0}#rt .ra img{width:150px;max-width:40%;border-radius:6px;flex:none}#rt .ra b{font-size:17px}#rt .a-yes{color:#fbbf24}#rt .a-no{color:#e8ecf5}#rt .a-unclear{color:#9fb0d0}#rt small{color:#9fb0d0}#rq{font-size:15px!important}#acb table{width:100%;border-collapse:collapse;margin:8px 0}#acb td,#acb th{padding:3px 6px;border-bottom:1px solid #24345c;text-align:start}#acb th{color:#9fb0d0;font-weight:400;font-size:12.5px}#acb p{margin:6px 0;color:#9fb0d0}.ag{color:#4ade80;font-weight:700}.ar{color:#f87171;font-weight:700}#acc small{color:#9fb0d0}#ch{color:#9fb0d0;font-size:12.5px;margin:0 0 6px}#pz{display:none;position:fixed;bottom:10px;left:50%;transform:translateX(-50%);z-index:40;background:#f5c518;color:#06142e;font-weight:700;padding:6px 14px;border-radius:999px;font-size:13px;box-shadow:0 2px 10px rgba(0,0,0,.5)}body.paused #pz{display:block}body.paused .t:not(.zoom){opacity:.6}
+#aib{position:fixed;top:44px;left:10px;z-index:45;width:min(420px,92vw);background:#111a33;border:1px solid #2c3d6b;border-radius:12px;padding:12px 14px;font-size:13.5px;line-height:1.7;display:none;box-shadow:0 10px 30px #000a}#aib.on{display:block}#aib p{margin:6px 0}#acb{position:fixed;top:44px;left:10px;z-index:45;width:min(440px,92vw);max-height:84vh;overflow:auto;background:#111a33;border:1px solid #2c3d6b;border-radius:12px;padding:12px 14px;font-size:13.5px;line-height:1.7;display:none;box-shadow:0 10px 30px #000a}#acb .lrn{background:#0b1430;border:1px solid #2c3d6b;border-radius:10px;padding:8px 10px;margin-bottom:10px}#acb .lrn p{margin:4px 0}#acb .lrn small{color:#9fb0d0}#acb .bad{color:#f5c518;font-weight:700}#acb.on{display:block}#rb{position:fixed;top:44px;left:10px;z-index:46;width:min(560px,94vw);max-height:86vh;overflow:auto;background:#111a33;border:1px solid #2c3d6b;border-radius:12px;padding:12px 14px;font-size:13.5px;line-height:1.7;display:none;box-shadow:0 10px 30px #000a}#rb.on{display:block}#rb p{margin:6px 0;color:#9fb0d0}#rb input,#rb textarea,#rb select{width:100%;background:#0b1020;color:#e8ecf5;border:1px solid #2c3d6b;border-radius:8px;padding:7px 9px;font:inherit;font-size:13.5px;margin:3px 0}#rb textarea{height:58px;resize:vertical}#rb .row{display:flex;gap:8px;align-items:center}#rb .row>*{flex:1}#rb .chips{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0}#rb .chips button,#rl .rr button{background:#1d2a4d;color:#e8ecf5;border:1px solid #2c3d6b;border-radius:99px;padding:3px 10px;font:inherit;font-size:12.5px;cursor:pointer}#rl .rr{border-top:1px solid #24345c;padding:7px 0}#rl .rr b{display:block}#rl .rr small{color:#9fb0d0;display:block}#rl .rr .m{display:inline-block;border-radius:99px;padding:0 8px;font-size:12px;margin-inline-start:6px}#rl .m.trial{background:#f5c518;color:#06142e}#rl .m.on{background:#22c55e;color:#06142e}#rl .m.off{background:#33415f}#rt{margin:8px 0;padding:8px 10px;border-radius:8px;background:#0b1020;display:none}#rt.on{display:block}#rt .ra{display:flex;gap:10px;align-items:flex-start;padding:6px 0;border-top:1px solid #24345c}#rt .ra:first-child{border-top:0}#rt .ra img{width:150px;max-width:40%;border-radius:6px;flex:none}#rt .ra b{font-size:17px}#rt .a-yes{color:#fbbf24}#rt .a-no{color:#e8ecf5}#rt .a-unclear{color:#9fb0d0}#rt small{color:#9fb0d0}#rq{font-size:15px!important}#acb table{width:100%;border-collapse:collapse;margin:8px 0}#acb td,#acb th{padding:3px 6px;border-bottom:1px solid #24345c;text-align:start}#acb th{color:#9fb0d0;font-weight:400;font-size:12.5px}#acb p{margin:6px 0;color:#9fb0d0}.ag{color:#4ade80;font-weight:700}.ar{color:#f87171;font-weight:700}#acc small{color:#9fb0d0}#ch{color:#9fb0d0;font-size:12.5px;margin:0 0 6px}#pz{display:none;position:fixed;bottom:10px;left:50%;transform:translateX(-50%);z-index:40;background:#f5c518;color:#06142e;font-weight:700;padding:6px 14px;border-radius:999px;font-size:13px;box-shadow:0 2px 10px rgba(0,0,0,.5)}body.paused #pz{display:block}body.paused .t:not(.zoom){opacity:.6}
 #fresh{width:100%;margin:0 0 8px;background:#f5c518;color:#06142e;border:0;border-radius:8px;padding:8px;font:inherit;font-weight:700;cursor:pointer}#more{width:100%;margin:10px 0;background:#1d2a4d;color:#e8ecf5;border:1px solid #2c3d6b;border-radius:8px;padding:8px;font:inherit;cursor:pointer}.c .ai{display:block;color:#c4b5fd;font-size:12.5px;margin-top:2px}
 </style></head><body>
 <div id="top"><b>مِرصاد</b><span id="sum">…</span><span id="lg">🟢 طبيعي · 🟡 ضمن المهلة · 🔴 تنبيه</span><span id="ld" title="حمل الحاسبة">⚙ …</span><span class="sp"></span>
@@ -1444,7 +1469,7 @@ function accShow(){ const d=(ST||{}).day||{ok:0,bad:0}, n=d.ok+d.bad;
 function accBox(){ const s=ST||{}, d=s.day||{ok:0,bad:0}, w=s.week||{ok:0,bad:0};
   const row=(t,x)=>'<tr><td>'+E(t)+'</td><td class="ag">'+x.ok+'</td><td class="ar">'+x.bad+'</td><td>'+(x.ok+x.bad?pc(x.ok,x.bad)+'%':'—')+'</td></tr>';
   const tb=(o,nm)=>Object.keys(o||{}).sort((a,b)=>(o[b].ok+o[b].bad)-(o[a].ok+o[a].bad)).map(k=>row(nm&&nm[k]||k,o[k])).join('')||'<tr><td colspan="4">—</td></tr>';
-  const h='<b>📊 دقة النظام من تصحيحك</b><table><tr><th></th><th>✓ صح</th><th>✗ خطأ</th><th>الدقة</th></tr>'+row('آخر 24 ساعة',d)+row('آخر أسبوع',w)+'<tr><th colspan="4">حسب الكاميرا (آخر أسبوع)</th></tr>'+tb(s.cams)+'<tr><th colspan="4">حسب نوع الحالة (آخر أسبوع)</th></tr>'+tb(s.kinds,KN)+'</table><p>⏳ حالات آخر 24 ساعة اللي بعدها ما مراجَعة: '+(d.wait||0)+(d.miss?' · 🚩 فاتت النظام: '+d.miss:'')+'</p><p>النسبة تنحسب بس من الحالات اللي ضغطت عليها ✓ صحيح أو ✗ غلط.</p><p id="vtl">📚 تدريب نموذج الفيديو على كاميراتك: '+E(VTJ?(VTJ.busy?'يتدرب هسة…':(VTJ.msg||'بعده ما تدرّب. يحتاج '+VTJ.need[0]+' حالة أخذ مؤكدة (✓) و'+VTJ.need[1]+' عادي.')+(VTJ.t?' — '+new Date(VTJ.t*1000).toLocaleString('ar-IQ',{day:'numeric',month:'numeric',hour:'2-digit',minute:'2-digit'}):'')):'…')+'</p><div class="bt"><button class="y" id="vtb">📚 درّب هسة</button><a class="o" id="exb" href="/cases/export" download style="text-decoration:none;display:inline-block;text-align:center">📤 ملف التصحيحات (بدون صور)</a><button class="o" id="acx">✕ إغلاق</button></div>', b=document.getElementById('acb'); if(b._h!==h){ b._h=h; b.innerHTML=h; } }
+  const h=learnHtml()+'<b>📊 دقة النظام من تصحيحك</b><table><tr><th></th><th>✓ صح</th><th>✗ خطأ</th><th>الدقة</th></tr>'+row('آخر 24 ساعة',d)+row('آخر أسبوع',w)+'<tr><th colspan="4">حسب الكاميرا (آخر أسبوع)</th></tr>'+tb(s.cams)+'<tr><th colspan="4">حسب نوع الحالة (آخر أسبوع)</th></tr>'+tb(s.kinds,KN)+'</table><p>⏳ حالات آخر 24 ساعة اللي بعدها ما مراجَعة: '+(d.wait||0)+(d.miss?' · 🚩 فاتت النظام: '+d.miss:'')+'</p><p>النسبة تنحسب بس من الحالات اللي ضغطت عليها ✓ صحيح أو ✗ غلط.</p><p id="vtl">📚 تدريب نموذج الفيديو على كاميراتك: '+E(VTJ?(VTJ.busy?'يتدرب هسة…':(VTJ.msg||'بعده ما تدرّب. يحتاج '+VTJ.need[0]+' حالة أخذ مؤكدة (✓) و'+VTJ.need[1]+' عادي.')+(VTJ.t?' — '+new Date(VTJ.t*1000).toLocaleString('ar-IQ',{day:'numeric',month:'numeric',hour:'2-digit',minute:'2-digit'}):'')):'…')+'</p><div class="bt"><button class="y" id="vtb">📚 درّب هسة</button><a class="o" id="exb" href="/cases/export" download style="text-decoration:none;display:inline-block;text-align:center">📤 ملف التصحيحات (بدون صور)</a><button class="o" id="acx">✕ إغلاق</button></div>', b=document.getElementById('acb'); if(b._h!==h){ b._h=h; b.innerHTML=h; } }
 // «وظائف بالعربي»: المشرف يكتب سؤال جوابه نعم/لا، والذكاء المحلي يفحص لقطة من الكاميرات كل كم دقيقة. الجديدة «تجربة» حتى تعتمدها.
 const RSUG=[['أرضية وسخة','هل على الأرضية أوساخ أو أوراق أو نفايات واضحة؟'],['كراتين بمكان العرض','هل توجد كراتين موضوعة في مكان العرض أو الممر؟'],['سلة نفايات ممتلئة','هل توجد سلة نفايات ممتلئة أو طافحة؟'],['أغراض شخصية','هل توجد أغراض شخصية (كوب، أكل، حقيبة) على طاولة العرض؟'],['رف فارغ','هل يوجد رف أو مكان عرض فارغ بشكل واضح؟'],['زبون بلا موظف','هل يوجد زبون واقف عند العرض وما يمّه أي موظف؟']];
 let RJ=null;
@@ -1479,8 +1504,18 @@ document.getElementById('rb').onclick=async ev=>{ const t=ev.target, g=id=>docum
   if(r&&t.dataset.m){ await rPost({op:'mode',id,mode:t.dataset.m}); return; }
   if(r&&t.dataset.d){ if(confirm('تحذف السؤال «'+r.q+'»؟')) await rPost({op:'del',id}); } };
 let VTJ=null;
+let LJ=null;
+// «🎓 شنو تعلّم من تصحيحك»: أرقام حقيقية من الكاميرات، حتى المستخدم يعرف شنو تغيّر بدل ما يحس
+function learnHtml(){ const j=LJ; if(!j) return ''; const f=(j.fits||[]).slice(-1)[0], pc=v=>Math.round(v*100)+'%';
+  return '<div class="lrn"><b>🎓 شنو تعلّم من تصحيحك</b>'+(j.company?'':'<p class="bad">⚠️ ملف الشركة mirsad.html مو موجود يمّ البرنامج (أو قديم): نص التعلّم طافي. حط mirsad.html الجديد يمّ Mirsad.exe.</p>')
+    +'<p>✍️ تصحيحات انحسبت: <b>'+j.n+'</b></p>'
+    +'<p>🔁 تنبيهات غلط محفوظة حتى ما تتكرر: <b>'+j.mem+'</b> · ومنعت تكرار: <b>'+j.mem_hits+'</b> مرة<br><small>(تنحفظ لما تختار سبب «ظل أو ضوء» أو «ماكو شي صار»)</small></p>'
+    +'<p>🚫 أماكن يتجاهلها (إعلان، شاشة، انعكاس): <b>'+j.ign+'</b>'+(j.ign_wait?' · تنتظر مرة ثانية: '+j.ign_wait:'')+'</p>'
+    +'<p>🔉 كاميرات خفّت حساسيتها لأن أغلب تنبيهاتها غلط: '+(j.cautious.length?E(j.cautious.join('، ')):'ماكو')+'</p>'
+    +'<p>🧮 التدريب اليومي: '+(f?(f.took?'انقبل ✅ ':'انرفض ❌ (ما صار أدق، فبقى القديم) ')+'الدقة '+pc(f.before)+' ← '+pc(f.after)+' على '+f.n+' حالة':'بعده ما صار. يحتاج '+j.need+' حالة مصحّحة بيها صح وغلط (عندك '+j.rows+')')+'</p></div>'; }
+async function ljLoad(){ try{ LJ=await (await fetch('/learn.json',{cache:'no-store'})).json(); }catch(e){ return; } if(document.getElementById('acb').classList.contains('on')) accBox(); }
 async function vtLoad(){ try{ VTJ=await (await fetch('/vid/train.json',{cache:'no-store'})).json(); }catch(e){ return; } if(document.getElementById('acb').classList.contains('on')) accBox(); }
-document.getElementById('acc').onclick=()=>{ const b=document.getElementById('acb'); b.classList.toggle('on'); if(b.classList.contains('on')){ accBox(); vtLoad(); } };
+document.getElementById('acc').onclick=()=>{ const b=document.getElementById('acb'); b.classList.toggle('on'); if(b.classList.contains('on')){ accBox(); vtLoad(); ljLoad(); } };
 document.getElementById('acb').onclick=async ev=>{ if(ev.target.id==='acx') document.getElementById('acb').classList.remove('on');
   if(ev.target.id==='vtb'){ try{ await fetch('/vid/train',{method:'POST'}); }catch(e){} for(const ms of [300,2500,6000,15000]) setTimeout(vtLoad,ms); } };
 // صنع المقاطع يتوقف والمستخدم يتصفح القائمة (آخر حركة بيها قبل أقل من دقيقة) أو فاتح تفاصيل تنبيه؛ التنبيه المفتوح نفسه مقطعه ينصنع فوراً
@@ -1833,6 +1868,7 @@ class H(BaseHTTPRequestHandler):
             except OSError: pass
             return
         if path == 'rules.json': return self.jsend(rules_state())
+        if path == 'learn.json': return self.jsend(learn_state())
         if path == 'vid/train.json': return self.jsend(vt_state() | {'busy': VT['busy'], 'need': list(VT_MIN)})
         if path == 'ai/status':
             m, tags = local_model(); g = gpu_info()
@@ -1986,7 +2022,7 @@ addEventListener('message',ev=>{ if(ev.source!==parent||!/^http:\/\/k[a-z0-9]+\.
 let n=0, gap=0, last=performance.now(); const raf=()=>{ const t=performance.now(); gap=Math.max(gap,t-last); last=t; n++; requestAnimationFrame(raf); }; requestAnimationFrame(raf);
 setInterval(()=>{ try{ parent.postMessage({mirsadView:1,w:a.naturalWidth,fw:b.naturalWidth,full:full&&!b.hidden,held:held&&!c.hidden,gap:Math.round(gap),n:n,vw:innerWidth,vh:innerHeight},'*'); }catch(e){} gap=0; },1000);
 </script></body></html>'''
-UI_VER, UI_RE, APP = 6, re.compile(rb'<meta name="mirsad-ui" content="(\d+)"'), {'fp': '', 'old': False}
+UI_VER, UI_RE, APP = 7, re.compile(rb'<meta name="mirsad-ui" content="(\d+)"'), {'fp': '', 'old': False}
 def ui_ver(fp):
     try:
         m = UI_RE.search(open(fp, 'rb').read(4096)); return int(m.group(1)) if m else 0

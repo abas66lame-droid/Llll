@@ -505,6 +505,17 @@ def review8():
         for _ in range(2): seq.append(g(sc, k, pt, col)); k += 1
     seq += [g(nored, k + i) for i in range(220)]
     write_y4m('adscreen.y4m', seq)
+    # repeatfalse (شكوى: «أدرّبه 3 أيام وما أحس بفرق»): نفس الانعكاس (لمعة بيضاء على العلبة الحمراء) يطلع مرتين بنفس المكان، والمستخدم علّم الأولى
+    #   «✗ ظل أو ضوء»؛ بعدين العلبة تنشال فعلاً — يُفترض: الثانية «غير مؤكد» بلا تنبيه، والشيل الحقيقي ينبّه
+    rng = np.random.default_rng(90)
+    def gl(it, on):
+        im = white_scene(it)
+        if on:
+            ov = Image.new('RGBA', im.size, (0, 0, 0, 0)); ImageDraw.Draw(ov).ellipse([190, 180, 292, 268], fill=(255, 255, 255, 235)); im = Image.alpha_composite(im.convert('RGBA'), ov).convert('RGB')
+        return noisy(rng, im, 3)
+    seq = [gl(shelf, 0) for _ in range(24)] + [gl(shelf, 1) for _ in range(70)] + [gl(shelf, 0) for _ in range(40)] + [gl(shelf, 1) for _ in range(70)] + [gl(shelf, 0) for _ in range(40)]
+    seq += [gl(nored, 0) for _ in range(200)]
+    write_y4m('repeatfalse.y4m', seq)
 
 if __name__ == '__main__':
     live(); gum(); user(); focus(); steal(); tamper(); relocate(); stock(); conceal(); hands(); carry(); field7(); review8()

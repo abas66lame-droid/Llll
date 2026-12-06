@@ -175,6 +175,10 @@ async def main():
             res['export'] = ('data:' not in raw and 'base64' not in raw and bool(w1x) and w1x[0].get('truth') and 'old1' in [str(c.get('id')) for c in ex['cases']] and ex['images'] is False and 'حمل' in ex['diag']
                              and 'attachment' in disp and cors is None and not outside and await wall.locator('#ex').count() == 1)
             await wall.click('#acc'); res['acc_box'] = await wall.evaluate("document.getElementById('acb').classList.contains('on') && /كاميرا 7/.test(document.getElementById('acb').textContent) && /نقص/.test(document.getElementById('acb').textContent)"); await wall.click('#acx')
+            # «🎓 شنو تعلّم من تصحيحك» (شكوى: «أدرّبه 3 أيام وما أحس بفرق»): أرقام حقيقية، وتحذير إذا ملف الشركة (بيه النموذج) مو موجود
+            async def learn_ok():
+                t = await wall.inner_text('#acb'); return '🎓' in t and 'mirsad.html' in t and 'تنتظر مرة ثانية: 1' in t and 'تصحيحات انحسبت' in t
+            res['learn_box'] = bool(await until(learn_ok, 10, 0.5)) and ex.get('learn', {}).get('company') is False
             # حالة ضاعت من الجسر (ما وصلت أو انمسح ملفها): الإطار يعيد إرسالها وحده
             for f in glob.glob(os.path.join(bk, '*', 'case_w1.json')): os.remove(f)
             # ضغطة على بلاطة تكبّرها، وEsc يرجّع

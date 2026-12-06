@@ -148,6 +148,9 @@ SCENARIOS = {
     # لا تنبيه أبداً (CB = حالة نبّهت). شاشة إعلان تتحرك داخل العارضة ومعلَّمة «مو منتج»: العارضة تبقى تنفحص والشيل يطلع تنبيه
     'comeback': ('comeback.y4m', [ZALL], 45, lambda ev: [(k, s) for _, k, s in ev if k in ('removal', 'weak')] == [('removal', 'returned')] and not [1 for _, k, _ in ev if k == 'CB'], MOCK_HAND),
     'adscreen': ('adscreen.y4m', [dict(ZALL, ign=[{'x': .8, 'y': .17, 'w': .15, 'h': .2, 'n': 2}])], 32, lambda ev: [s for _, k, s in ev if k == 'removal'] == ['incident'], MOCK_HAND),
+    # ذاكرة الأغلاط: الانعكاس الأول ينعلّم «✗ ظل أو ضوء» (تلقائياً بالاختبار)، الثاني بنفس الشكل = «غير مؤكد» مو تنبيه، والشيل الحقيقي بعده ينبّه
+    'repeatfalse': ('repeatfalse.y4m', [ZALL], 85, lambda ev: [(k, s) for _, k, s in ev if k in ('removal', 'weak')] == [('removal', 'incident'), ('weak', 'info'), ('removal', 'resolved')] and len([1 for _, k, _ in ev if k == 'FM']) == 1,
+                    "setInterval(() => { const e = S.events.find(e => ['removal', 'weak'].includes(e.kind) && !e.truth && !e.fmem); if(e && !window._taught){ window._taught = 1; teach(e.id, false, 'light'); } if(window._taught) ENG.pre.length = 0; }, 500);", {'ai': False, 'mp': False}),
     'personbase': ('personbase.y4m', [ZALL], 50, lambda ev: any(k == 'tamper' for _, k, _ in ev) and not [1 for _, k, _ in ev if k in ('removal', 'night')], MOCK_PERSON),
     'swallow': ('swallow.y4m', [ZALL], 50, lambda ev: len([1 for _, k, s in ev if k == 'removal' and s == 'incident']) >= 2, MOCK_HAND),
     # الجلسة الميدانية 8: المقطع يجب أن يحتوي لحظة الأخذ (يبدأ قبل أول ظهور لليد) حتى لو بقيت اليد عند العارضة طويلاً
@@ -191,6 +194,7 @@ async def run_one(p, name):
             await pg.wait_for_timeout(2000); print(k*2, await pg.evaluate("(() => { const F = DET.frameFromCanvas(frameCv), h = DET.health(F), b = ENG.hb; return [S.camState, b && b.cells.map(v => +v.toFixed(1)).join(' '), h.cells.map(v => +v.toFixed(1)).join(' '), DET.coverFrac(b, h)]; })()"))
     else: await pg.wait_for_timeout(secs * 1000)
     ev = await pg.evaluate("S.events.map(e => [zoneOf(e.zone).name, e.kind, e.status])")
+    if name == 'repeatfalse': ev = [x for x in ev] + [['', 'FM', '']] * await pg.evaluate("S.events.filter(e => e.fmem).length")
     if name == 'comeback': ev = [x for x in ev] + [['', 'CB', 'alerted']] * await pg.evaluate("S.events.filter(e => e.alerted).length")
     if os.environ.get('DBGEV'): print('  dbg', await pg.evaluate("JSON.stringify(S.events.map(e => [e.kind, e.dbg, e.note, e.box && +(e.box.w * e.box.h).toFixed(5)]))"))
     if name == 'lingerclip':  # أول ظهور لليد مقابل بداية مقطع الشيل
