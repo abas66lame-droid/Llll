@@ -39,6 +39,13 @@ jobs:
           key: mpfiles-${{ hashFiles('display-guard/bridge/get_ai.py', 'display-guard/bridge/ai_ref.json') }}
       - name: On-device AI files (pinned versions, checked against ai_ref.json)
         run: python display-guard/bridge/get_ai.py mp
+      # نموذج الكراتين لعدّاد مِرصاد (D-FINE صغير، Apache-2.0، نسخة وبصمة مثبّتتان في count_ref.json)
+      - uses: actions/cache@v4
+        with:
+          path: count_model.onnx
+          key: countmodel-${{ hashFiles('display-guard/bridge/count_ref.json') }}
+      - name: Carton model (pinned, checked against count_ref.json)
+        run: python display-guard/bridge/get_count_model.py count_model.onnx
       - name: ffmpeg (essentials build, gyan.dev)
         shell: pwsh
         run: |
@@ -53,10 +60,12 @@ jobs:
           Copy-Item (Get-ChildItem ff -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName ffmpeg.exe
           .\ffmpeg.exe -version | Select-Object -First 1
       - name: Build
-        run: python -m PyInstaller --onefile --name Mirsad --add-binary "ffmpeg.exe;." --add-data "display-guard/haris.html;." --add-data "display-guard/bridge/help.html;." --add-data "display-guard/bridge/vid_head.json;." --add-data "mirsad_video.onnx;." --add-data "mp;mp" --collect-all numpy --collect-all onnxruntime display-guard/bridge/mirsad_bridge.py
+        run: python -m PyInstaller --onefile --name Mirsad --add-binary "ffmpeg.exe;." --add-data "display-guard/haris.html;." --add-data "display-guard/bridge/help.html;." --add-data "display-guard/bridge/vid_head.json;." --add-data "display-guard/bridge/count.html;." --add-data "count_model.onnx;." --hidden-import mirsad_count --paths display-guard/bridge --add-data "mirsad_video.onnx;." --add-data "mp;mp" --collect-all numpy --collect-all onnxruntime display-guard/bridge/mirsad_bridge.py
       - name: Smoke test (starts, serves /setup, video model answers)
         shell: pwsh
         run: |
+          .\ffmpeg.exe -loglevel error -y -f lavfi -i testsrc=size=640x360:rate=10 -t 20 -c:v libx264 -pix_fmt yuv420p -g 20 smoke.mp4
+          Set-Content -Path smoke.json -Encoding utf8 -Value ('{"cameras": [{"id": "smk", "name": "smoke", "file": "' + ((Resolve-Path smoke.mp4).Path -replace '\\', '/') + '"}], "wall": []}')
           $p = Start-Process -FilePath dist\Mirsad.exe -ArgumentList 'smoke.json' -PassThru
           $r = $null
           foreach ($i in 1..30) { Start-Sleep -Seconds 3; try { $r = Invoke-WebRequest -Uri http://127.0.0.1:8765/setup -UseBasicParsing; break } catch {} }
@@ -73,7 +82,18 @@ jobs:
           $j = Invoke-WebRequest -Uri 'http://127.0.0.1:8765/vid/judge?cam=smoke' -Method Post -Body $px -ContentType 'application/octet-stream' -UseBasicParsing -TimeoutSec 120
           if ($j.Content -notmatch '"ok": *true') { throw ('video model does not answer: ' + $j.Content) }
           Write-Host $j.Content
-          Stop-Process -Id $p.Id
+          $c = Invoke-WebRequest -Uri http://127.0.0.1:8765/count/state.json -UseBasicParsing
+          if ($c.Content -notmatch '"model": *true') { throw ('carton model not built in: ' + $c.Content) }
+          $cp = Invoke-WebRequest -Uri http://127.0.0.1:8765/count -UseBasicParsing
+          if ($cp.Content.Length -lt 5000) { throw 'counter page not bundled' }
+          # عملية تحليل العدّاد داخل الـ exe (‎--count-worker) تشتغل فعلاً بالنموذج الحقيقي وتحلل صور
+          Invoke-WebRequest -Uri http://127.0.0.1:8765/count/settings -Method Post -ContentType 'application/json' -Body '{"cam": "smk", "enabled": true, "line": [0.1, 0.5, 0.9, 0.5]}' -UseBasicParsing | Out-Null
+          $ok = $false
+          foreach ($i in 1..40) { Start-Sleep -Seconds 3; $h = (Invoke-WebRequest -Uri http://127.0.0.1:8765/count/state.json -UseBasicParsing).Content; if ($h -match '"an_fps": *[1-9]') { $ok = $true; break } }
+          Write-Host $h
+          if (-not $ok) { throw 'counter worker does not analyse inside the exe' }
+          Get-Process -Name Mirsad -ErrorAction SilentlyContinue | Stop-Process -Force
+          Stop-Process -Id $p.Id -ErrorAction SilentlyContinue
           Write-Host ('Mirsad.exe MB: ' + [math]::Round((Get-Item dist\Mirsad.exe).Length / 1MB))
       - uses: actions/upload-artifact@v4
         with:

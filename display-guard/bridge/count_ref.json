@@ -1,0 +1,7 @@
+{
+ "_": "D-FINE small, Objects365 (Apache-2.0, ustc-community/dfine-small-obj365, ONNX export by onnx-community). Class 21 = Storage box.",
+ "url": "https://huggingface.co/onnx-community/dfine_s_obj365-ONNX/resolve/a61e4cdfe4f9d3188a305d91e37dbf38688ffbb8/onnx/model.onnx",
+ "sha256": "372feaa33ac6ba67d7df8589628f6abc395b3c6981c4edc70dfcfe2949751120",
+ "bytes": 42123225,
+ "license": "Apache-2.0"
+}

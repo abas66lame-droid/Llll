@@ -10,6 +10,9 @@
 # الأمان: الجسر يستمع على 127.0.0.1 فقط افتراضياً، وكلمات السر تبقى في cameras.json على هذا الكمبيوتر — لا تُرسَل ولا تُرفع أبداً.
 import json, os, sys, time, threading, subprocess, shutil, urllib.parse, urllib.request, socket, uuid, re, webbrowser, collections, hashlib, select
 import xml.etree.ElementTree as ET
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try: import mirsad_count   # عدّاد الكراتين (ملف بجانب الجسر؛ داخل Mirsad.exe مع البرنامج)
+except Exception: mirsad_count = None
 
 # ملف exe واحد (PyInstaller): ffmpeg وصفحة مِرصاد داخل الحزمة
 BUNDLE = getattr(sys, '_MEIPASS', None)
@@ -1366,7 +1369,7 @@ def wall_page():
 #fresh{width:100%;margin:0 0 8px;background:#f5c518;color:#06142e;border:0;border-radius:8px;padding:8px;font:inherit;font-weight:700;cursor:pointer}#more{width:100%;margin:10px 0;background:#1d2a4d;color:#e8ecf5;border:1px solid #2c3d6b;border-radius:8px;padding:8px;font:inherit;cursor:pointer}.c .ai{display:block;color:#c4b5fd;font-size:12.5px;margin-top:2px}
 </style></head><body>
 <div id="top"><b>مِرصاد</b><span id="sum">…</span><span id="lg">🟢 طبيعي · 🟡 ضمن المهلة · 🔴 تنبيه</span><span id="ld" title="حمل الحاسبة">⚙ …</span><span class="sp"></span>
-<button id="ai" title="حالة الذكاء المحلي (يتنصب وحده). اضغط للتفاصيل">🧠 …</button><button id="tst" title="وضع الاختبار السريع: التنبيه يطلع بعد 10 ثواني بدل المهلة الطويلة، حتى تصير حالات أكثر وتصححها. اضغط للتبديل">…</button><button id="acc" title="نسبة الصح والخطأ من تصحيحك للحالات (✓ / ✗) بآخر 24 ساعة. اضغط للتفاصيل لكل كاميرا ولكل نوع">✓ صح — · ✗ خطأ —</button><a href="/cases/export" download id="ex" title="ملف التصحيحات: كل الحالات وتصحيحك ✓/✗ وأرقام القرار، بدون أي صورة. نزّله وأرسله للتحليل">📤 ملف التصحيحات</a><a href="/diag.txt" target="_blank" id="dg" title="تشخيص: سبب كل فصلة لكل كاميرا. افتحه وانسخ النص وأرسله">🩺</a><button id="rbtn" title="اكتب سؤال عن اللي تشوفه الكاميرا، جوابه نعم أو لا">🧩 اسأل الكاميرا</button><a href="/pick" id="pk">▦ اختيار الكاميرات</a><button id="cb">🔔 التنبيهات<span id="cn" class="cn" hidden></span></button><button id="snd" title="صوت التنبيه">🔈 الصوت</button><button id="fs" title="ملء الشاشة">⛶</button><button id="pw" title="إيقاف المراقبة كلها">⏻</button></div>
+<button id="ai" title="حالة الذكاء المحلي (يتنصب وحده). اضغط للتفاصيل">🧠 …</button><button id="tst" title="وضع الاختبار السريع: التنبيه يطلع بعد 10 ثواني بدل المهلة الطويلة، حتى تصير حالات أكثر وتصححها. اضغط للتبديل">…</button><button id="acc" title="نسبة الصح والخطأ من تصحيحك للحالات (✓ / ✗) بآخر 24 ساعة. اضغط للتفاصيل لكل كاميرا ولكل نوع">✓ صح — · ✗ خطأ —</button><a href="/cases/export" download id="ex" title="ملف التصحيحات: كل الحالات وتصحيحك ✓/✗ وأرقام القرار، بدون أي صورة. نزّله وأرسله للتحليل">📤 ملف التصحيحات</a><a href="/count" target="_blank" id="cnt" title="عدّاد الكراتين: الأسئلة، العدّ اليومي، المقاطع، ودقة العدّ">📦 العدّاد</a><a href="/diag.txt" target="_blank" id="dg" title="تشخيص: سبب كل فصلة لكل كاميرا. افتحه وانسخ النص وأرسله">🩺</a><button id="rbtn" title="اكتب سؤال عن اللي تشوفه الكاميرا، جوابه نعم أو لا">🧩 اسأل الكاميرا</button><a href="/pick" id="pk">▦ اختيار الكاميرات</a><button id="cb">🔔 التنبيهات<span id="cn" class="cn" hidden></span></button><button id="snd" title="صوت التنبيه">🔈 الصوت</button><button id="fs" title="ملء الشاشة">⛶</button><button id="pw" title="إيقاف المراقبة كلها">⏻</button></div>
 <div id="main"><div id="wall"></div><aside id="side"><h2>🔔 تنبيهات كل الكاميرات</h2><div id="ch"></div><div id="cs">…</div></aside></div>
 <div id="pz">⏸ المراقبة ماخذة استراحة وإنت تراجع التنبيهات · ترجع وحدها أول ما تسكّر القائمة</div>
 <div id="vw"><video id="vv" controls muted playsinline loop preload="metadata" hidden></video><img id="vi" alt=""><p id="vt"></p><div class="bt" id="vb"></div></div>
@@ -1588,6 +1591,22 @@ class H(BaseHTTPRequestHandler):
                 num = lambda k: int((q.get(k) or ['0'])[0]) if (q.get(k) or ['0'])[0].isdigit() else 0
                 return self.jsend({'ok': True, 'p': round(p, 4), 'id': vid_log(cam, p, min(120, num('w')), 1 if num('cut') else 0)})
             except Exception as e: return self.jsend({'ok': False, 'error': str(e)[:120]})
+        if route.startswith('count/'):
+            n = int(self.headers.get('Content-Length', 0) or 0)
+            if n > 64 * 1024 or not self.local_host(): self.rfile.read(n); return self.plain(403)
+            try: j = json.loads(self.rfile.read(n).decode('utf-8') or '{}')
+            except Exception: return self.plain(400)
+            if not COUNTER: return self.plain(503, {'error': 'العدّاد ما اشتغل'})
+            try:
+                C, r = COUNTER, route[6:]
+                if r == 'settings': return self.plain(200, {'ok': True, 'settings': C.set(j)})
+                if r == 'answer': return self.plain(200, {'ok': True, 'a': C.q_answer(j)})
+                if r == 'manual': return self.plain(200, {'ok': True, 'r': C.set_manual(j)})
+                if r == 'rollback': return self.plain(200, {'ok': True, 'models': C.rollback(j.get('v', 0))})
+                if r == 'train': return self.plain(200, {'ok': True, 'r': C.maybe_train(force=True)})
+                if r == 'soak': return self.plain(200, {'ok': True, 'soak': C.soak_start(float(j.get('hours', 24)), COUNTER.wall)})
+            except ValueError as e: return self.plain(400, {'error': str(e)})
+            return self.plain(404)
         if route == 'vid/train':   # «درّب هسة» من الجدار
             self.rfile.read(int(self.headers.get('Content-Length', 0) or 0))
             if not self.local_host(): return self.plain(403)
@@ -1775,6 +1794,33 @@ class H(BaseHTTPRequestHandler):
         if 'json' in q: return self.jsend({'ok': True, 'first': cams[0]['id'] if cams else '', 'total': len(cfg['cameras']), 'nvrs': len(cfg['nvrs'])})
         self.head(200, 'text/html; charset=utf-8'); self.wfile.write(setup_page('✅ تم الحفظ. انتظر 10 ثواني ثم افتح «حالة الكاميرات» أو «فتح مِرصاد».'))
 
+    def count_get(self, r, qs):
+        if r in ('', '/'):
+            self.head(200, 'text/html; charset=utf-8'); self.wfile.write(count_page()); return
+        if not COUNTER: return self.plain(503, {'error': 'العدّاد ما اشتغل'})
+        C = COUNTER; arg = lambda k: (qs.get(k) or [''])[0]
+        def send_file(fp, ctype):
+            if not os.path.exists(fp): return self.plain(404)
+            b = open(fp, 'rb').read(); self.send_response(200); self.send_header('Content-Type', ctype); self.send_header('Content-Length', str(len(b)))
+            self.send_header('Cache-Control', 'no-store'); self.end_headers()
+            try: self.wfile.write(b)
+            except OSError: pass
+        if r == 'state.json': return self.plain(200, C.state() | {'cams': [{'id': c['id'], 'name': c.get('name', c['id'])} for c in CFG.get('cameras', [])]})
+        if r == 'live.bmp':   # الصورة الحية للعدّاد (العملية تكتبها بس لما هالصفحة مفتوحة)
+            open(C.p('want_live'), 'w').close(); return send_file(C.p('live.bmp'), 'image/bmp')
+        if r == 'live.json': open(C.p('want_live'), 'w').close(); return self.plain(200, mirsad_count.jread(C.p('live.json'), {}))
+        if r == 'q/next.json': return self.plain(200, C.q_next())
+        if r == 'q/img':
+            q = arg('qid'); return send_file(C.p('review', q + '.jpg'), 'image/jpeg') if re.fullmatch(r'[qa]\d+(_\d+)?', q) else self.plain(404)
+        if r == 'events.json': return self.plain(200, {'events': C.events(arg('day') or None)[-500:]})
+        if r == 'days.json': return self.plain(200, C.days())
+        if r == 'clip':
+            i = arg('id'); return send_file(C.p('clips', i + '.mp4'), 'video/mp4') if re.fullmatch(r'e\d+_\d+', i) else self.plain(404)
+        if r == 'log.txt':
+            b = '\n'.join([l for l in open(os.path.join(HERE, 'mirsad_cams.log'), encoding='utf-8', errors='replace').read().splitlines()][-300:]).encode('utf-8') if os.path.exists(os.path.join(HERE, 'mirsad_cams.log')) else b''
+            self.send_response(200); self.send_header('Content-Type', 'text/plain; charset=utf-8'); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b); return
+        return self.plain(404)
+
     def creds(self):
         cfg = {}
         try: cfg = json.load(open(CFG_PATH, encoding='utf-8-sig'))
@@ -1798,6 +1844,9 @@ class H(BaseHTTPRequestHandler):
         if path == 'store.json':
             if not self.local_host(): return self.plain(403)
             with STORE_CV: return self.plain(200, {'store': 1, 'v': STORE['v'], 'seeded': STORE['seeded'], 'd': dict(STORE['d'])})
+        if path == 'count' or path.startswith('count/'):
+            if not self.local_host(): return self.plain(403)
+            return self.count_get(path[6:], qs)
         if path == 'store/wait':   # انتظار طويل: يرجع فوراً أول ما إطار ثاني يغيّر شي
             if not self.local_host(): return self.plain(403)
             v = (qs.get('v') or ['0'])[0]; v = int(v) if v.isdigit() else 0; src = (qs.get('src') or [''])[0][:40]
@@ -2099,6 +2148,28 @@ def watchdog(port, grace=int(os.environ.get('MIRSAD_WD_GRACE', 200))):
             print('الحارس: جدار الكاميرات مسدود أو واگف، أفتحه من جديد', flush=True)
             WALLHB['t'] = time.time()   # مهلة قبل المحاولة الجاية
             open_wall(port)
+# ----- عدّاد الكراتين (mirsad_count.py): كاميرا وحدة، التحليل بعملية منفصلة على البث الخفيف، ومقاطع بلا إعادة ترميز -----
+COUNTER = None
+def count_cam(cid, stream=2):
+    cam = next((c for c in CFG.get('cameras', []) if c.get('id') == cid), None)
+    if not cam: return None
+    if cam.get('file'):
+        return (cam['file'], cam['file'], True, 'none')
+    try: return (rtsp_url(CFG, cam, stream), rtsp_url(CFG, cam, 1), False, str(CFG.get('hwaccel', 'auto')))
+    except Exception: return None
+def count_start():
+    global COUNTER
+    if not mirsad_count: return
+    try:
+        COUNTER = mirsad_count.Counter(HERE, FFMPEG, BUNDLE, count_cam, cam_log)
+        COUNTER.wall = lambda: {c.id: (round(time.time() - c.t, 1) if c.t else None) for c in list(CAMS.values())}
+    except Exception as e: print('العدّاد ما اشتغل: %s' % e, flush=True)
+def count_page():
+    for fp in [os.path.join(HERE, 'count.html')] + ([os.path.join(BUNDLE, 'count.html')] if BUNDLE else []):
+        if os.path.exists(fp): return open(fp, 'rb').read()
+    return 'count.html ناقص'.encode()
+
+
 def keep_awake():
     if os.name != 'nt': return
     try:
@@ -2109,6 +2180,8 @@ def keep_awake():
 
 def main():
     global CFG_PATH, HERE
+    if '--count-worker' in sys.argv:   # عملية تحليل العدّاد (يشغّلها الجسر نفسه، منفصلة عن البث)
+        mirsad_count.worker_main(sys.argv[sys.argv.index('--count-worker') + 1:]); return
     if BUNDLE: HERE = os.path.dirname(os.path.abspath(sys.executable)); CFG_PATH = os.path.join(HERE, 'cameras.json')
     args = [a for a in sys.argv[1:] if not a.startswith('--')]
     if args: CFG_PATH = os.path.abspath(args[0])
@@ -2130,6 +2203,7 @@ def main():
             threading.Thread(target=S6(('::1', port), H).serve_forever, daemon=True).start()
         except Exception: pass
     store_load(); threading.Thread(target=store_saver, daemon=True).start()
+    count_start()
     keep_awake(); threading.Thread(target=watchdog, args=(port,), daemon=True).start()
     threading.Thread(target=cases_loop, daemon=True).start()   # فهرس الحالات بالخلفية (الطلبات ما تلمس القرص)
     threading.Thread(target=lag_loop, daemon=True).start()

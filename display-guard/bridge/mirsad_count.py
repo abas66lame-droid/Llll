@@ -1,0 +1,734 @@
+# -*- coding: utf-8 -*-
+"""
+عدّاد الكراتين داخل مِرصاد (طلب المستخدم 2026-12-06): كاميرا وحدة گدّام المنتجات (باب زجاجي، الموظف يطلّع الكرتونة).
+- التحليل بعملية منفصلة (‎--count-worker) بأولوية منخفضة، على البث الخفيف (102) بـ 3 إلى 5 صور/ث، ودائماً على أحدث صورة:
+  إذا تأخر التحليل تنرمى الصور القديمة (ماكو طابور ولا تأخير). بث الجدار ما يتلمس أبداً.
+- المقاطع: نسخة من البث الرئيسي بلا إعادة ترميز (‎-c copy) بحلقة مقاطع قصيرة، ومنها مقطع حول كل عدّة.
+- الكاشف: D-FINE (Apache-2.0) المدرَّب على Objects365، الصنف «Storage box»، ملف ONNX مثبّت البصمة (count_ref.json).
+- كل صندوق يتتبّع، وينحسب مرة وحدة لما مركزه يعبر الخط اللي رسمه المستخدم، ويّا الاتجاه.
+- الثقة الوسط ما تنحزر: تنحفظ الصورة وتنسأل للمستخدم («هذي كرتونة؟») بحد يومي، والأهم أولاً.
+- أجوبة المستخدم = بيانات تدريب. كل 200 جواب جديد: طبقة تصحيح (numpy) تنعاد بوقت الفراغ، وتنقارن ويّا القديمة على مجموعة
+  صور ثابتة ما تدرّبت عليها أبداً، وما تتبدّل إلا إذا صارت أدق. كل النسخ تنحفظ ويگدر يرجع لأي وحدة.
+- بدون تعرّف على الوجوه. الحالات المشكوك بيها «تحتاج مراجعة» ويّا الدليل؛ القرار للإنسان.
+"""
+import json, os, sys, time, threading, subprocess, collections, hashlib, math, re
+
+DAY = lambda t: time.strftime('%Y-%m-%d', time.localtime(t))
+NOWIN = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+LOWPRI = 0x00004000 if os.name == 'nt' else 0   # BELOW_NORMAL_PRIORITY_CLASS: التحليل ما ياخذ المعالج من البث
+
+DEFAULTS = {'enabled': False, 'cam': '', 'stream': 2, 'fps': 3, 'line': None, 'in_side': 1, 'hours': '08:00-22:00', 'off_days': [],
+            'keep_days': 30, 'q_per_day': 30, 'retrain_at': 200, 'hi': 0.5, 'lo': 0.25, 'classes': [21], 'threads': 2, 'pre': 8, 'post': 8}
+
+
+# ======================= منطق صافي (ينفحص بلا كاميرا) =======================
+def iou(a, b):
+    ix, iy = max(0.0, min(a[2], b[2]) - max(a[0], b[0])), max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    i = ix * iy; u = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - i
+    return i / u if u > 0 else 0.0
+
+
+def nms(dets, th=0.6):
+    out = []
+    for d in sorted(dets, key=lambda d: -d[4]):
+        if all(iou(d, o) < th for o in out): out.append(d)
+    return out
+
+
+def line_pos(line, p):
+    """(المسافة الموقّعة عن الخط بنسبة طوله، وموقع الإسقاط على القطعة 0..1)"""
+    x1, y1, x2, y2 = line; dx, dy = x2 - x1, y2 - y1; L = math.hypot(dx, dy) or 1e-9
+    return (dx * (p[1] - y1) - dy * (p[0] - x1)) / L, ((p[0] - x1) * dx + (p[1] - y1) * dy) / (L * L)
+
+
+class Track:
+    __slots__ = ('id', 'box', 'vel', 'ps', 'n', 'miss', 'side', 'cross', 't0', 't', 'best', 'done')
+    def __init__(self, tid, d, t):
+        self.id, self.box, self.vel, self.ps, self.n, self.miss = tid, list(d[:4]), [0.0, 0.0], [d[4]], 1, 0
+        self.side, self.cross, self.t0, self.t, self.best, self.done = 0, [], t, t, (d[4], list(d[:4])), False
+    def pred(self):
+        return [self.box[0] + self.vel[0], self.box[1] + self.vel[1], self.box[2] + self.vel[0], self.box[3] + self.vel[1]]
+    def center(self): return ((self.box[0] + self.box[2]) / 2, (self.box[1] + self.box[3]) / 2)
+    def conf(self):
+        """ثقة المسار كله: أعلى ثقة، بس صورة وحدة عالية بين ضعيفات ما تكفي (متوسط أعلى ثلاث)"""
+        s = sorted(self.ps, reverse=True)[:3]; return sum(s) / len(s)
+
+
+class Tracker:
+    """تتبّع بسيط (تطابق تداخل + توقّع الحركة). العبور = مركز الصندوق ينتقل من جهة للجهة الثانية بفرق أكبر من الهامش،
+    وضمن طول الخط. كل عبور ينحسب مرة وحدة؛ رجوع نفس الكرتونة يُحسب عبور معاكس (يعني صافي صفر)."""
+    def __init__(self, line, in_side=1, margin=0.03, max_miss=6, lo=0.25):
+        self.line, self.in_side, self.margin, self.max_miss, self.lo = line, in_side, margin, max_miss, lo
+        self.tracks, self.nid = [], 1
+
+    def update(self, dets, t):
+        """dets = [(x1,y1,x2,y2,p)] بنسب 0..1. يرجّع المسارات اللي خلصت (للحسم) والعبورات الجديدة [(track, dir, t)]"""
+        dets = [d for d in dets if d[4] >= self.lo * 0.6]   # الضعيفة شوية تكمّل مسار موجود بس (فكرة ByteTrack)
+        pairs = []
+        for i, tr in enumerate(self.tracks):
+            pb = tr.pred(); cx, cy = (pb[0] + pb[2]) / 2, (pb[1] + pb[3]) / 2; w = max(0.02, pb[2] - pb[0], pb[3] - pb[1])
+            for j, d in enumerate(dets):
+                o = iou(pb, d); dist = math.hypot((d[0] + d[2]) / 2 - cx, (d[1] + d[3]) / 2 - cy) / w
+                if o > 0.15 or dist < 0.8: pairs.append((o - 0.1 * dist, i, j))
+        used_t, used_d = set(), set()
+        for _, i, j in sorted(pairs, reverse=True):
+            if i in used_t or j in used_d: continue
+            used_t.add(i); used_d.add(j); tr, d = self.tracks[i], dets[j]
+            ocx, ocy = tr.center(); tr.box = list(d[:4]); ncx, ncy = tr.center()
+            tr.vel = [0.5 * tr.vel[0] + 0.5 * (ncx - ocx), 0.5 * tr.vel[1] + 0.5 * (ncy - ocy)]
+            tr.ps.append(d[4]); tr.n += 1; tr.miss = 0; tr.t = t
+            if d[4] > tr.best[0]: tr.best = (d[4], list(d[:4]))
+        for j, d in enumerate(dets):
+            if j not in used_d and d[4] >= self.lo:
+                self.tracks.append(Track(self.nid, d, t)); self.nid += 1
+        crossings = []
+        for i, tr in enumerate(self.tracks):
+            if i not in used_t and tr.t != t: tr.miss += 1
+            if not self.line or tr.miss: continue
+            dist, u = line_pos(self.line, tr.center())
+            if abs(dist) < self.margin or not (-0.05 <= u <= 1.05): continue
+            s = 1 if dist > 0 else -1
+            if tr.side == 0: tr.side = s; continue
+            if s != tr.side:
+                tr.side = s; dr = 'in' if s == self.in_side else 'out'
+                tr.cross.append((dr, t)); crossings.append((tr, dr, t))
+        ended = [tr for tr in self.tracks if tr.miss > self.max_miss]
+        self.tracks = [tr for tr in self.tracks if tr.miss <= self.max_miss]
+        return ended, crossings
+
+
+def in_hours(t, hours, off_days=()):
+    """هل الوقت ضمن الدوام؟ hours مثل «08:00-22:00» (يقبل دوام يعبر نص الليل)، off_days أيام العطلة 0=الاثنين..6=الأحد"""
+    lt = time.localtime(t)
+    if lt.tm_wday in (off_days or ()): return False
+    try:
+        a, b = [int(x[:2]) * 60 + int(x[3:5]) for x in hours.split('-')]
+    except Exception: return True
+    m = lt.tm_hour * 60 + lt.tm_min
+    return a <= m < b if a <= b else (m >= a or m < b)
+
+
+def q_priority(q, asked):
+    """الأهم أولاً: (1) صندوق عبر الخط وثقته وسط = يغيّر العدّ مباشرة، (2) الأقرب لنص المجال (النموذج أكثر حيرة)،
+    (3) مكان جديد ما انسأل عنه (التنويع يعلّم أكثر من تكرار نفس الكرتونة الواگفة)"""
+    u = 1 - abs(q.get('p', 0.4) - 0.375) / 0.375
+    near = max([iou(q['box'], a) for a in asked] or [0])
+    return round((2.0 if q.get('cross') else 0) + u - 0.8 * near, 4)
+
+
+# ----- طبقة التصحيح المتعلَّمة (numpy): تعيد حساب ثقة كل صندوق من خصائصه، تتعلم من «نعم/لا» -----
+def feats(p, box):
+    w, h = max(1e-3, box[2] - box[0]), max(1e-3, box[3] - box[1]); p = min(0.999, max(0.001, p))
+    return [1.0, math.log(p / (1 - p)), math.log(w * h), math.log(w / h), (box[0] + box[2]) / 2, (box[1] + box[3]) / 2]
+
+
+def rescore(m, p, box):
+    if not m: return p
+    z = sum(a * b for a, b in zip(m['w'], feats(p, box)))
+    return 1 / (1 + math.exp(-max(-30, min(30, z))))
+
+
+def fit_logit(X, y, lam=0.05, iters=600, lr=0.5, w0=None):
+    import numpy as np
+    X, y = np.asarray(X, float), np.asarray(y, float); w = np.zeros(X.shape[1]) if w0 is None else np.asarray(w0, float)
+    for _ in range(iters):
+        p = 1 / (1 + np.exp(-np.clip(X @ w, -30, 30))); g = X.T @ (p - y) / len(y) + lam * np.r_[0, w[1:]]
+        w -= lr * g
+    return [float(v) for v in w]
+
+
+def is_test(qid): return int(hashlib.md5(qid.encode()).hexdigest(), 16) % 5 == 0   # كل خامس جواب للمجموعة الثابتة (ما تنتدرّب عليها أبداً)
+
+
+def acc(m, rows):
+    if not rows: return None
+    ok = sum((rescore(m, r['p'], r['box']) >= 0.5) == (r['y'] == 1) for r in rows); return ok / len(rows)
+
+
+# ======================= ملفات وأدوات عملية =======================
+def jread(fp, d=None):
+    try:
+        with open(fp, encoding='utf-8') as f: return json.load(f)
+    except Exception: return d
+
+
+def jwrite(fp, obj):
+    tmp = fp + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f: json.dump(obj, f, ensure_ascii=False)
+    os.replace(tmp, fp)
+
+
+def jl_read(fp):
+    out = []
+    try:
+        with open(fp, encoding='utf-8') as f:
+            for ln in f:
+                try: out.append(json.loads(ln))
+                except Exception: pass
+    except Exception: pass
+    return out
+
+
+def jl_add(fp, obj):
+    with open(fp, 'a', encoding='utf-8') as f: f.write(json.dumps(obj, ensure_ascii=False) + '\n')
+
+
+def bmp_encode(rgb):
+    h, w, _ = rgb.shape; row = (w * 3 + 3) & ~3; import numpy as np
+    buf = np.zeros((h, row), np.uint8); buf[:, :w * 3] = rgb[::-1, :, ::-1].reshape(h, w * 3)
+    import struct
+    hdr = b'BM' + struct.pack('<IHHI', 54 + row * h, 0, 0, 54) + struct.pack('<IiiHHIIiiII', 40, w, h, 1, 24, 0, row * h, 2835, 2835, 0, 0)
+    return hdr + buf.tobytes()
+
+
+def bmp_decode(b):
+    import numpy as np, struct
+    off = struct.unpack_from('<I', b, 10)[0]; w, h = struct.unpack_from('<ii', b, 18); bpp = struct.unpack_from('<H', b, 28)[0]
+    if bpp != 24: raise ValueError('bmp %d bit' % bpp)
+    row = (w * 3 + 3) & ~3; a = np.frombuffer(b, np.uint8, row * abs(h), off).reshape(abs(h), row)[:, :w * 3].reshape(abs(h), w, 3)
+    return (a[::-1] if h > 0 else a)[:, :, ::-1]
+
+
+def read_bmps(stream):
+    """صور BMP متتالية من أنبوب ffmpeg (الحجم مكتوب برأس كل صورة: ما نحتاج نعرف أبعاد البث مسبقاً)"""
+    import struct
+    while True:
+        h = stream.read(14)
+        if len(h) < 14 or h[:2] != b'BM': return
+        n = struct.unpack_from('<I', h, 2)[0] - 14; body = b''
+        while len(body) < n:
+            c = stream.read(n - len(body))
+            if not c: return
+            body += c
+        yield h + body
+
+
+def proc_usage(p):
+    """(ثواني المعالج، الذاكرة MB) لعملية (Popen) أو لهذه العملية (None)"""
+    if os.name == 'nt':
+        import ctypes; from ctypes import wintypes
+        k = ctypes.windll.kernel32; hnd = k.GetCurrentProcess() if p is None else wintypes.HANDLE(int(p._handle))
+        c, e, kt, ut = (wintypes.FILETIME() for _ in range(4))
+        cpu = None
+        if k.GetProcessTimes(hnd, ctypes.byref(c), ctypes.byref(e), ctypes.byref(kt), ctypes.byref(ut)):
+            ft = lambda x: ((x.dwHighDateTime << 32) | x.dwLowDateTime) / 1e7; cpu = ft(kt) + ft(ut)
+        class PMC(ctypes.Structure):
+            _fields_ = [('cb', wintypes.DWORD), ('PageFaultCount', wintypes.DWORD)] + [(n, ctypes.c_size_t) for n in (
+                'PeakWorkingSetSize', 'WorkingSetSize', 'QuotaPeakPagedPoolUsage', 'QuotaPagedPoolUsage', 'QuotaPeakNonPagedPoolUsage',
+                'QuotaNonPagedPoolUsage', 'PagefileUsage', 'PeakPagefileUsage')]
+        m = PMC(); m.cb = ctypes.sizeof(PMC); mem = None
+        try:
+            if ctypes.windll.psapi.GetProcessMemoryInfo(hnd, ctypes.byref(m), m.cb): mem = m.WorkingSetSize / 1048576
+        except Exception: pass
+        return cpu, mem
+    pid = os.getpid() if p is None else p.pid
+    try:
+        v = open('/proc/%d/stat' % pid).read().rsplit(')', 1)[1].split(); hz = os.sysconf('SC_CLK_TCK')
+        rss = int(open('/proc/%d/statm' % pid).read().split()[1]) * os.sysconf('SC_PAGE_SIZE') / 1048576
+        return (int(v[11]) + int(v[12])) / hz, rss
+    except Exception: return None, None
+
+
+class Usage:
+    """نسبة المعالج (من كل الأنوية) والذاكرة لعملية، تنقاس بين نداء والثاني"""
+    def __init__(self): self.last = None
+    def __call__(self, p):
+        cpu, mem = proc_usage(p); now = time.time(); pct = None
+        if cpu is not None and self.last and now > self.last[0]: pct = round(100 * (cpu - self.last[1]) / (now - self.last[0]) / (os.cpu_count() or 1), 1)
+        if cpu is not None: self.last = (now, cpu)
+        return pct, None if mem is None else round(mem)
+
+
+# ======================= الكاشف =======================
+class Detector:
+    def __init__(self, path, classes=(21,), threads=2, size=640):
+        import onnxruntime as ort, numpy as np
+        so = ort.SessionOptions(); so.intra_op_num_threads = max(1, int(threads)); so.inter_op_num_threads = 1
+        self.s = ort.InferenceSession(path, so, providers=['CPUExecutionProvider']); self.np, self.size, self.cls = np, size, list(classes)
+        self.inp = self.s.get_inputs()[0].name
+
+    def __call__(self, rgb):
+        np = self.np; h, w, _ = rgb.shape; S = self.size
+        ys, xs = (np.arange(S) * h // S), (np.arange(S) * w // S)
+        x = rgb[ys][:, xs].astype(np.float32).transpose(2, 0, 1)[None] / 255.0
+        lg, bx = self.s.run(None, {self.inp: x}); p = 1 / (1 + np.exp(-lg[0][:, self.cls].max(1))); b = bx[0]
+        out = []
+        for i in np.nonzero(p > 0.12)[0]:
+            cx, cy, bw, bh = [float(v) for v in b[i]]
+            out.append((max(0, cx - bw / 2), max(0, cy - bh / 2), min(1, cx + bw / 2), min(1, cy + bh / 2), float(p[i])))
+        return nms(out)
+
+
+class FakeDetector:
+    """للاختبارات فقط (MIRSAD_COUNT_FAKE=1): «الكرتونة» مستطيل برتقالي، وثقته = القناة الزرقاء ÷ 100"""
+    def __init__(self, *a, **k): import numpy as np; self.np = np
+    def __call__(self, rgb):
+        np = self.np; h, w, _ = rgb.shape; g = 8
+        r, gg, b = [rgb[::g, ::g, i].astype(int) for i in range(3)]
+        m = (r > 170) & (gg > 70) & (gg < 170) & (b < 120); H, W = m.shape; seen = np.zeros_like(m); out = []
+        for y0 in range(H):
+            for x0 in range(W):
+                if not m[y0, x0] or seen[y0, x0]: continue
+                st, pts = [(y0, x0)], []; seen[y0, x0] = True
+                while st:
+                    y, x = st.pop(); pts.append((y, x))
+                    for yy, xx in ((y + 1, x), (y - 1, x), (y, x + 1), (y, x - 1)):
+                        if 0 <= yy < H and 0 <= xx < W and m[yy, xx] and not seen[yy, xx]: seen[yy, xx] = True; st.append((yy, xx))
+                if len(pts) < 6: continue
+                yy, xx = zip(*pts); bb = float(np.mean([b[y, x] for y, x in pts]))
+                out.append((min(xx) / W, min(yy) / H, (max(xx) + 1) / W, (max(yy) + 1) / H, max(0.01, min(0.99, bb / 100))))
+        return out
+
+
+# ======================= عملية التحليل (--count-worker) =======================
+def say(obj):
+    try: sys.stdout.write(json.dumps(obj) + '\n'); sys.stdout.flush()   # ASCII فقط: أنبوب ويندوز ما يتحمل العربي بكل الترميزات
+    except Exception: os._exit(3)   # الجسر سكّر الأنبوب: نطلع حتى ما نبقى يتامى
+
+
+def worker_main(argv):
+    """argv = [ملف الإعداد]. الإعداد يكتبه الجسر: src، ffmpeg، model، dir، وإعدادات العدّ."""
+    import numpy as np
+    W = json.loads(sys.stdin.readline()) if not argv or argv[0] == '-' else jread(argv[0], {}); S = {**DEFAULTS, **W.get('settings', {})}; D = W['dir']; FF = W['ffmpeg']
+    os.makedirs(os.path.join(D, 'review'), exist_ok=True)
+    det = (FakeDetector if os.environ.get('MIRSAD_COUNT_FAKE') else Detector)(W.get('model'), S['classes'], S['threads'])
+    fps = max(1, min(6, int(S['fps']))); slot = {'f': None, 't': 0.0, 'n': 0, 'seq': 0}; cv = threading.Condition()
+    st = {'reconnects': 0, 'freezes': 0, 'dropped': 0, 'in': collections.deque(maxlen=60), 'an': collections.deque(maxlen=60), 'err': '', 'ffproc': None, 'up': False, 'w': 0, 'h': 0}
+
+    def cmd():
+        src = W['src']; hw = W.get('hwaccel', 'auto')
+        inp = (['-re', '-stream_loop', '-1', '-i', src] if W.get('is_file') else [*(['-hwaccel', hw] if hw != 'none' else []), '-rtsp_transport', 'tcp', '-timeout', '10000000', '-i', src])
+        return [FF, '-nostdin', '-loglevel', 'error', *inp, '-an', '-vf', "fps=%d,scale='min(640,iw)':-2" % fps, '-c:v', 'bmp', '-f', 'image2pipe', '-']
+
+    def reader():
+        while True:
+            t_run = time.time(); err = collections.deque(maxlen=8)
+            try:
+                p = st['ffproc'] = subprocess.Popen(cmd(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NOWIN | LOWPRI)
+                threading.Thread(target=lambda: [err.append(l[:200]) for l in iter(p.stderr.readline, b'')], daemon=True).start()
+                for b in read_bmps(p.stdout):
+                    with cv:
+                        if slot['f'] is not None and slot['seq'] != slot.get('used'): st['dropped'] += 1   # التحليل ما لحّگ: الأقدم ينرمى
+                        slot['f'], slot['t'] = b, time.time(); slot['seq'] += 1; st['in'].append(slot['t']); st['up'] = True; cv.notify_all()
+                p.kill(); p.wait(5)
+            except Exception as e: err.append(str(e).encode())
+            st['up'] = False; st['reconnects'] += 1; st['err'] = (b''.join(err).decode('utf-8', 'replace').strip().splitlines() or ['انقطع'])[-1][:160]
+            say({'log': 'البث الخفيف انقطع بعد %d ث — %s — يعيد الاتصال بعد 3 ث' % (time.time() - t_run, st['err'])}); time.sleep(3)
+
+    def freezer():   # بث حي بلا صور 20 ث = متجمّد: نقتل ffmpeg بس (القارئ يعيد الاتصال وحده)
+        while True:
+            time.sleep(2)
+            p = st['ffproc']
+            if p and p.poll() is None and time.time() - max(slot['t'], getattr(p, '_t0', 0) or 0) > 20:
+                if not getattr(p, '_t0', 0): p._t0 = time.time(); continue
+                st['freezes'] += 1; say({'log': 'البث الخفيف متجمّد 20 ث، أعيد تشغيله'})
+                try: p.kill()
+                except Exception: pass
+
+    threading.Thread(target=reader, daemon=True).start(); threading.Thread(target=freezer, daemon=True).start()
+    tr = Tracker(S.get('line'), int(S.get('in_side') or 1), lo=float(S['lo'])); hi, lo = float(S['hi']), float(S['lo'])
+    model, mt = None, 0; mfile = os.path.join(D, 'models', 'current.json'); live_flag = os.path.join(D, 'want_live')
+    me, ffu, last_hb, last_live, delays, det_ms = Usage(), Usage(), 0.0, 0.0, collections.deque(maxlen=40), collections.deque(maxlen=20)
+    recent_q, last_q, saveq = collections.deque(maxlen=200), 0.0, []
+    seq_seen = 0
+
+    def save_q(rgb, q):
+        try:
+            jp = os.path.join(D, 'review', q['qid'] + '.jpg')
+            subprocess.run([FF, '-nostdin', '-loglevel', 'error', '-y', '-f', 'image2pipe', '-c:v', 'bmp', '-i', '-', '-q:v', '3', jp], input=bmp_encode(rgb), timeout=20, creationflags=NOWIN)
+            if os.path.exists(jp): say({'q': q})
+        except Exception as e: say({'log': 'ما انحفظت صورة السؤال: %s' % e})
+
+    while True:
+        with cv:
+            cv.wait_for(lambda: slot['seq'] != seq_seen, timeout=1.0)
+            b, ft, seq = slot['f'], slot['t'], slot['seq']; slot['used'] = seq
+        now = time.time()
+        if seq != seq_seen and b is not None:
+            seq_seen = seq
+            try:
+                rgb = bmp_decode(b); st['h'], st['w'] = rgb.shape[:2]
+                try:   # طبقة التصحيح الحالية (تتبدّل وحدها لما الجسر يعتمد نسخة جديدة أو يرجع لقديمة)
+                    m2 = os.path.getmtime(mfile)
+                    if m2 != mt: mt = m2; cur = jread(mfile, {}); model = jread(os.path.join(D, 'models', 'rescore_v%d.json' % cur['rescore'])) if cur.get('rescore') else None
+                except OSError: model = None
+                t0 = time.time(); raw = det(rgb); det_ms.append(1000 * (time.time() - t0))
+                dets = [(d[0], d[1], d[2], d[3], rescore(model, d[4], d)) for d in raw]
+                ended, crossings = tr.update(dets, ft)
+                # عبور ثقته مو عالية: سؤال للمستخدم (الأهم، لأنه يغيّر العدّ)، والعدّة تنتظر جوابه. البقية: وحدة كل 10 ث بالأكثر وما نكرر نفس المكان
+                for trk, dr, t in crossings:
+                    qid = 'q%d_%d' % (int(t * 1000), trk.id) if trk.conf() < hi else None
+                    say({'cross': {'track': trk.id, 'dir': dr, 't': round(t, 2), 'p': round(trk.conf(), 3), 'box': [round(v, 4) for v in trk.box], 'qid': qid}})
+                    if qid:
+                        q = {'qid': qid, 't': round(t, 2), 'box': [round(v, 4) for v in trk.best[1]], 'p': round(trk.conf(), 3), 'raw': None, 'cross': dr, 'track': trk.id}
+                        recent_q.append((now, q['box'])); threading.Thread(target=save_q, args=(rgb, q), daemon=True).start()
+                if now - last_q > 10:
+                    for d, rd in zip(dets, raw):
+                        if lo <= d[4] < hi and all(iou(d, bx) < 0.5 for tq, bx in recent_q if now - tq < 3600):
+                            q = {'qid': 'q%d_%d' % (int(now * 1000), len(recent_q)), 't': round(ft, 2), 'box': [round(v, 4) for v in d[:4]], 'p': round(d[4], 3), 'raw': round(rd[4], 3)}
+                            recent_q.append((now, q['box'])); last_q = now; threading.Thread(target=save_q, args=(rgb, q), daemon=True).start(); break
+                for trk in ended:
+                    if trk.cross: say({'end': {'track': trk.id, 'p': round(trk.conf(), 3)}})
+                st['an'].append(time.time()); delays.append(time.time() - ft)
+                if os.path.exists(live_flag) and now - os.path.getmtime(live_flag) < 10 and now - last_live > 1:
+                    last_live = now; tmp = os.path.join(D, 'live.bmp.tmp'); open(tmp, 'wb').write(b); os.replace(tmp, os.path.join(D, 'live.bmp'))
+                    jwrite(os.path.join(D, 'live.json'), {'t': ft, 'dets': [[round(v, 4) for v in d] for d in dets], 'tracks': [[t2.id] + [round(v, 4) for v in t2.box] for t2 in tr.tracks]})
+            except Exception as e:
+                say({'log': 'خطأ بالتحليل: %s' % str(e)[:160]}); time.sleep(0.5)
+        if now - last_hb >= 1:
+            last_hb = now; rate = lambda q: round((len(q) - 1) / (q[-1] - q[0]), 1) if len(q) > 2 and q[-1] > q[0] else 0
+            c1, m1 = me(None); c2, m2 = ffu(st['ffproc']) if st['ffproc'] else (None, None)
+            say({'hb': {'t': round(now, 2), 'up': st['up'], 'in_fps': rate(st['in']), 'an_fps': rate(st['an']), 'delay': round(max(delays), 2) if delays else None,
+                        'delay_avg': round(sum(delays) / len(delays), 2) if delays else None, 'det_ms': round(sum(det_ms) / len(det_ms)) if det_ms else None,
+                        'dropped': st['dropped'], 'reconnects': st['reconnects'], 'freezes': st['freezes'], 'err': st['err'], 'size': [st['w'], st['h']],
+                        'cpu': c1, 'mem': m1, 'ff_cpu': c2, 'ff_mem': m2, 'tracks': len(tr.tracks)}})
+
+
+# ======================= داخل الجسر: المشرف، المقاطع، الأسئلة، التقارير، التعلّم =======================
+class Counter:
+    def __init__(self, here, ffmpeg, bundle, cam_cfg, log):
+        """cam_cfg(cam_id) -> (src_sub, src_main, is_file, hwaccel) أو None. log(msg) يكتب بسجل البث."""
+        self.D = os.path.join(here, 'count'); self.FF, self.bundle, self.cam_cfg, self.log = ffmpeg, bundle, cam_cfg, log
+        for d in ('review', 'clips', 'ring', 'models'): os.makedirs(os.path.join(self.D, d), exist_ok=True)
+        self.here = here; self.lock = threading.RLock(); self.S = {**DEFAULTS, **(jread(self.p('settings.json'), {}) or {})}
+        self.hb, self.wp, self.rec, self.gen = {}, None, None, 0
+        self.sup = {'worker_restarts': 0, 'rec_restarts': 0, 'clips_failed': 0, 'last_hb': 0.0, 'started': time.time()}
+        self.pending = {}   # track -> عبورات تنتظر نهاية المسار (حتى نعرف ثقته الكاملة)
+        self.clipq = collections.deque(); self.ru = Usage(); self.wu = Usage()
+        self.soak = jread(self.p('soak.json'), None)
+        for fn in (self.supervise, self.recorder, self.clipper, self.housekeep, self.soak_loop): threading.Thread(target=fn, daemon=True).start()
+
+    def p(self, *a): return os.path.join(self.D, *a)
+
+    # ---------- الإعداد ----------
+    def model_path(self):
+        for fp in [os.path.join(self.here, 'count_model.onnx')] + ([os.path.join(self.bundle, 'count_model.onnx')] if self.bundle else []):
+            if os.path.exists(fp): return fp
+        return None
+
+    def set(self, upd):
+        ok = {k: v for k, v in (upd or {}).items() if k in DEFAULTS}
+        if 'line' in ok and ok['line'] is not None:
+            l = [float(v) for v in ok['line']][:4]
+            if len(l) != 4 or not all(0 <= v <= 1 for v in l) or math.hypot(l[2] - l[0], l[3] - l[1]) < 0.03: raise ValueError('الخط غير صالح')
+            ok['line'] = l
+        if 'in_side' in ok: ok['in_side'] = 1 if int(ok['in_side']) >= 0 else -1
+        if 'fps' in ok: ok['fps'] = max(3, min(5, int(ok['fps'])))
+        if 'q_per_day' in ok: ok['q_per_day'] = max(1, min(200, int(ok['q_per_day'])))
+        if 'retrain_at' in ok: ok['retrain_at'] = max(20, min(5000, int(ok['retrain_at'])))
+        if 'hours' in ok and not re.fullmatch(r'\d\d:\d\d-\d\d:\d\d', str(ok['hours'])): raise ValueError('أوقات الدوام مثل 08:00-22:00')
+        with self.lock:
+            old = dict(self.S); self.S.update(ok); jwrite(self.p('settings.json'), self.S)
+        if any(old.get(k) != self.S.get(k) for k in ('enabled', 'cam', 'stream', 'fps', 'line', 'in_side', 'hi', 'lo', 'classes', 'threads')): self.restart('settings')
+        return self.S
+
+    def restart(self, why):
+        self.gen += 1
+        for pr in (self.wp, self.rec):
+            try: pr and pr.kill()
+            except Exception: pass
+
+    def active(self):
+        return bool(self.S.get('enabled') and self.S.get('cam') and self.cam_cfg(self.S['cam'], int(self.S.get('stream') or 2)))
+
+    # ---------- مشرف عملية التحليل (المراقب: إذا علّگت أو سكتت 20 ث نعيد تشغيلها هي بس) ----------
+    def supervise(self):
+        while True:
+            if not self.active(): self.hb = {}; time.sleep(2); continue
+            cc = self.cam_cfg(self.S['cam'], int(self.S.get('stream') or 2)); g = self.gen; mp = self.model_path()
+            if not mp and not os.environ.get('MIRSAD_COUNT_FAKE'): self.hb = {'err': 'ملف نموذج الكراتين (count_model.onnx) ناقص'}; time.sleep(10); continue
+            # الإعداد (بيه رابط البث بكلمة سر جهاز التسجيل) ينطي للعملية من الأنبوب، ما ينكتب بملف
+            wcfg = json.dumps({'src': cc[0], 'is_file': cc[2], 'hwaccel': cc[3], 'ffmpeg': self.FF, 'model': mp, 'dir': self.D, 'settings': self.S}) + '\n'
+            args = [sys.executable, '--count-worker', '-'] if self.bundle else [sys.executable, os.path.abspath(__file__), '--count-worker', '-']
+            t0 = time.time()
+            try:
+                p = self.wp = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NOWIN | LOWPRI)
+                p.stdin.write(wcfg.encode()); p.stdin.close()
+            except Exception as e:
+                self.hb = {'err': str(e)[:160]}; time.sleep(5); continue
+            last = [time.time()]; errs = collections.deque(maxlen=10)
+            threading.Thread(target=lambda: [errs.append(l[:200]) for l in iter(p.stderr.readline, b'')], daemon=True).start()
+            def wd():
+                while p.poll() is None:
+                    time.sleep(2)
+                    if time.time() - last[0] > 20 or g != self.gen:
+                        if g == self.gen: self.log('[عدّاد] التحليل علّگ (ساكت 20 ث)، أعيد تشغيله هو بس')
+                        try: p.kill()
+                        except Exception: pass
+            threading.Thread(target=wd, daemon=True).start()
+            for ln in iter(p.stdout.readline, b''):
+                last[0] = time.time()
+                try: m = json.loads(ln)
+                except Exception: continue
+                try: self.on_msg(m)
+                except Exception as e: self.log('[عدّاد] %s' % e)
+            p.wait()
+            if g != self.gen: continue
+            self.sup['worker_restarts'] += 1; e = b''.join(errs).decode('utf-8', 'replace').strip().splitlines()
+            self.log('[عدّاد] عملية التحليل طلعت بعد %d ث%s — تنعاد بعد 3 ث' % (time.time() - t0, (' — ' + e[-1][:160]) if e else ''))
+            self.soak_note('worker_restarts'); time.sleep(3)
+
+    def on_msg(self, m):
+        if 'hb' in m:
+            h = m['hb']; cpu, mem = self.wu(self.wp); h['cpu'], h['mem'] = cpu if cpu is not None else h.get('cpu'), mem if mem is not None else h.get('mem')
+            old = self.hb; self.hb = h; self.sup['last_hb'] = time.time()
+            for k in ('reconnects', 'freezes'):
+                if h.get(k, 0) > (old.get(k, 0) or 0) and old: self.soak_note(k)
+            self.soak_sample(h)
+        elif 'log' in m: self.log('[عدّاد] ' + m['log'])
+        elif 'cross' in m:
+            c = m['cross']; self.pending.setdefault(c['track'], []).append(c)
+            threading.Timer(6.0, self.settle, args=(c['track'], None)).start()   # مسار طويل: ما ننتظر نهايته أكثر من 6 ث
+        elif 'end' in m: self.settle(m['end']['track'], m['end']['p'])
+        elif 'q' in m: self.q_add(m['q'])
+
+    def settle(self, track, p_end):
+        """الحسم: ثقة عالية = عدّة مؤكدة. وسط = «تنتظر جوابك» (ما ننحزر). واطئة = ما تنحسب."""
+        with self.lock: L = self.pending.pop(track, None)
+        if not L: return
+        hi, lo = float(self.S['hi']), float(self.S['lo'])
+        for c in L:
+            p = max(c['p'], p_end or 0); st = 'ok' if p >= hi else 'ask' if p >= lo else 'low'   # «low» ما تنحسب ولا تنعرض، بس إذا جاوبت سؤالها «نعم» تنحسب
+            ev = {'id': 'e%d_%d' % (int(c['t'] * 1000), track), 't': c['t'], 'cam': self.S['cam'], 'dir': c['dir'], 'p': round(p, 3), 'status': st, 'box': c['box'],
+                  'outside': not in_hours(c['t'], self.S['hours'], self.S['off_days'])}
+            if c.get('qid'): ev['qid'] = c['qid']
+            jl_add(self.p('events.jsonl'), ev)
+            if st != 'low': self.clipq.append(ev)
+
+    # ---------- المقاطع: نسخة من البث الرئيسي بلا إعادة ترميز ----------
+    def recorder(self):
+        while True:
+            if not self.active(): time.sleep(2); continue
+            cc = self.cam_cfg(self.S['cam'], int(self.S.get('stream') or 2)); g = self.gen; rd = self.p('ring')
+            for f in os.listdir(rd):
+                try: os.remove(os.path.join(rd, f))
+                except OSError: pass
+            inp = ['-re', '-stream_loop', '-1', '-i', cc[1]] if cc[2] else ['-rtsp_transport', 'tcp', '-timeout', '10000000', '-i', cc[1]]
+            args = [self.FF, '-nostdin', '-loglevel', 'error', *inp, '-map', '0:v:0', '-c', 'copy', '-f', 'segment', '-segment_time', '2', '-segment_wrap', '60',
+                    '-reset_timestamps', '1', '-segment_format', 'mpegts', os.path.join(rd, 's%02d.ts')]
+            t0 = time.time()
+            try: p = self.rec = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, creationflags=NOWIN)
+            except Exception as e: self.log('[عدّاد] المسجّل ما اشتغل: %s' % e); time.sleep(5); continue
+            errs = collections.deque(maxlen=6)
+            threading.Thread(target=lambda: [errs.append(l[:200]) for l in iter(p.stderr.readline, b'')], daemon=True).start()
+            while p.poll() is None:   # المراقب: ماكو مقطع جديد 30 ث = المسجّل علّگ
+                time.sleep(3)
+                if g != self.gen: p.kill(); break
+                newest = max([os.path.getmtime(os.path.join(rd, f)) for f in os.listdir(rd) if f.endswith('.ts')] or [t0])
+                if time.time() - newest > 30:
+                    self.log('[عدّاد] تسجيل المقاطع متجمّد 30 ث، أعيد تشغيله'); p.kill(); break
+            p.wait()
+            if g == self.gen:
+                self.sup['rec_restarts'] += 1; self.soak_note('rec_restarts')
+                e = b''.join(errs).decode('utf-8', 'replace').strip().splitlines()
+                self.log('[عدّاد] تسجيل المقاطع وقف بعد %d ث%s — يرجع بعد 3 ث' % (time.time() - t0, (' — ' + e[-1][:160]) if e else ''))
+                time.sleep(3)
+
+    def clipper(self):
+        while True:
+            if not self.clipq: time.sleep(1); continue
+            ev = self.clipq[0]; post, pre = int(self.S['post']), int(self.S['pre'])
+            if time.time() < ev['t'] + post + 4: time.sleep(0.5); continue
+            self.clipq.popleft()
+            try:
+                rd = self.p('ring'); segs = sorted(((os.path.getmtime(os.path.join(rd, f)), f) for f in os.listdir(rd) if f.endswith('.ts')))
+                segs = segs[:-1]   # الأحدث بعده ينكتب
+                use = [f for mt, f in segs if ev['t'] - pre <= mt <= ev['t'] + post + 6]
+                out = self.p('clips', ev['id'] + '.mp4')
+                if not use: raise RuntimeError('ماكو مقاطع بالحلقة')
+                r = subprocess.run([self.FF, '-nostdin', '-loglevel', 'error', '-y', '-i', 'concat:' + '|'.join(os.path.join(rd, f) for f in use), '-c', 'copy', '-movflags', '+faststart', out],
+                                   capture_output=True, timeout=60, creationflags=NOWIN)
+                if r.returncode or not os.path.exists(out): raise RuntimeError(r.stderr.decode('utf-8', 'replace')[-160:])
+            except Exception as e:
+                self.sup['clips_failed'] += 1; self.log('[عدّاد] ما انسوى مقطع العدّة %s: %s' % (ev['id'], e))
+
+    # ---------- الأسئلة ----------
+    def q_add(self, q):
+        q['state'] = 'new'; q['cam'] = self.S['cam']; jl_add(self.p('questions.jsonl'), q)
+
+    def q_all(self):
+        Q, A = {}, {}
+        for q in jl_read(self.p('questions.jsonl')): Q[q['qid']] = q
+        for a in jl_read(self.p('answers.jsonl')): A[a['qid']] = a
+        return Q, A
+
+    def q_next(self):
+        Q, A = self.q_all(); today = DAY(time.time())
+        done_today = sum(1 for a in A.values() if a.get('day') == today and a.get('kind') != 'add_live')
+        left = max(0, int(self.S['q_per_day']) - done_today)
+        open_ = [q for q in Q.values() if q['qid'] not in A and os.path.exists(self.p('review', q['qid'] + '.jpg'))]
+        if not left or not open_: return {'q': None, 'left': left, 'open': len(open_), 'answered': len(A)}
+        asked = [a['box'] for a in A.values() if a.get('box')]
+        q = max(open_, key=lambda q: (q_priority(q, asked), q['t']))
+        return {'q': q, 'left': left, 'open': len(open_), 'answered': len(A)}
+
+    def q_answer(self, j):
+        Q, A = self.q_all(); qid = str(j.get('qid', '')); ans = j.get('ans')
+        if ans == 'add_live':   # «أضف كرتونة فاتته» على الصورة الحية هسة
+            src = self.p('live.bmp')
+            if not os.path.exists(src): raise ValueError('ماكو صورة حية')
+            qid = 'a%d' % int(time.time() * 1000); jp = self.p('review', qid + '.jpg')
+            subprocess.run([self.FF, '-nostdin', '-loglevel', 'error', '-y', '-i', src, '-q:v', '3', jp], timeout=20, creationflags=NOWIN)
+            q = {'qid': qid, 't': time.time(), 'box': None, 'p': None, 'cam': self.S['cam'], 'state': 'live'}; jl_add(self.p('questions.jsonl'), q)
+        else:
+            q = Q.get(qid)
+            if not q or ans not in ('yes', 'no', 'adj', 'add', 'skip'): raise ValueError('سؤال غير معروف')
+        boxes = [[round(min(1, max(0, float(v))), 4) for v in b][:4] for b in (j.get('boxes') or [])][:20]
+        a = {'qid': qid, 'ans': ans, 'kind': ans, 'day': DAY(time.time()), 't': time.time(), 'p': q.get('p'), 'box': q.get('box'), 'boxes': boxes, 'test': is_test(qid)}
+        jl_add(self.p('answers.jsonl'), a)
+        if q.get('cross') or qid.startswith('q'):   # عدّة «تنتظر جوابك» تنحسم بالجواب
+            for ev in self.events():
+                if ev.get('qid') == qid and ev['status'] in ('ask', 'low', 'no', 'ok'):
+                    nst = 'ok' if ans in ('yes', 'adj') else 'no' if ans == 'no' else ev['status']
+                    jl_add(self.p('event_fix.jsonl'), {'id': ev['id'], 'status': nst, 't': time.time()})
+                    if nst == 'ok' and not ev.get('clip') and time.time() - ev['t'] < 60: self.clipq.append(ev)   # الحلقة بعدها بيها المقطع
+        threading.Thread(target=self.maybe_train, daemon=True).start()
+        return a
+
+    # ---------- العدّات والتقارير ----------
+    def events(self, day=None):
+        fix = {f['id']: f['status'] for f in jl_read(self.p('event_fix.jsonl'))}; out = []
+        for e in jl_read(self.p('events.jsonl')):
+            if day and DAY(e['t']) != day: continue
+            if e['id'] in fix: e['status'] = fix[e['id']]
+            e['clip'] = os.path.exists(self.p('clips', e['id'] + '.mp4')); out.append(e)
+        return out
+
+    def manual(self): return jread(self.p('manual.json'), {}) or {}
+
+    def set_manual(self, j):
+        day = str(j.get('day', ''))
+        if not re.fullmatch(r'\d{4}-\d\d-\d\d', day): raise ValueError('اليوم غير صالح')
+        M = self.manual(); r = M.get(day, {})
+        for k in ('real_in', 'real_out', 'rec_in', 'rec_out'):
+            if k in j: r[k] = None if j[k] in (None, '') else max(0, int(j[k]))
+        M[day] = r; jwrite(self.p('manual.json'), M); return r
+
+    def day_report(self, day):
+        E = self.events(day); M = self.manual().get(day, {})
+        n = lambda d, s='ok': sum(1 for e in E if e['dir'] == d and e['status'] == s)
+        r = {'day': day, 'in': n('in'), 'out': n('out'), 'ask_in': n('in', 'ask'), 'ask_out': n('out', 'ask'), 'outside': [e['id'] for e in E if e.get('outside') and e['status'] != 'no'], **M}
+        flags = []
+        for d in ('in', 'out'):
+            if M.get('rec_' + d) is not None and M['rec_' + d] != r[d]: flags.append('%s: النظام %d والسجلات %d (الفرق %+d)' % ('دخل' if d == 'in' else 'طلع', r[d], M['rec_' + d], r[d] - M['rec_' + d]))
+        if r['outside']: flags.append('%d حركة برّه الدوام' % len(r['outside']))
+        if r['ask_in'] + r['ask_out']: flags.append('%d عدّة تنتظر جوابك' % (r['ask_in'] + r['ask_out']))
+        r['flags'] = flags
+        if M.get('real_in') is not None or M.get('real_out') is not None:
+            ri, ro = M.get('real_in') or 0, M.get('real_out') or 0
+            r['err'] = round(100 * (abs(r['in'] - ri) * (M.get('real_in') is not None) + abs(r['out'] - ro) * (M.get('real_out') is not None)) / max(1, ri + ro), 1)
+        return r
+
+    def days(self, n=60):
+        ds = sorted({DAY(e['t']) for e in jl_read(self.p('events.jsonl'))} | set(self.manual()) | {DAY(time.time())}, reverse=True)[:n]
+        R = [self.day_report(d) for d in ds]; W = {}
+        for r in R:
+            if 'err' not in r: continue
+            k = time.strftime('%G-W%V', time.strptime(r['day'], '%Y-%m-%d')); a = W.setdefault(k, {'week': k, 'diff': 0, 'real': 0, 'days': 0})
+            a['diff'] += abs(r['in'] - (r.get('real_in') or 0)) * (r.get('real_in') is not None) + abs(r['out'] - (r.get('real_out') or 0)) * (r.get('real_out') is not None)
+            a['real'] += (r.get('real_in') or 0) + (r.get('real_out') or 0); a['days'] += 1
+        weeks = sorted(({**a, 'err': round(100 * a['diff'] / max(1, a['real']), 1), 'acc': round(100 - 100 * a['diff'] / max(1, a['real']), 1)} for a in W.values()), key=lambda a: a['week'])
+        return {'days': R, 'weeks': weeks}
+
+    # ---------- التعلّم ----------
+    def models(self):
+        cur = jread(self.p('models', 'current.json'), {}) or {}; V = []
+        for f in sorted(os.listdir(self.p('models'))):
+            mm = re.fullmatch(r'rescore_v(\d+)\.json', f)
+            if mm: v = jread(self.p('models', f), {}) or {}; V.append({k: v.get(k) for k in ('v', 't', 'n_train', 'n_test', 'acc_new', 'acc_old', 'accepted', 'why')})
+        return {'current': cur.get('rescore', 0), 'versions': sorted(V, key=lambda v: v['v'] or 0)}
+
+    def rollback(self, v):
+        v = int(v)
+        if v and not os.path.exists(self.p('models', 'rescore_v%d.json' % v)): raise ValueError('ماكو هالنسخة')
+        jwrite(self.p('models', 'current.json'), {'rescore': v, 't': time.time(), 'by': 'user'}); return self.models()
+
+    def train_rows(self):
+        rows = []
+        for a in jl_read(self.p('answers.jsonl')):
+            if a.get('ans') not in ('yes', 'no', 'adj') or a.get('p') is None or not a.get('box'): continue
+            rows.append({'p': a['p'], 'box': a['box'], 'y': 0 if a['ans'] == 'no' else 1, 'test': a.get('test', is_test(a['qid'])), 'qid': a['qid']})
+        return rows
+
+    def maybe_train(self, force=False):
+        """كل retrain_at جواب جديد: ندرّب بوقت الفراغ (التحليل نايم أو الحاسبة مرتاحة). ما يتبدّل إلا إذا صار أدق على المجموعة الثابتة."""
+        if not self.lock.acquire(blocking=False): return None
+        try:
+            rows = self.train_rows(); M = self.models(); last_n = max([v['n_train'] + v['n_test'] for v in M['versions'] if v.get('n_train') is not None] or [0])
+            if not force and len(rows) - last_n < int(self.S['retrain_at']): return None
+            tr = [r for r in rows if not r['test']]; te = [r for r in rows if r['test']]
+            v = max([x['v'] for x in M['versions']] or [0]) + 1
+            rec = {'v': v, 't': time.time(), 'n_train': len(tr), 'n_test': len(te)}
+            if len(te) < 20 or len({r['y'] for r in tr}) < 2:
+                rec.update(accepted=False, why='الأجوبة بعدها قليلة (نحتاج 20 بالمجموعة الثابتة وأجوبة «نعم» و«لا» سوا)')
+            else:
+                w = fit_logit([feats(r['p'], r['box']) for r in tr], [r['y'] for r in tr])
+                cur = jread(self.p('models', 'rescore_v%d.json' % M['current'])) if M['current'] else None
+                a_new, a_old = acc({'w': w}, te), acc(cur, te)
+                rec.update(w=w, acc_new=round(100 * a_new, 1), acc_old=round(100 * a_old, 1), accepted=a_new > a_old,
+                           why='أدق على صور ما شافها' if a_new > a_old else 'ما صار أدق من الحالي، بقى القديم')
+            jwrite(self.p('models', 'rescore_v%d.json' % v), rec)
+            if rec['accepted']: jwrite(self.p('models', 'current.json'), {'rescore': v, 't': time.time(), 'by': 'train'})
+            self.log('[عدّاد] تدريب النسخة %d: %s' % (v, rec['why'])); return rec
+        finally: self.lock.release()
+
+    # ---------- اختبار الـ24 ساعة ----------
+    def soak_start(self, hours=24, cams=None):
+        self.soak = {'start': time.time(), 'hours': hours, 'worker_restarts': 0, 'reconnects': 0, 'freezes': 0, 'rec_restarts': 0, 'hb_gap_max': 0.0,
+                     'fps_sum': 0.0, 'fps_n': 0, 'delays': [], 'wall_gap_max': {}, 'wall_restarts0': cams() if cams else {}}
+        jwrite(self.p('soak.json'), self.soak); return self.soak
+
+    def soak_note(self, k):
+        if self.soak and not self.soak.get('end'): self.soak[k] = self.soak.get(k, 0) + 1
+
+    def soak_sample(self, h):
+        s = self.soak
+        if not s or s.get('end'): return
+        if h.get('an_fps'): s['fps_sum'] += h['an_fps']; s['fps_n'] += 1
+        if h.get('delay') is not None and int(time.time()) % 10 == 0: s['delays'] = (s['delays'] + [h['delay']])[-9000:]
+
+    def soak_loop(self, wall=None):
+        while True:
+            time.sleep(5); s = self.soak
+            if not s or s.get('end'): continue
+            if self.active() and self.sup['last_hb']: s['hb_gap_max'] = round(max(s['hb_gap_max'], time.time() - self.sup['last_hb']), 1)
+            if self.wall:
+                for cid, age in self.wall().items():
+                    if age is not None: s['wall_gap_max'][cid] = round(max(s['wall_gap_max'].get(cid, 0), age), 1)
+            if time.time() - s['start'] >= s['hours'] * 3600: s['end'] = time.time(); s['result'] = self.soak_result()
+            if int(time.time()) % 60 < 5: jwrite(self.p('soak.json'), s)
+    wall = None
+
+    def soak_result(self):
+        s = self.soak or {}
+        if not s: return None
+        d = sorted(s.get('delays') or [0]); p95 = d[int(0.95 * (len(d) - 1))]; fps = s['fps_sum'] / s['fps_n'] if s.get('fps_n') else 0
+        wg = max(s.get('wall_gap_max', {}).values() or [0])
+        checks = [('التحليل ما سكت أكثر من 60 ث', s['hb_gap_max'] < 60), ('سرعة التحليل بالمعدل 3 صور/ث أو أكثر', fps >= 3 - 0.2),
+                  ('تأخير التحليل (95%%) أقل من 2 ث (كان %.1f)' % p95, p95 < 2), ('ولا كاميرا بالجدار وگفت أكثر من 60 ث (أطول %.0f ث)' % wg, wg < 60)]
+        return {'pass': all(c[1] for c in checks), 'checks': checks, 'fps': round(fps, 1), 'p95': p95, 'hours': round((time.time() - s['start']) / 3600, 1)}
+
+    # ---------- تنظيف يومي ----------
+    def housekeep(self):
+        while True:
+            time.sleep(600)
+            try:
+                lim = time.time() - int(self.S['keep_days']) * 86400
+                for f in os.listdir(self.p('clips')):
+                    fp = self.p('clips', f)
+                    if os.path.getmtime(fp) < lim: os.remove(fp)
+                lt = time.localtime()   # تدريب بوقت الفراغ: الليل (2 إلى 5)، والتحليل نفسه بعملية بأولوية واطئة
+                if 2 <= lt.tm_hour < 5: self.maybe_train()
+            except Exception: pass
+
+    def state(self):
+        cc = self.cam_cfg(self.S['cam'], int(self.S.get('stream') or 2)) if self.S.get('cam') else None
+        return {'settings': self.S, 'active': self.active(), 'hb': self.hb, 'hb_age': round(time.time() - self.sup['last_hb'], 1) if self.sup['last_hb'] else None,
+                'sup': self.sup, 'rec': {'up': bool(self.rec and self.rec.poll() is None), **dict(zip(('cpu', 'mem'), self.ru(self.rec) if self.rec and self.rec.poll() is None else (None, None)))},
+                'model': bool(self.model_path()), 'today': self.day_report(DAY(time.time())), 'q': {k: v for k, v in self.q_next().items() if k != 'q'},
+                'models': self.models(), 'soak': self.soak and {**{k: v for k, v in self.soak.items() if k not in ('delays',)}, 'now': self.soak_result()},
+                'cam_ok': bool(cc), 'need': int(self.S['retrain_at']), 'rows': len(self.train_rows())}
+
+
+if __name__ == '__main__' and '--count-worker' in sys.argv:
+    worker_main(sys.argv[sys.argv.index('--count-worker') + 1:])

@@ -22,3 +22,5 @@ display-guard/bridge/rules.json.tmp
 display-guard/bridge/vid_train.json
 display-guard/bridge/vid_head.prev.json
 display-guard/bridge/mirsad_cams.log
+display-guard/bridge/count/
+display-guard/bridge/count_model.onnx

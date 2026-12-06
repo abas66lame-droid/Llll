@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>عدّاد الكراتين — مِرصاد</title>
+<style>
+:root{--bg:#050d1f;--p:#0b1a36;--p2:#10244a;--ln:#1d3563;--ink:#eaf2ff;--mut:#8fa6c8;--cy:#35c8ff;--ok:#45d39a;--bad:#ff7a7a;--gold:#e8c46a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "Segoe UI",Tahoma,sans-serif}
+header{display:flex;gap:6px;flex-wrap:wrap;padding:10px 12px;background:var(--p);border-bottom:1px solid var(--ln);position:sticky;top:0;z-index:5}
+header b{margin-left:10px;align-self:center}
+.tab{background:var(--p2);color:var(--ink);border:1px solid var(--ln);border-radius:10px;padding:7px 12px;cursor:pointer;font:inherit}
+.tab.on{background:var(--cy);color:#06142e;font-weight:700}.tab i{font-style:normal;background:var(--bad);color:#fff;border-radius:9px;padding:0 6px;margin-right:4px;font-size:12px}
+main{max-width:1000px;margin:auto;padding:14px 12px 80px}section{display:none}section.on{display:block}
+.card{background:var(--p);border:1px solid var(--ln);border-radius:14px;padding:14px;margin-bottom:12px}
+h2{margin:0 0 8px;font-size:17px}.mut{color:var(--mut);font-size:13px}
+button.b{font:inherit;padding:10px 16px;border-radius:10px;border:0;background:var(--cy);color:#06142e;font-weight:700;cursor:pointer}
+button.b2{background:var(--p2);color:var(--ink);border:1px solid var(--ln);font-weight:600}button.ok{background:var(--ok)}button.no{background:var(--bad);color:#fff}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.pic{position:relative;display:inline-block;max-width:100%;user-select:none;touch-action:none}.pic img{display:block;max-width:100%;border-radius:10px}
+.pic canvas{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair}
+.big{display:flex;gap:10px;flex-wrap:wrap}.big div{flex:1;min-width:130px;background:var(--p2);border-radius:12px;padding:10px;text-align:center}.big b{display:block;font-size:30px}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{border-bottom:1px solid var(--ln);padding:6px 4px;text-align:right;vertical-align:top}
+input,select{font:inherit;background:#081633;color:#fff;border:1px solid var(--ln);border-radius:8px;padding:6px 8px}input.n{width:70px}
+.flag{color:var(--gold)}.good{color:var(--ok)}.badc{color:var(--bad)}
+video{max-width:100%;border-radius:8px;margin-top:6px}.bar{height:14px;background:var(--cy);border-radius:4px}
+#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--p2);border:1px solid var(--cy);border-radius:10px;padding:8px 14px;display:none}
+</style></head><body>
+<header><b>📦 عدّاد الكراتين</b>
+<button class="tab" data-t="q">❓ الأسئلة<i id="qn" hidden></i></button><button class="tab" data-t="today">📊 اليوم</button><button class="tab" data-t="days">📅 الأيام والدقة</button>
+<button class="tab" data-t="set">📏 الخط والإعداد</button><button class="tab" data-t="health">🩺 صحة البث</button><button class="tab" data-t="learn">🎓 التعلّم</button></header>
+<main>
+<section id="q"><div class="card"><h2>هذي كرتونة؟</h2><p class="mut" id="qinfo"></p>
+<div class="pic" id="qpic"><img id="qimg" alt=""><canvas id="qcv"></canvas></div>
+<div class="row" id="qbtn" style="margin-top:10px">
+<button class="b ok" data-a="yes">✓ نعم كرتونة</button><button class="b no" data-a="no">✗ لا</button>
+<button class="b b2" id="adj">✎ عدّل المربع</button><button class="b b2" id="add">＋ أضف كرتونة فاتته</button><button class="b b2" data-a="skip">تخطّي</button></div>
+<div class="row" id="drawbar" hidden style="margin-top:10px"><span class="mut" id="drawmsg"></span><button class="b ok" id="drawok">احفظ</button><button class="b b2" id="drawno">إلغاء</button></div>
+<p id="qnone" class="mut" hidden></p></div></section>
+
+<section id="today"><div class="card"><h2>اليوم</h2><div class="big"><div>دخل<b id="tin">—</b></div><div>طلع<b id="tout">—</b></div><div>تنتظر جوابك<b id="task">—</b></div></div>
+<p id="tflags" class="flag"></p><p class="mut">النظام يعرض الدليل بس وما يتّهم أحد: القرار للإنسان.</p></div>
+<div class="card"><h2>كل العدّات</h2><table id="evt"></table></div></section>
+
+<section id="days"><div class="card"><h2>تقرير الأيام</h2><p class="mut">اكتب العدد الحقيقي (عدّيته بإيدك) و/أو رقم السجلات، وانحسب الفرق ونسبة الغلط وحدها.</p>
+<div style="overflow-x:auto"><table id="dtab"></table></div></div>
+<div class="card"><h2>الدقة أسبوع بأسبوع</h2><div id="weeks" class="mut">بعد ما تكتب العدد الحقيقي ليوم واحد على الأقل تبيّن هنا.</div></div></section>
+
+<section id="set"><div class="card"><h2>الكاميرا والخط</h2>
+<div class="row"><label>الكاميرا <select id="scam"></select></label><label><input type="checkbox" id="sen"> العدّاد شغّال</label>
+<label>البث للتحليل <select id="sstr"><option value="2">الخفيف (موصى به)</option><option value="1">الرئيسي</option></select></label>
+<label>صور/ث <select id="sfps"><option>3</option><option>4</option><option>5</option></select></label></div>
+<p class="mut">اضغط نقطتين على الصورة حتى ترسم خط العدّ (مكان تعبر منه الكرتونة، مثل حافة الباب). السهم الأخضر = اتجاه «دخل».</p>
+<div class="pic" id="lpic"><img id="limg" alt=""><canvas id="lcv"></canvas></div>
+<div class="row" style="margin-top:8px"><button class="b b2" id="flip">⇅ اقلب الاتجاه</button><label>الدوام <input id="shrs" value="08:00-22:00" style="width:120px"></label>
+<label>أسئلة باليوم <input class="n" id="sq" type="number"></label><label>تدريب كل <input class="n" id="sr" type="number"> جواب</label>
+<button class="b" id="ssave">احفظ</button></div><p id="smsg" class="mut"></p></div></section>
+
+<section id="health"><div class="card"><h2>صحة البث والتحليل</h2><table id="htab"></table><p class="mut" id="hwall"></p>
+<p><a href="/count/log.txt" target="_blank" style="color:var(--cy)">سجل الانقطاعات (بوقتها وكاميرتها)</a> · <a href="/diag.txt" target="_blank" style="color:var(--cy)">🩺 تشخيص كامل</a></p></div>
+<div class="card"><h2>اختبار 24 ساعة</h2><div id="soak" class="mut"></div><button class="b" id="soakgo" style="margin-top:8px">ابدأ اختبار 24 ساعة</button></div></section>
+
+<section id="learn"><div class="card"><h2>شنو تعلّم من أجوبتك</h2><p id="lstate"></p><table id="ltab"></table>
+<div class="row" style="margin-top:8px"><button class="b b2" id="trainnow">درّب هسة (للتجربة)</button></div>
+<p class="mut">كل جواب خامس ينحفظ بمجموعة ثابتة ما يتدرّب عليها أبداً. النسخة الجديدة تنعتمد بس إذا طلعت أدق عليها، وكل النسخ تنحفظ وتگدر ترجع لأي وحدة.</p></div></section>
+</main><div id="toast"></div>
+<script>
+const $=s=>document.querySelector(s), J=(u,o)=>fetch(u,o).then(r=>r.json()), post=(u,b)=>J(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
+const toast=m=>{const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',2600)};
+let ST=null, TAB=localStorage.getItem('cnt_tab')||'q';
+function tab(t){TAB=t;try{localStorage.setItem('cnt_tab',t)}catch(e){};document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('on',b.dataset.t===t));document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===t));load()}
+document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>tab(b.dataset.t));
+const tm=t=>new Date(t*1000).toLocaleTimeString('ar-IQ',{hour:'2-digit',minute:'2-digit',second:'2-digit'}), dir=d=>d==='in'?'⬇ دخل':'⬆ طلع';
+function fitCanvas(cv,img){cv.width=img.clientWidth;cv.height=img.clientHeight}
+function rect(cx,b,col,lw){const W=cx.canvas.width,H=cx.canvas.height;cx.strokeStyle=col;cx.lineWidth=lw||3;cx.strokeRect(b[0]*W,b[1]*H,(b[2]-b[0])*W,(b[3]-b[1])*H)}
+// ---------- الأسئلة ----------
+let Q=null, MODE=null, BOX=[], DRAG=null;
+async function loadQ(){const r=await J('/count/q/next.json');Q=r.q;$('#qn').hidden=!r.open||!r.left;$('#qn').textContent=Math.min(r.open,r.left);
+ $('#qpic').hidden=$('#qbtn').hidden=!Q;$('#qnone').hidden=!!Q;
+ if(!Q){$('#qnone').textContent=r.left?'ماكو أسئلة هسة. أول ما النموذج يحتار بكرتونة تطلع هنا.':'خلصت أسئلة اليوم ('+(ST?ST.settings.q_per_day:30)+'). شكراً! باچر ترجع.';$('#qinfo').textContent='';return}
+ $('#qinfo').textContent='ثقة النموذج '+Math.round(100*Q.p)+'% · '+tm(Q.t)+(Q.cross?' · هذي عبرت الخط ('+dir(Q.cross)+') وتنتظر جوابك حتى تنحسب':'')+' · باقي اليوم '+r.left;
+ $('#qimg').src='/count/q/img?qid='+Q.qid;MODE=null;BOX=[];$('#drawbar').hidden=true;$('#qbtn').hidden=false}
+function drawQ(){const cv=$('#qcv'),img=$('#qimg');fitCanvas(cv,img);const cx=cv.getContext('2d');cx.clearRect(0,0,cv.width,cv.height);
+ if(Q&&Q.box&&MODE!=='adj')rect(cx,Q.box,'#ffd23f',3);BOX.forEach(b=>rect(cx,b,'#45d39a',3));if(DRAG)rect(cx,DRAG,'#35c8ff',2)}
+$('#qimg').onload=drawQ;addEventListener('resize',()=>{drawQ();drawL()});
+async function answer(a,boxes){if(!Q)return;await post('/count/answer',{qid:Q.qid,ans:a,boxes:boxes||[]});toast(a==='yes'?'✓ انحفظ: كرتونة':a==='no'?'✗ انحفظ: مو كرتونة':a==='skip'?'تخطّيت':'✓ انحفظ');loadQ();loadState()}
+document.querySelectorAll('#qbtn [data-a]').forEach(b=>b.onclick=()=>answer(b.dataset.a));
+$('#adj').onclick=()=>{MODE='adj';BOX=[];$('#qbtn').hidden=true;$('#drawbar').hidden=false;$('#drawmsg').textContent='اسحب مربع جديد حول الكرتونة بالضبط';drawQ()};
+$('#add').onclick=()=>{MODE='add';BOX=[];$('#qbtn').hidden=true;$('#drawbar').hidden=false;$('#drawmsg').textContent='اسحب مربع حول كل كرتونة فاتت النموذج (تگدر أكثر من وحدة)';drawQ()};
+$('#drawno').onclick=()=>{MODE=null;BOX=[];$('#drawbar').hidden=true;$('#qbtn').hidden=false;drawQ()};
+$('#drawok').onclick=()=>{if(!BOX.length)return toast('ارسم مربع أول');answer(MODE,BOX)};
+function pos(e,cv){const r=cv.getBoundingClientRect();return[Math.min(1,Math.max(0,(e.clientX-r.left)/r.width)),Math.min(1,Math.max(0,(e.clientY-r.top)/r.height))]}
+const qcv=$('#qcv');qcv.onpointerdown=e=>{if(!MODE)return;const p=pos(e,qcv);DRAG=[p[0],p[1],p[0],p[1]];qcv.setPointerCapture(e.pointerId)};
+qcv.onpointermove=e=>{if(!DRAG)return;const p=pos(e,qcv);DRAG[2]=p[0];DRAG[3]=p[1];drawQ()};
+qcv.onpointerup=()=>{if(!DRAG)return;const b=[Math.min(DRAG[0],DRAG[2]),Math.min(DRAG[1],DRAG[3]),Math.max(DRAG[0],DRAG[2]),Math.max(DRAG[1],DRAG[3])];DRAG=null;
+ if(b[2]-b[0]>0.01&&b[3]-b[1]>0.01){if(MODE==='adj')BOX=[b];else BOX.push(b)}drawQ()};
+// ---------- اليوم ----------
+async function loadToday(){const t=ST.today;$('#tin').textContent=t.in;$('#tout').textContent=t.out;$('#task').textContent=t.ask_in+t.ask_out;$('#tflags').textContent=(t.flags||[]).join(' · ');
+ const E=(await J('/count/events.json?day='+t.day)).events.filter(e=>e.status!=='low').reverse();
+ $('#evt').innerHTML='<tr><th>الوقت</th><th>الاتجاه</th><th>الحالة</th><th>المقطع</th></tr>'+(E.map(e=>'<tr><td>'+tm(e.t)+'</td><td>'+dir(e.dir)+'</td><td>'+
+  (e.status==='ok'?'<span class="good">محسوبة</span>':e.status==='ask'?'<span class="flag">تنتظر جوابك</span>':'<span class="badc">مو كرتونة</span>')+(e.outside?' <span class="flag">· برّه الدوام: تحتاج مراجعة</span>':'')+
+  '</td><td>'+(e.clip?'<button class="b b2" data-clip="'+e.id+'">▶</button>':'<span class="mut">ينحضّر…</span>')+'</td></tr>').join('')||'<tr><td class="mut">بعد ماكو عدّات اليوم</td></tr>');
+ document.querySelectorAll('[data-clip]').forEach(b=>b.onclick=()=>{const v=document.createElement('video');v.controls=v.autoplay=true;v.src='/count/clip?id='+b.dataset.clip;b.replaceWith(v)})}
+// ---------- الأيام ----------
+async function loadDays(){const D=await J('/count/days.json'), v=x=>x==null?'':x;
+ $('#dtab').innerHTML='<tr><th>اليوم</th><th>دخل</th><th>طلع</th><th>السجلات (دخل/طلع)</th><th>العدّ اليدوي (دخل/طلع)</th><th>نسبة الغلط</th><th>تحتاج مراجعة</th></tr>'+D.days.map(r=>'<tr data-d="'+r.day+'"><td>'+r.day+'</td><td>'+r.in+'</td><td>'+r.out+'</td>'+
+  '<td><input class="n" data-k="rec_in" value="'+v(r.rec_in)+'"> <input class="n" data-k="rec_out" value="'+v(r.rec_out)+'"></td><td><input class="n" data-k="real_in" value="'+v(r.real_in)+'"> <input class="n" data-k="real_out" value="'+v(r.real_out)+'"></td>'+
+  '<td>'+(r.err==null?'—':r.err+'%')+'</td><td class="flag">'+(r.flags||[]).join('<br>')+'</td></tr>').join('');
+ document.querySelectorAll('#dtab input').forEach(i=>i.onchange=async()=>{const d=i.closest('tr').dataset.d;const b={day:d};b[i.dataset.k]=i.value;const r=await post('/count/manual',b);if(r.ok){toast('انحفظ');loadDays()}else toast(r.error||'ما انحفظ')});
+ $('#weeks').innerHTML=D.weeks.length?'<table>'+D.weeks.map(w=>'<tr><td>'+w.week+'</td><td style="width:60%"><div class="bar" style="width:'+Math.max(2,w.acc)+'%"></div></td><td>الدقة '+w.acc+'% ('+w.days+' يوم)</td></tr>').join('')+'</table>':'بعد ما تكتب العدد الحقيقي ليوم واحد على الأقل تبيّن هنا.'}
+// ---------- الخط ----------
+let LINE=null, PT=null, INS=1;
+function drawL(){const cv=$('#lcv'),img=$('#limg');fitCanvas(cv,img);const cx=cv.getContext('2d'),W=cv.width,H=cv.height;cx.clearRect(0,0,W,H);
+ const L=J.live||{};(L.dets||[]).forEach(d=>rect(cx,d,d[4]>=(ST?ST.settings.hi:.5)?'#45d39a':d[4]>=(ST?ST.settings.lo:.25)?'#ffd23f':'rgba(255,255,255,.25)',2));
+ if(PT){cx.fillStyle='#35c8ff';cx.beginPath();cx.arc(PT[0]*W,PT[1]*H,6,0,7);cx.fill()}
+ if(LINE){const[a,b,c,d]=[LINE[0]*W,LINE[1]*H,LINE[2]*W,LINE[3]*H];cx.strokeStyle='#ff4fd8';cx.lineWidth=4;cx.beginPath();cx.moveTo(a,b);cx.lineTo(c,d);cx.stroke();
+  const mx=(a+c)/2,my=(b+d)/2,dx=c-a,dy=d-b,l=Math.hypot(dx,dy)||1,nx=-dy/l*INS,ny=dx/l*INS;   // جهة «دخل» = الجهة الموجبة × in_side (نفس حساب المحرك)
+  cx.strokeStyle='#45d39a';cx.lineWidth=5;cx.beginPath();cx.moveTo(mx-nx*30,my-ny*30);cx.lineTo(mx+nx*30,my+ny*30);cx.stroke();cx.beginPath();cx.arc(mx+nx*30,my+ny*30,7,0,7);cx.fillStyle='#45d39a';cx.fill()}}
+$('#limg').onload=drawL;$('#limg').onerror=()=>{$('#smsg').textContent='الصورة الحية تطلع بعد ما تختار الكاميرا وتشغّل العدّاد وتحفظ.'};
+$('#lcv').onclick=e=>{const p=pos(e,$('#lcv'));if(!PT){PT=p;LINE=null}else{LINE=[PT[0],PT[1],p[0],p[1]];PT=null}drawL()};
+$('#flip').onclick=()=>{INS=-INS;drawL()};
+$('#ssave').onclick=async()=>{const b={cam:$('#scam').value,enabled:$('#sen').checked,stream:+$('#sstr').value,fps:+$('#sfps').value,in_side:INS,hours:$('#shrs').value,q_per_day:+$('#sq').value,retrain_at:+$('#sr').value};
+ if(LINE)b.line=LINE;const r=await post('/count/settings',b);$('#smsg').textContent=r.ok?'انحفظ. العدّاد يعيد تشغيل نفسه بالإعداد الجديد (البث ما يتأثر).':(r.error||'ما انحفظ');loadState()};
+function fillSet(){const s=ST.settings;$('#scam').innerHTML=ST.cams.map(c=>'<option value="'+c.id+'"'+(c.id===s.cam?' selected':'')+'>'+c.name+'</option>').join('');
+ $('#sen').checked=!!s.enabled;$('#sstr').value=s.stream;$('#sfps').value=s.fps;$('#shrs').value=s.hours;$('#sq').value=s.q_per_day;$('#sr').value=s.retrain_at;if(!fillSet.done){LINE=s.line;INS=s.in_side||1;fillSet.done=1}}
+// ---------- الصحة ----------
+function loadHealth(){const h=ST.hb||{}, s=ST.sup, f=(v,u)=>v==null?'—':v+(u||'');
+ const rows=[['الكاميرا',(ST.cams.find(c=>c.id===ST.settings.cam)||{}).name||'ما مختارة'],['الحالة',!ST.active?'العدّاد طافي':h.err&&!h.up?'<span class="badc">'+h.err+'</span>':h.up?'<span class="good">شغّال</span>':'<span class="flag">يتصل…</span>'],
+  ['صور التحليل بالثانية',f(h.an_fps)+' (يوصل من الكاميرا '+f(h.in_fps)+')'],['التأخير',f(h.delay_avg,' ث')+' (أكثر شي '+f(h.delay,' ث')+')'],['زمن الكاشف للصورة',f(h.det_ms,' ms')],
+  ['صور انرمت (التحليل ما لحّگ، دائماً ياخذ الأحدث)',f(h.dropped)],['إعادة اتصال / تجمّد',f(h.reconnects)+' / '+f(h.freezes)],['إعادة تشغيل التحليل (المراقب)',s.worker_restarts],
+  ['المعالج والذاكرة: التحليل',f(h.cpu,'%')+' · '+f(h.mem,' MB')],['المعالج والذاكرة: فكّ البث الخفيف',f(h.ff_cpu,'%')+' · '+f(h.ff_mem,' MB')],
+  ['تسجيل المقاطع (بلا إعادة ترميز)',(ST.rec.up?'<span class="good">شغّال</span>':'واگف')+' · '+f(ST.rec.cpu,'%')+' · '+f(ST.rec.mem,' MB')+' · إعادات '+s.rec_restarts],['مقاطع فشلت',s.clips_failed]];
+ $('#htab').innerHTML=rows.map(r=>'<tr><td>'+r[0]+'</td><td>'+r[1]+'</td></tr>').join('');
+ const k=ST.soak;let t='ما بادئ.';if(k){const n=k.now||{};t=(k.end?'<b>'+(n.pass?'<span class="good">نجح ✓</span>':'<span class="badc">ما نجح ✗</span>')+'</b> ':'شغّال من '+n.hours+' ساعة من '+k.hours+'. ')+
+  '<br>'+(n.checks||[]).map(c=>(c[1]?'✓ ':'✗ ')+c[0]).join('<br>')+'<br>إعادة اتصال '+k.reconnects+' · تجمّد '+k.freezes+' · إعادة تشغيل التحليل '+k.worker_restarts+' · تسجيل '+k.rec_restarts}
+ $('#soak').innerHTML=t}
+$('#soakgo').onclick=async()=>{if(!confirm('نبدي اختبار 24 ساعة؟ خلي الحاسبة شغّالة وما تطفيها.'))return;await post('/count/soak',{hours:24});loadState()};
+// ---------- التعلّم ----------
+function loadLearn(){const m=ST.models;$('#lstate').innerHTML='الأجوبة اللي تنفع للتدريب: <b>'+ST.rows+'</b> · التدريب الجاي بعد كل <b>'+ST.need+'</b> جواب جديد (بالليل، ما يأثر على البث). النسخة الحالية: <b>'+(m.current?'v'+m.current:'الأصلية')+'</b>';
+ $('#ltab').innerHTML='<tr><th>النسخة</th><th>تدرّبت على</th><th>دقة الجديدة</th><th>دقة القديمة</th><th>النتيجة</th><th></th></tr><tr><td>الأصلية</td><td colspan="4" class="mut">النموذج المجاني بدون تصحيح</td><td>'+(m.current?'<button class="b b2" data-v="0">ارجع لها</button>':'✓ الحالية')+'</td></tr>'+
+  m.versions.map(v=>'<tr><td>v'+v.v+'</td><td>'+v.n_train+' (+'+v.n_test+' ثابتة)</td><td>'+(v.acc_new??'—')+'%</td><td>'+(v.acc_old??'—')+'%</td><td>'+(v.accepted?'<span class="good">انعتمدت</span>':'<span class="mut">'+(v.why||'')+'</span>')+'</td><td>'+
+  (v.w?(m.current===v.v?'✓ الحالية':'<button class="b b2" data-v="'+v.v+'">ارجع لها</button>'):'')+'</td></tr>').join('');
+ document.querySelectorAll('#ltab [data-v]').forEach(b=>b.onclick=async()=>{await post('/count/rollback',{v:+b.dataset.v});toast('رجعت للنسخة');loadState()})}
+$('#trainnow').onclick=async()=>{const r=await post('/count/train',{});toast(r.r?r.r.why:'ما صار تدريب');loadState()};
+// ---------- التحديث ----------
+async function loadState(){ST=await J('/count/state.json');$('#qn').hidden=!ST.q.open||!ST.q.left;$('#qn').textContent=Math.min(ST.q.open,ST.q.left);
+ if(TAB==='today')loadToday();if(TAB==='set')fillSet();if(TAB==='health')loadHealth();if(TAB==='learn')loadLearn()}
+async function load(){await loadState();if(TAB==='q')loadQ();if(TAB==='days')loadDays();if(TAB==='set'){fillSet();liveTick()}}
+async function liveTick(){if(TAB!=='set')return;try{J.live=await J('/count/live.json')}catch(e){}$('#limg').src='/count/live.bmp?'+Date.now()}
+setInterval(()=>{if(TAB==='set')liveTick();if(TAB==='health'||TAB==='today')loadState()},2000);
+tab(TAB);
+</script></body></html>
