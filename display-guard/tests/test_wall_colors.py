@@ -57,12 +57,25 @@ async def main():
             res['order'] = await order() == ','.join('t_c%d' % i for i in range(N))
             res['all_green'] = bool(await until(lambda: wall.evaluate("[...document.querySelectorAll('.t')].every(t => t.classList.contains('a-green'))"), 40, 1))
             res['migrated'] = await fr(0).evaluate("S.zones.length === 1 && S.zones[0].name === 'عارضة قديمة'") and await fr(5).evaluate("S.cfg.site === 'فرع الاختبار' && S.zones.length === 1 && !!S.zones[0].auto")
-            res['hosts'] = len({f.url.split('/')[2] for f in wall.frames[1:]}) == N and all('.localhost:' in f.url for f in wall.frames[1:])
+            hs = {f.url.split('/')[2] for f in wall.frames[1:]}; res['hosts'] = len([h for h in hs if h.startswith('k')]) == N and len([h for h in hs if h.startswith('v')]) == N and len(hs) == 2 * N and all('.localhost:' in f.url for f in wall.frames[1:])   # لكل كاميرا عنوانين: k للتحليل و v لعرض الصورة
             # تغيير بكاميرا يوصل للبقية فوراً (تخزين مشترك عبر الجسر) + قناة ردود تليكرام تعبر بين الإطارات عبر الجدار
             await fr(2).evaluate("() => { window._st = 0; window.addEventListener('storage', e => { if(e.key === 'haris_cfg') window._st++; }); TG.bc.onmessage = ev => { window._bc = ev.data; }; }")
             await fr(1).evaluate("() => { S.cfg.site = 'فرع جديد'; saveCfg(); TG.bc.postMessage({ probe: 7 }); }")
             res['shared'] = bool(await until(lambda: fr(2).evaluate("LS.get('haris_cfg', {}).site === 'فرع جديد' && window._st > 0 && window._bc && window._bc.probe === 7"), 6, 0.25))
             # تنبيه بكاميرا 7: بلاطتها حمراء والبقية لا
+            # (شكوى ميدانية: «البث يقطع بالثانية مرتين»): الصورة تنعرض بصفحة لحالها (عملية متصفح ثانية) ورا صفحة الكاميرا، وصورة التحليل ما تنعرض.
+            # نثگّل صفحة الكاميرا عمداً (300 ملي ثانية شغل متواصل كل نص ثانية، مثل تحليل ثگيل): صفحتها تتجمّد، والصورة تبقى ترسم بلا توقف
+            async def vs(i): return await fr(i).evaluate("S.viewStat || null")
+            async def views_ok():
+                v = [await vs(i) for i in range(N)]; return all(x and x['w'] > 0 and not x['held'] for x in v)
+            res['view_all'] = bool(await until(views_ok, 20, 0.5)) and await fr(0).evaluate("!!document.getElementById('vfr') && !S.bridgeImg.isConnected && !!document.querySelector('#live div.v') && getComputedStyle(document.getElementById('vfr')).display === 'block'")
+            box = await fr(0).evaluate("(() => { const r = document.querySelector('#live div.v').getBoundingClientRect(), W = innerWidth, H = innerHeight, ar = S.bridgeImg.naturalWidth / S.bridgeImg.naturalHeight, w = Math.min(W, H * ar), h = w / ar; return [Math.abs(r.width - w), Math.abs(r.height - h), Math.abs(r.left - (W - w) / 2), Math.abs(r.top - (H - h) / 2)]; })()")
+            res['view_box'] = max(box) < 2   # الفراغ الشفاف (فوگه رسوم العارضات) بنفس مكان الصورة بالعارض
+            await fr(0).evaluate("() => { window._g = 0; let last = performance.now(); const r = () => { const t = performance.now(); _g = Math.max(_g, t - last); last = t; requestAnimationFrame(r); }; requestAnimationFrame(r); window._bz = setInterval(() => { const t = performance.now(); while(performance.now() - t < 300); }, 500); }")
+            await asyncio.sleep(2.5); gaps = []
+            for _ in range(4): await asyncio.sleep(1.1); gaps.append((await vs(0))['gap'])
+            tile_gap = await fr(0).evaluate("(() => { clearInterval(_bz); return Math.round(_g); })()")
+            res['view_smooth'] = tile_gap >= 250 and max(gaps) < 150; res['_view'] = [tile_gap, gaps, box]
             await fr(7).evaluate("() => { const e = { id: 'w1', cam: CAM_ID, zone: S.zones[0].id, kind: 'removal', status: 'incident', t_start: now(), box: { x: .2, y: .2, w: .1, h: .1 }, ai: { verdict: 'taken', summary: 'شخص أخذ علبة', confidence: .9, model: 'local:x' } }; S.events.unshift(e); putEvent(e); }")
             await fr(7).evaluate("() => { CLIP.make(S.events.find(e => e.id === 'w1')); }")   # مقطع التنبيه: البلاطة ترسل صور الحدث والبرنامج يطلع MP4
             cls = lambda i: wall.evaluate("document.getElementById('t_c%d').className" % i)
@@ -102,9 +115,9 @@ async def main():
             res['clip_mp4'] = got and rng == (206, 'video/mp4', 100, 'bytes 0-99/') and bool(vid) and bool(ev7) and ev7.get('type') == 'video/mp4' and ev7.get('srv') == 1; res['_clip'] = [got, rng, vid, ev7]
             await wall.click('#vb button[data-cam]'); res['case_opens'] = res['case_opens'] and bool(await until(lambda: fr(7).evaluate("ZOOMED && S.tab === 'mon'"), 6, 0.25)) and 'zoom' in await cls(7)
             res['zoom_live'] = bool(await until(zoom7, 8, 0.5))
-            res['full_size'] = bool(await until(lambda: fr(7).evaluate("!!(S.fullImg && S.fullImg.naturalWidth) && liveImg() === S.fullImg"), 15)) and [c['full'] for c in cams()] == [i == 7 for i in range(N)]
+            res['full_size'] = bool(await until(lambda: fr(7).evaluate("!!(S.viewStat && S.viewStat.full) && !S.fullImg"), 15)) and [c['full'] for c in cams()] == [i == 7 for i in range(N)]
             await fr(7).click('.wbar button >> nth=0')   # ✕ رجوع للجدار
-            res['unzoom'] = bool(await until(lambda: wall.evaluate("!document.querySelector('.t.zoom')"), 5, 0.25)) and not await fr(7).evaluate("ZOOMED || S.fullImg")
+            res['unzoom'] = bool(await until(lambda: wall.evaluate("!document.querySelector('.t.zoom')"), 5, 0.25)) and not await fr(7).evaluate("ZOOMED || S.fullImg") and bool(await until(lambda: fr(7).evaluate("S.viewStat && !S.viewStat.full"), 5, 0.3))
             await wall.click('#cs .c[data-id=w1] button[data-ok="1"]')   # ✓ صحيح من قائمة الجدار: الحكم يتنفذ داخل كاميرتها
             res['after_ok'] = bool(await until(lambda: wall.evaluate("document.getElementById('t_c7').classList.contains('a-green')"), 12))
             res['resolved'] = await fr(7).evaluate("S.events.find(e => e.id === 'w1').resolution")

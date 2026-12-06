@@ -1813,6 +1813,8 @@ class H(BaseHTTPRequestHandler):
             for fp in [os.path.join(HERE, 'help.html')] + ([os.path.join(BUNDLE, 'help.html')] if BUNDLE else []):
                 if os.path.exists(fp):
                     self.head(200, 'text/html; charset=utf-8'); self.wfile.write(open(fp, 'rb').read()); return
+        if path == 'view':   # عارض البث: صورة الكاميرا فقط بصفحة لحالها (شرحها عند VIEW_HTML)
+            self.head(200, 'text/html; charset=utf-8'); self.wfile.write(VIEW_HTML.encode('utf-8')); return
         if path == 'app':   # مِرصاد نفسه من نفس الكمبيوتر (mirsad.html أو haris.html بجانب الجسر)
             fp = app_file()
             if fp:   # الصفحة تنعرض داخل إطار بجدار الكاميرات المحلي فقط، مو بأي موقع ثاني
@@ -1955,7 +1957,31 @@ def find_private():
 # وبعد إعادة تشغيل الحاسبة ينفتح الجدار وحده وكل الكاميرات وياه. وويندوز ما ينام طول ما البرنامج شغّال.
 WATCH, WATCH_LOCK, T0, ALERT, CFG = {}, threading.Lock(), time.time(), {}, {}
 WALLHB = {'t': time.time(), 'stop': False}
-UI_VER, UI_RE, APP = 4, re.compile(rb'<meta name="mirsad-ui" content="(\d+)"'), {'fp': '', 'old': False}
+# (شكوى ميدانية: «البث يقطع بالثانية مرتين»): صفحة الكاميرا تحلل الصورة كل نص ثانية (أيدي، وضعية، محرك) على نفس الخيط اللي يرسم البث،
+# فكل تحليل يوگف الصورة لحظة. الحل: الصورة تنعرض بصفحة صغيرة لحالها على عنوان ثاني (v….localhost = عملية متصفح ثانية) داخل البلاطة،
+# فالتحليل مهما ثگل ما يوگفها. البلاطة تگولها: full (كبّر = الحجم الكامل) و hold (استراحة = آخر لقطة واگفة).
+VIEW_HTML = r'''<!doctype html><html><head><meta charset="utf-8"><title>view</title>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}img,canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block}</style></head><body>
+<img id="a" alt=""><img id="b" alt="" hidden><canvas id="c" hidden></canvas>
+<script>
+const id=new URLSearchParams(location.search).get('id')||'', U='/cam/'+encodeURIComponent(id)+'.mjpg', a=document.getElementById('a'), b=document.getElementById('b'), c=document.getElementById('c');
+let full=false, held=false;
+const open=(im,u)=>{ im.src=u+(u.indexOf('?')<0?'?':'&')+'r='+Date.now(); }, shut=im=>{ im.removeAttribute('src'); im.src=''; };
+a.onerror=()=>setTimeout(()=>{ if(!held) open(a,U); },3000);
+b.onerror=()=>setTimeout(()=>{ if(full&&!held) open(b,U+'?full=1'); },3000);
+open(a,U);
+// الحجم الكامل يطلع أول ما توصل أول صورة منه، ولوحة الاستراحة تنشال أول ما يرجع البث
+setInterval(()=>{ b.hidden=!(full&&!held&&b.naturalWidth); if(!held&&!c.hidden&&a.naturalWidth) c.hidden=true; },150);
+addEventListener('message',ev=>{ if(ev.source!==parent||!/^http:\/\/k[a-z0-9]+\.localhost(:\d+)?$/.test(ev.origin)) return; const m=ev.data||{};
+  if('full' in m && !!m.full!==full){ full=!!m.full; if(full){ if(!held) open(b,U+'?full=1'); } else { b.hidden=true; shut(b); } }
+  if('hold' in m && !!m.hold!==held){ held=!!m.hold;
+    if(held){ const im=full&&b.naturalWidth?b:a; if(im.naturalWidth){ c.width=im.naturalWidth; c.height=im.naturalHeight; c.getContext('2d').drawImage(im,0,0); c.hidden=false; } shut(a); shut(b); b.hidden=true; }
+    else { open(a,U); if(full) open(b,U+'?full=1'); } } });
+// نبضة للبلاطة: العارض حي ويرسم (للاختبار والتشخيص)
+let n=0, gap=0, last=performance.now(); const raf=()=>{ const t=performance.now(); gap=Math.max(gap,t-last); last=t; n++; requestAnimationFrame(raf); }; requestAnimationFrame(raf);
+setInterval(()=>{ try{ parent.postMessage({mirsadView:1,w:a.naturalWidth,fw:b.naturalWidth,full:full&&!b.hidden,held:held&&!c.hidden,gap:Math.round(gap),n:n,vw:innerWidth,vh:innerHeight},'*'); }catch(e){} gap=0; },1000);
+</script></body></html>'''
+UI_VER, UI_RE, APP = 5, re.compile(rb'<meta name="mirsad-ui" content="(\d+)"'), {'fp': '', 'old': False}
 def ui_ver(fp):
     try:
         m = UI_RE.search(open(fp, 'rb').read(4096)); return int(m.group(1)) if m else 0
