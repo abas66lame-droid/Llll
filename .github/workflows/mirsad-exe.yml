@@ -46,6 +46,33 @@ jobs:
           key: countmodel-${{ hashFiles('display-guard/bridge/count_ref.json') }}
       - name: Carton model (pinned, checked against count_ref.json)
         run: python display-guard/bridge/get_count_model.py count_model.onnx
+      # go2rtc (MIT): العرض بلا إعادة ترميز. يُبنى من مصدره بنسخة مثبّتة (g2r/go2rtc_ref.json)، تجريبي ومطفي افتراضياً داخل البرنامج
+      - uses: actions/cache@v4
+        id: g2r
+        with:
+          path: go2rtc.exe
+          key: go2rtc-${{ hashFiles('display-guard/bridge/g2r/go2rtc_ref.json') }}
+      - name: go2rtc source (pinned commit)
+        if: steps.g2r.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ref = Get-Content display-guard/bridge/g2r/go2rtc_ref.json -Raw | ConvertFrom-Json
+          git init -q g2src
+          git -C g2src fetch -q --depth 1 $ref.repo $ref.commit
+          git -C g2src checkout -q FETCH_HEAD
+          if ((git -C g2src rev-parse HEAD) -ne $ref.commit) { throw 'go2rtc commit mismatch' }
+      - uses: actions/setup-go@v5
+        if: steps.g2r.outputs.cache-hit != 'true'
+        with:
+          go-version-file: g2src/go.mod
+          cache: false
+      - name: go2rtc build (Windows)
+        if: steps.g2r.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $env:CGO_ENABLED = '0'
+          Push-Location g2src; go build -trimpath -ldflags "-s -w" -o ..\go2rtc.exe .; $code = $LASTEXITCODE; Pop-Location
+          if ($code -ne 0) { throw 'go2rtc build failed' }
       - name: ffmpeg (essentials build, gyan.dev)
         shell: pwsh
         run: |
@@ -60,7 +87,7 @@ jobs:
           Copy-Item (Get-ChildItem ff -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName ffmpeg.exe
           .\ffmpeg.exe -version | Select-Object -First 1
       - name: Build
-        run: python -m PyInstaller --onefile --name Mirsad --add-binary "ffmpeg.exe;." --add-data "display-guard/haris.html;." --add-data "display-guard/bridge/help.html;." --add-data "display-guard/bridge/vid_head.json;." --add-data "display-guard/bridge/count.html;." --add-data "count_model.onnx;." --hidden-import mirsad_count --paths display-guard/bridge --add-data "mirsad_video.onnx;." --add-data "mp;mp" --collect-all numpy --collect-all onnxruntime display-guard/bridge/mirsad_bridge.py
+        run: python -m PyInstaller --onefile --name Mirsad --add-binary "ffmpeg.exe;." --add-data "display-guard/haris.html;." --add-data "display-guard/bridge/help.html;." --add-data "display-guard/bridge/vid_head.json;." --add-data "display-guard/bridge/count.html;." --add-binary "go2rtc.exe;." --add-data "display-guard/bridge/g2r;g2r" --add-data "count_model.onnx;." --hidden-import mirsad_count --paths display-guard/bridge --add-data "mirsad_video.onnx;." --add-data "mp;mp" --collect-all numpy --collect-all onnxruntime display-guard/bridge/mirsad_bridge.py
       - name: Smoke test (starts, serves /setup, video model answers)
         shell: pwsh
         run: |
@@ -86,6 +113,10 @@ jobs:
           if ($c.Content -notmatch '"model": *true') { throw ('carton model not built in: ' + $c.Content) }
           $cp = Invoke-WebRequest -Uri http://127.0.0.1:8765/count -UseBasicParsing
           if ($cp.Content.Length -lt 5000) { throw 'counter page not bundled' }
+          $g = Invoke-WebRequest -Uri http://127.0.0.1:8765/g2r/state.json -UseBasicParsing
+          if ($g.Content -notmatch '"bin": *true') { throw ('go2rtc not built in: ' + $g.Content) }
+          $gj = Invoke-WebRequest -Uri http://127.0.0.1:8765/g2r/video-rtc.js -UseBasicParsing
+          if ($gj.Content.Length -lt 20000) { throw 'go2rtc player not bundled' }
           # عملية تحليل العدّاد داخل الـ exe (‎--count-worker) تشتغل فعلاً بالنموذج الحقيقي وتحلل صور
           Invoke-WebRequest -Uri http://127.0.0.1:8765/count/settings -Method Post -ContentType 'application/json' -Body '{"cam": "smk", "enabled": true, "line": [0.1, 0.5, 0.9, 0.5]}' -UseBasicParsing | Out-Null
           $ok = $false

@@ -296,6 +296,7 @@ class Cam:
         self.cv = threading.Condition()
         self.want = threading.Event()   # ملف اختبار: يبدأ من أوله عند أول اتصال (حتى تطابق التجربة ما صُوّر)
         if not self.is_file: self.want.set()
+        self.light = False   # العرض من go2rtc (البث الأصلي بلا إعادة ترميز): بث التحليل يكفيه 8 صور/ث بنفس الحجم
         self.alive, self.proc, self.full = True, None, Full(self)
         threading.Thread(target=self.run, daemon=True).start()
 
@@ -314,6 +315,7 @@ class Cam:
                else [*(['-hwaccel', hw] if hw != 'none' else []), '-rtsp_transport', 'tcp', '-timeout', '10000000', '-i', self.src])
         if full: out = ['-fps_mode', 'passthrough', '-q:v', '2']   # كل صورة من الكاميرا مرة وحدة، بحجمها الأصلي
         elif self.is_file: out = ['-vf', 'fps=%d,scale=%d:-2' % (self.fps, self.width), '-q:v', '3']
+        elif self.light: out = ['-vf', "fps=8,scale='min(%d,iw)':-2" % self.width, '-q:v', '3']
         elif self.fps <= 0: out = ['-vf', "scale='min(%d,iw)':-2" % self.width, '-fps_mode', 'passthrough', '-q:v', '2']   # كاميرات قليلة: كل صور الكاميرا بسلاستها الأصلية
         else: out = ['-vf', "fps=%d,scale='min(%d,iw)':-2" % (self.fps, self.width), '-q:v', '3']
         return [FFMPEG, '-nostdin', '-loglevel', 'error', *([] if full or self.is_file else ['-progress', 'pipe:2', '-stats_period', '2']), *inp, '-an',
@@ -385,7 +387,8 @@ class Cam:
         return {'alert': a, 'id': self.id, 'name': self.name, 'host': cam_host(self.id), 'fps': self.fps, 'width': self.width, 'quality': 'high', 'slow': self.slow, 'frames': self.n,
                 'hb': round(time.time() - w) if w else None, 'full': self.full.running(),
                 'age': round(time.time() - self.t, 1) if self.t else None, 'ok': bool(self.t and time.time() - self.t < 5), 'waiting': not self.want.is_set(),
-                'error': safe(self.err), 'hint': hint(self.err), 'restarts': self.restarts, 'source': 'file' if self.is_file else safe(self.src)}
+                'error': safe(self.err), 'hint': hint(self.err), 'restarts': self.restarts, 'source': 'file' if self.is_file else safe(self.src),
+                'view': 'g2r' if G2R['ok'] and time.time() - G2R['live'].get(self.id, 0) < 20 else 'mjpeg', 'light': self.light}
 
 
 THUMB, THUMB_SEM = {}, threading.Semaphore(3)
@@ -1591,6 +1594,13 @@ class H(BaseHTTPRequestHandler):
                 num = lambda k: int((q.get(k) or ['0'])[0]) if (q.get(k) or ['0'])[0].isdigit() else 0
                 return self.jsend({'ok': True, 'p': round(p, 4), 'id': vid_log(cam, p, min(120, num('w')), 1 if num('cut') else 0)})
             except Exception as e: return self.jsend({'ok': False, 'error': str(e)[:120]})
+        if route == 'g2r/set':   # تشغيل/إطفاء العرض بلا إعادة ترميز
+            n = int(self.headers.get('Content-Length', 0) or 0)
+            if n > 4096 or not self.local_host(): self.rfile.read(n); return self.plain(403)
+            try: on = bool(json.loads(self.rfile.read(n).decode('utf-8') or '{}').get('on'))
+            except Exception: return self.plain(400)
+            with open(os.path.join(HERE, 'g2r_on.json'), 'w') as fh: json.dump({'on': on}, fh)
+            cam_log('العرض بلا إعادة ترميز (go2rtc): %s باليد' % ('تشغّل' if on else 'انطفى')); return self.plain(200, {'ok': True, 'on': on})
         if route.startswith('count/'):
             n = int(self.headers.get('Content-Length', 0) or 0)
             if n > 64 * 1024 or not self.local_host(): self.rfile.read(n); return self.plain(403)
@@ -1794,6 +1804,43 @@ class H(BaseHTTPRequestHandler):
         if 'json' in q: return self.jsend({'ok': True, 'first': cams[0]['id'] if cams else '', 'total': len(cfg['cameras']), 'nvrs': len(cfg['nvrs'])})
         self.head(200, 'text/html; charset=utf-8'); self.wfile.write(setup_page('✅ تم الحفظ. انتظر 10 ثواني ثم افتح «حالة الكاميرات» أو «فتح مِرصاد».'))
 
+    def g2r_ws(self, name):
+        # ممر WebSocket من المتصفح لـ go2rtc: الجسر يتأكد إن الطلب من هالحاسبة ويضيف كلمة السر (المتصفح ما يعرفها)
+        import base64
+        if name not in G2R['names'].values() or not self.headers.get('Sec-WebSocket-Key'): return self.plain(404)
+        try:
+            up = socket.create_connection(('127.0.0.1', G2R['port']), timeout=10)
+            up.sendall(('GET /api/ws?src=%s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\n'
+                        'Sec-WebSocket-Version: 13\r\nAuthorization: Basic %s\r\n\r\n' % (name, G2R['port'], self.headers['Sec-WebSocket-Key'].strip(),
+                        base64.b64encode(('mirsad:' + G2R['pw']).encode()).decode())).encode())
+            resp = b''
+            while b'\r\n\r\n' not in resp:
+                ch = up.recv(4096)
+                if not ch: raise OSError('go2rtc سكّر')
+                resp += ch
+        except Exception as e: return self.plain(502, {'error': str(e)[:100]})
+        self.close_connection = True; self.connection.sendall(resp)
+        if not resp.startswith(b'HTTP/1.1 101'): up.close(); return
+        up.settimeout(None); self.connection.settimeout(None)
+        def c2u():
+            try:
+                while True:
+                    b = self.rfile.read1(65536)
+                    if not b: break
+                    up.sendall(b)
+            except Exception: pass
+            try: up.shutdown(socket.SHUT_RDWR)
+            except Exception: pass
+        threading.Thread(target=c2u, daemon=True).start()
+        try:
+            while True:
+                b = up.recv(65536)
+                if not b: break
+                self.connection.sendall(b)
+        except Exception: pass
+        try: up.close()
+        except Exception: pass
+
     def count_get(self, r, qs):
         if r in ('', '/'):
             self.head(200, 'text/html; charset=utf-8'); self.wfile.write(count_page()); return
@@ -1844,6 +1891,26 @@ class H(BaseHTTPRequestHandler):
         if path == 'store.json':
             if not self.local_host(): return self.plain(403)
             with STORE_CV: return self.plain(200, {'store': 1, 'v': STORE['v'], 'seeded': STORE['seeded'], 'd': dict(STORE['d'])})
+        if path == 'g2r.json':   # هل هالكاميرا تنعرض من go2rtc؟
+            if not self.local_host(): return self.plain(403)
+            cid = (qs.get('id') or [''])[0]; return self.plain(200, {'ok': bool(G2R['ok'] and cid in G2R['names']), 'name': G2R['names'].get(cid)})
+        if path == 'g2r/state.json':
+            if not self.local_host(): return self.plain(403)
+            return self.plain(200, {'on': g2r_on(), 'bin': bool(g2r_bin()), 'ok': G2R['ok'], 'err': G2R['err'], 'restarts': G2R['restarts'],
+                                    'live': sorted(k for k, t in G2R['live'].items() if time.time() - t < 20)})
+        if path == 'g2r/live':   # العارض يگول «أعرض من go2rtc هسة»
+            if not self.local_host(): return self.plain(403)
+            cid = (qs.get('id') or [''])[0]
+            if cid in G2R['names']: G2R['live'][cid] = time.time()
+            return self.plain(200, {'ok': True})
+        if path == 'g2r/video-rtc.js':
+            for fp in [os.path.join(HERE, 'g2r', 'video-rtc.js')] + ([os.path.join(BUNDLE, 'g2r', 'video-rtc.js')] if BUNDLE else []):
+                if os.path.exists(fp):
+                    b = open(fp, 'rb').read(); self.send_response(200); self.send_header('Content-Type', 'text/javascript; charset=utf-8'); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b); return
+            return self.plain(404)
+        if path == 'g2r/ws':
+            if not self.local_host() or not G2R['ok']: return self.plain(403)
+            return self.g2r_ws((qs.get('src') or [''])[0])
         if path == 'count' or path.startswith('count/'):
             if not self.local_host(): return self.plain(403)
             return self.count_get(path[6:], qs)
@@ -2051,25 +2118,43 @@ WALLHB = {'t': time.time(), 'stop': False}
 # فكل تحليل يوگف الصورة لحظة. الحل: الصورة تنعرض بصفحة صغيرة لحالها على عنوان ثاني (v….localhost = عملية متصفح ثانية) داخل البلاطة،
 # فالتحليل مهما ثگل ما يوگفها. البلاطة تگولها: full (كبّر = الحجم الكامل) و hold (استراحة = آخر لقطة واگفة).
 VIEW_HTML = r'''<!doctype html><html><head><meta charset="utf-8"><title>view</title>
-<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}img,canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block}</style></head><body>
-<img id="a" alt=""><img id="b" alt="" hidden><canvas id="c" hidden></canvas>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}img,canvas,#g{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block}
+#g video{object-fit:contain;background:#000}#g[hidden]{display:none}</style></head><body>
+<img id="a" alt=""><img id="b" alt="" hidden><div id="g" hidden></div><canvas id="c" hidden></canvas>
 <script>
 const id=new URLSearchParams(location.search).get('id')||'', U='/cam/'+encodeURIComponent(id)+'.mjpg', a=document.getElementById('a'), b=document.getElementById('b'), c=document.getElementById('c');
 let full=false, held=false;
 const open=(im,u)=>{ im.src=u+(u.indexOf('?')<0?'?':'&')+'r='+Date.now(); }, shut=im=>{ im.removeAttribute('src'); im.src=''; };
-a.onerror=()=>setTimeout(()=>{ if(!held) open(a,U); },3000);
-b.onerror=()=>setTimeout(()=>{ if(full&&!held) open(b,U+'?full=1'); },3000);
-open(a,U);
+// go2rtc: البث الأصلي نفسه بلا إعادة ترميز (المتصفح يفكّه بكرت الشاشة). إذا ما اشتغل خلال 12 ث أو وگف 8 ث نرجع للصور (MJPEG) ونجرب بعد 5 دقايق
+const g=document.getElementById('g'); let G=null, gname=null, gnext=0;
+const gon=()=>!!(G&&G.ok);
+async function gstart(){ if(held||G) return; gnext=Date.now()+300000;
+  try{ if(!gname){ const j=await (await fetch('/g2r.json?id='+encodeURIComponent(id))).json(); if(!j.ok) return; gname=j.name; }
+    const {VideoRTC}=await import('/g2r/video-rtc.js'); if(!customElements.get('video-rtc')) customElements.define('video-rtc',VideoRTC);
+    const el=document.createElement('video-rtc'); el.mode='mse'; el.media='video'; el.background=true; el.visibilityCheck=false; g.appendChild(el);
+    el.src=location.origin+'/g2r/ws?src='+gname; G={el,t0:Date.now(),ok:false,ct:-1,tct:Date.now()}; }catch(e){ G=null; } }
+function gstop(back){ if(!G) return; try{ G.el.remove(); }catch(e){} const was=G.ok; G=null; g.hidden=true; if(back&&!held){ open(a,U); if(full) open(b,U+'?full=1'); } return was; }
+setInterval(()=>{ if(!G){ if(!held&&Date.now()>gnext) gstart(); return; } const v=G.el.video; if(!v) return; v.controls=false;
+  if(v.currentTime!==G.ct){ G.ct=v.currentTime; G.tct=Date.now(); }
+  const moving=v.readyState>=2&&Date.now()-G.tct<1500;
+  if(!G.ok&&moving&&v.videoWidth){ G.ok=true; g.hidden=false; shut(a); shut(b); b.hidden=true; c.hidden=true; }
+  else if(!G.ok&&Date.now()-G.t0>12000) gstop(false);
+  else if(G.ok&&Date.now()-G.tct>8000) gstop(true); },250);
+setInterval(()=>{ if(gon()&&!held) fetch('/g2r/live?id='+encodeURIComponent(id)).catch(()=>{}); },5000);
+a.onerror=()=>setTimeout(()=>{ if(!held&&!gon()) open(a,U); },3000);
+b.onerror=()=>setTimeout(()=>{ if(full&&!held&&!gon()) open(b,U+'?full=1'); },3000);
+open(a,U); gstart();
 // الحجم الكامل يطلع أول ما توصل أول صورة منه، ولوحة الاستراحة تنشال أول ما يرجع البث
-setInterval(()=>{ b.hidden=!(full&&!held&&b.naturalWidth); if(!held&&!c.hidden&&a.naturalWidth) c.hidden=true; },150);
+setInterval(()=>{ b.hidden=!(full&&!held&&b.naturalWidth&&!gon()); if(!held&&!c.hidden&&(a.naturalWidth||gon())) c.hidden=true; },150);
 addEventListener('message',ev=>{ if(ev.source!==parent||!/^http:\/\/k[a-z0-9]+\.localhost(:\d+)?$/.test(ev.origin)) return; const m=ev.data||{};
-  if('full' in m && !!m.full!==full){ full=!!m.full; if(full){ if(!held) open(b,U+'?full=1'); } else { b.hidden=true; shut(b); } }
+  if('full' in m && !!m.full!==full){ full=!!m.full; if(!gon()){ if(full){ if(!held) open(b,U+'?full=1'); } else { b.hidden=true; shut(b); } } }   // go2rtc هو أصلاً بالحجم الكامل
   if('hold' in m && !!m.hold!==held){ held=!!m.hold;
-    if(held){ const im=full&&b.naturalWidth?b:a; if(im.naturalWidth){ c.width=im.naturalWidth; c.height=im.naturalHeight; c.getContext('2d').drawImage(im,0,0); c.hidden=false; } shut(a); shut(b); b.hidden=true; }
-    else { open(a,U); if(full) open(b,U+'?full=1'); } } });
+    if(held){ const v=gon()&&G.el.video, im=full&&b.naturalWidth?b:a, w=v?v.videoWidth:im.naturalWidth, h=v?v.videoHeight:im.naturalHeight;
+      if(w){ c.width=w; c.height=h; c.getContext('2d').drawImage(v||im,0,0,w,h); c.hidden=false; } const wasG=gstop(false); shut(a); shut(b); b.hidden=true; if(wasG) gnext=0; }
+    else { if(gnext===0||gname){ gnext=0; gstart(); } open(a,U); if(full) open(b,U+'?full=1'); } } });
 // نبضة للبلاطة: العارض حي ويرسم (للاختبار والتشخيص)
 let n=0, gap=0, last=performance.now(); const raf=()=>{ const t=performance.now(); gap=Math.max(gap,t-last); last=t; n++; requestAnimationFrame(raf); }; requestAnimationFrame(raf);
-setInterval(()=>{ try{ parent.postMessage({mirsadView:1,w:a.naturalWidth,fw:b.naturalWidth,full:full&&!b.hidden,held:held&&!c.hidden,gap:Math.round(gap),n:n,vw:innerWidth,vh:innerHeight},'*'); }catch(e){} gap=0; },1000);
+setInterval(()=>{ try{ const v=gon()&&G.el.video; parent.postMessage({mirsadView:1,w:v?v.videoWidth:a.naturalWidth,fw:v?v.videoWidth:b.naturalWidth,full:full&&(!!v||!b.hidden),held:held&&!c.hidden,gap:Math.round(gap),n:n,vw:innerWidth,vh:innerHeight,mode:v?'g2r':'mjpeg'},'*'); }catch(e){} gap=0; },1000);
 </script></body></html>'''
 UI_VER, UI_RE, APP = 7, re.compile(rb'<meta name="mirsad-ui" content="(\d+)"'), {'fp': '', 'old': False}
 def ui_ver(fp):
@@ -2148,6 +2233,80 @@ def watchdog(port, grace=int(os.environ.get('MIRSAD_WD_GRACE', 200))):
             print('الحارس: جدار الكاميرات مسدود أو واگف، أفتحه من جديد', flush=True)
             WALLHB['t'] = time.time()   # مهلة قبل المحاولة الجاية
             open_wall(port)
+# ----- go2rtc (MIT، طلب المستخدم 2026-12-06): الجدار يعرض البث الرئيسي نفسه بلا إعادة ترميز (MSE بالمتصفح، فكّه بكرت الشاشة)،
+# مثل Frigate. ما يوصله غير مِرصاد: يسمع على 127.0.0.1 بكلمة سر جديدة كل تشغيل، بلا خادم RTSP ولا WebRTC ولا exec، والمتصفح يوصله من
+# خلال الجسر بس (/g2r/ws). الإعداد بالملف بلا أسرار (${MIRSAD_SRC_n})، الروابط بكلمات السر تنطى بمتغيرات البيئة.
+# إذا ماكو go2rtc أو الكاميرا ما تشتغل بيه (مثلاً H.265 والمتصفح ما يدعمه) العارض يرجع وحده للطريقة القديمة (MJPEG).
+G2R = {'proc': None, 'port': 0, 'pw': '', 'names': {}, 'err': '', 'ok': False, 'sig': None, 'live': {}, 'restarts': 0}
+def g2r_bin():
+    for fp in [os.environ.get('MIRSAD_GO2RTC') or ''] + ([os.path.join(BUNDLE, 'go2rtc.exe')] if BUNDLE else []) + [os.path.join(HERE, 'go2rtc.exe'), os.path.join(HERE, 'go2rtc')]:
+        if fp and os.path.isfile(fp): return fp
+    return None
+def g2r_on():
+    # تجريبي ومطفي افتراضياً لحد ما ينفحص على حاسبة المستخدم: يتشغّل من «📦 العدّاد ← 🩺 صحة البث» (g2r_on.json يمّ البرنامج) أو go2rtc: true
+    if CFG.get('go2rtc') is False: return False
+    try: return bool(json.load(open(os.path.join(HERE, 'g2r_on.json'))).get('on')) or CFG.get('go2rtc') is True
+    except Exception: return CFG.get('go2rtc') is True
+def g2r_name(cid): return 'c' + hashlib.md5(cid.encode('utf-8')).hexdigest()[:10]
+def g2r_port(want):
+    for p in range(want, want + 20):
+        try:
+            s = socket.socket(); s.bind(('127.0.0.1', p)); s.close(); return p
+        except OSError: pass
+    return want
+def g2r_api(path, timeout=3):
+    import base64
+    rq = urllib.request.Request('http://127.0.0.1:%d%s' % (G2R['port'], path), headers={'Authorization': 'Basic ' + base64.b64encode(('mirsad:' + G2R['pw']).encode()).decode()})
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(rq, timeout=timeout) as r: return r.read()
+def g2r_stop():
+    p = G2R['proc']; G2R['ok'] = False; G2R['proc'] = None
+    if p and p.poll() is None:
+        try: p.kill(); p.wait(5)
+        except Exception: pass
+def g2r_start(cams):
+    g2r_stop(); exe = g2r_bin()
+    G2R['pw'] = uuid.uuid4().hex; G2R['port'] = g2r_port(int(CFG.get('g2r_port', 1984))); env = dict(os.environ, MIRSAD_G2R_PW=G2R['pw']); streams, names = {}, {}
+    for i, c in enumerate(cams):
+        n = g2r_name(c.id); names[c.id] = n
+        if c.is_file: streams[n] = 'ffmpeg:%s#input=loopfile#video=copy' % os.path.abspath(c.src)
+        else: env['MIRSAD_SRC_%d' % i] = c.src; streams[n] = '${MIRSAD_SRC_%d}' % i
+    conf = {'app': {'modules': ['api', 'ws', 'mp4', 'rtsp', 'ffmpeg']}, 'log': {'level': 'warn', 'format': 'text'},
+            'api': {'listen': '127.0.0.1:%d' % G2R['port'], 'username': 'mirsad', 'password': '${MIRSAD_G2R_PW}', 'local_auth': True},
+            'rtsp': {'listen': ''}, 'ffmpeg': {'bin': FFMPEG, 'loopfile': '-re -stream_loop -1 -i {input}'}, 'streams': streams}
+    fp = os.path.join(HERE, 'mirsad_go2rtc.yaml')
+    with open(fp, 'w', encoding='utf-8') as fh: json.dump(conf, fh, ensure_ascii=False, indent=1)
+    tail = collections.deque(maxlen=20)
+    p = subprocess.Popen([exe, '-config', fp], cwd=HERE, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    threading.Thread(target=lambda: [tail.append(l[:300]) for l in iter(p.stdout.readline, b'')], daemon=True).start()
+    G2R.update(proc=p, names=names, tail=tail)
+    for _ in range(40):
+        time.sleep(0.25)
+        if p.poll() is not None: break
+        try: g2r_api('/api'); G2R['ok'] = True; G2R['err'] = ''; return True
+        except Exception: pass
+    G2R['err'] = (b''.join(tail).decode('utf-8', 'replace').strip().splitlines() or ['go2rtc ما اشتغل'])[-1][:200]; g2r_stop(); return False
+def g2r_loop():
+    while True:
+        try:
+            cams = [c for c in list(CAMS.values())]
+            want = g2r_on() and bool(g2r_bin()) and bool(cams)
+            sig = tuple(sorted((c.id, c.src) for c in cams)) if want else None
+            alive = bool(G2R['proc'] and G2R['proc'].poll() is None)
+            if sig != G2R['sig'] or (want and not alive):
+                if G2R['sig'] == sig and want: G2R['restarts'] += 1; cam_log('go2rtc وقف — %s — أعيد تشغيله' % G2R.get('err') or '')
+                G2R['sig'] = sig
+                if want: G2R['live'] = {}; ok = g2r_start(cams); (not ok) and cam_log('go2rtc ما اشتغل: %s (العرض يبقى بالطريقة القديمة)' % G2R['err'])
+                else: g2r_stop()
+            for c in cams:   # البلاطة اللي تعرض من go2rtc: بث التحليل يخف لـ 8 صور/ث (يرجع كامل إذا العرض رجع للقديم 20 ث)
+                light = G2R['ok'] and time.time() - G2R['live'].get(c.id, 0) < 20 and not c.is_file
+                if light != c.light:
+                    c.light = light; cam_log('[%s] %s' % (c.id, 'العرض صار من البث الأصلي بلا إعادة ترميز (go2rtc)، والتحليل 8 صور/ث' if light else 'العرض رجع للطريقة القديمة، التحليل بكل الصور'))
+                    try: c.proc and c.proc.kill()
+                    except Exception: pass
+        except Exception as e: G2R['err'] = str(e)[:200]
+        time.sleep(3 if G2R['ok'] or not G2R['sig'] else 10)
+
+
 # ----- عدّاد الكراتين (mirsad_count.py): كاميرا وحدة، التحليل بعملية منفصلة على البث الخفيف، ومقاطع بلا إعادة ترميز -----
 COUNTER = None
 def count_cam(cid, stream=2):
@@ -2204,6 +2363,7 @@ def main():
         except Exception: pass
     store_load(); threading.Thread(target=store_saver, daemon=True).start()
     count_start()
+    threading.Thread(target=g2r_loop, daemon=True).start()   # العرض بلا إعادة ترميز (إذا go2rtc موجود)
     keep_awake(); threading.Thread(target=watchdog, args=(port,), daemon=True).start()
     threading.Thread(target=cases_loop, daemon=True).start()   # فهرس الحالات بالخلفية (الطلبات ما تلمس القرص)
     threading.Thread(target=lag_loop, daemon=True).start()

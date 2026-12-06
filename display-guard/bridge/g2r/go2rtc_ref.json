@@ -1,0 +1,6 @@
+{
+ "_": "go2rtc (MIT) built from source in CI at this pinned commit; serves the cameras' main stream to the wall without re-encoding (MSE). Only Mirsad can reach it: 127.0.0.1, password per run, no RTSP/WebRTC server, no exec module.",
+ "repo": "https://github.com/AlexxIT/go2rtc",
+ "commit": "0762f76d259bc2538d181885cf76ad3eeb355884",
+ "version": "1.10.0"
+}

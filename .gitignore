@@ -24,3 +24,7 @@ display-guard/bridge/vid_head.prev.json
 display-guard/bridge/mirsad_cams.log
 display-guard/bridge/count/
 display-guard/bridge/count_model.onnx
+display-guard/bridge/g2r_on.json
+display-guard/bridge/mirsad_go2rtc.yaml
+display-guard/bridge/go2rtc
+display-guard/bridge/go2rtc.exe

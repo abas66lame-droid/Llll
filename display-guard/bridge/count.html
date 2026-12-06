@@ -3,7 +3,7 @@
 <title>عدّاد الكراتين — مِرصاد</title>
 <style>
 :root{--bg:#050d1f;--p:#0b1a36;--p2:#10244a;--ln:#1d3563;--ink:#eaf2ff;--mut:#8fa6c8;--cy:#35c8ff;--ok:#45d39a;--bad:#ff7a7a;--gold:#e8c46a}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "Segoe UI",Tahoma,sans-serif}
+[hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "Segoe UI",Tahoma,sans-serif}
 header{display:flex;gap:6px;flex-wrap:wrap;padding:10px 12px;background:var(--p);border-bottom:1px solid var(--ln);position:sticky;top:0;z-index:5}
 header b{margin-left:10px;align-self:center}
 .tab{background:var(--p2);color:var(--ink);border:1px solid var(--ln);border-radius:10px;padding:7px 12px;cursor:pointer;font:inherit}
@@ -55,6 +55,8 @@ video{max-width:100%;border-radius:8px;margin-top:6px}.bar{height:14px;backgroun
 
 <section id="health"><div class="card"><h2>صحة البث والتحليل</h2><table id="htab"></table><p class="mut" id="hwall"></p>
 <p><a href="/count/log.txt" target="_blank" style="color:var(--cy)">سجل الانقطاعات (بوقتها وكاميرتها)</a> · <a href="/diag.txt" target="_blank" style="color:var(--cy)">🩺 تشخيص كامل</a></p></div>
+<div class="card"><h2>العرض بلا إعادة ترميز (تجريبي)</h2><p class="mut">الجدار يعرض البث الأصلي للكاميرا نفسه (go2rtc) والمتصفح يفكّه بكرت الشاشة، بدل ما البرنامج يحوّله لصور. إذا ما اشتغل على كاميرا، يرجع وحده للطريقة القديمة.</p>
+<p id="g2s" class="mut"></p><button class="b" id="g2b">تشغيل</button></div>
 <div class="card"><h2>اختبار 24 ساعة</h2><div id="soak" class="mut"></div><button class="b" id="soakgo" style="margin-top:8px">ابدأ اختبار 24 ساعة</button></div></section>
 
 <section id="learn"><div class="card"><h2>شنو تعلّم من أجوبتك</h2><p id="lstate"></p><table id="ltab"></table>
@@ -131,6 +133,9 @@ function loadHealth(){const h=ST.hb||{}, s=ST.sup, f=(v,u)=>v==null?'—':v+(u||
  const k=ST.soak;let t='ما بادئ.';if(k){const n=k.now||{};t=(k.end?'<b>'+(n.pass?'<span class="good">نجح ✓</span>':'<span class="badc">ما نجح ✗</span>')+'</b> ':'شغّال من '+n.hours+' ساعة من '+k.hours+'. ')+
   '<br>'+(n.checks||[]).map(c=>(c[1]?'✓ ':'✗ ')+c[0]).join('<br>')+'<br>إعادة اتصال '+k.reconnects+' · تجمّد '+k.freezes+' · إعادة تشغيل التحليل '+k.worker_restarts+' · تسجيل '+k.rec_restarts}
  $('#soak').innerHTML=t}
+async function g2(){const j=await J('/g2r/state.json');G2=j;$('#g2s').innerHTML=!j.bin?'go2rtc مو موجود بهالنسخة.':!j.on?'مطفي.':j.ok?'<span class="good">شغّال</span>'+(j.live.length?' · كاميرات تنعرض منه هسة: '+j.live.length:' · ينتظر الجدار')+(j.restarts?' · إعادات '+j.restarts:''):'<span class="flag">ما اشتغل: '+(j.err||'…')+'</span>';
+ $('#g2b').textContent=j.on?'إطفاء':'تشغيل';$('#g2b').hidden=!j.bin}
+let G2={};$('#g2b').onclick=async()=>{await post('/g2r/set',{on:!G2.on});toast(G2.on?'انطفى':'تشغّل: افتح الجدار من جديد');g2()};
 $('#soakgo').onclick=async()=>{if(!confirm('نبدي اختبار 24 ساعة؟ خلي الحاسبة شغّالة وما تطفيها.'))return;await post('/count/soak',{hours:24});loadState()};
 // ---------- التعلّم ----------
 function loadLearn(){const m=ST.models;$('#lstate').innerHTML='الأجوبة اللي تنفع للتدريب: <b>'+ST.rows+'</b> · التدريب الجاي بعد كل <b>'+ST.need+'</b> جواب جديد (بالليل، ما يأثر على البث). النسخة الحالية: <b>'+(m.current?'v'+m.current:'الأصلية')+'</b>';
@@ -141,7 +146,7 @@ function loadLearn(){const m=ST.models;$('#lstate').innerHTML='الأجوبة ا
 $('#trainnow').onclick=async()=>{const r=await post('/count/train',{});toast(r.r?r.r.why:'ما صار تدريب');loadState()};
 // ---------- التحديث ----------
 async function loadState(){ST=await J('/count/state.json');$('#qn').hidden=!ST.q.open||!ST.q.left;$('#qn').textContent=Math.min(ST.q.open,ST.q.left);
- if(TAB==='today')loadToday();if(TAB==='set')fillSet();if(TAB==='health')loadHealth();if(TAB==='learn')loadLearn()}
+ if(TAB==='today')loadToday();if(TAB==='set')fillSet();if(TAB==='health'){loadHealth();g2()}if(TAB==='learn')loadLearn()}
 async function load(){await loadState();if(TAB==='q')loadQ();if(TAB==='days')loadDays();if(TAB==='set'){fillSet();liveTick()}}
 async function liveTick(){if(TAB!=='set')return;try{J.live=await J('/count/live.json')}catch(e){}$('#limg').src='/count/live.bmp?'+Date.now()}
 setInterval(()=>{if(TAB==='set')liveTick();if(TAB==='health'||TAB==='today')loadState()},2000);
