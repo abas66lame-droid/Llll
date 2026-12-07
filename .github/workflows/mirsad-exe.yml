@@ -87,7 +87,7 @@ jobs:
           Copy-Item (Get-ChildItem ff -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName ffmpeg.exe
           .\ffmpeg.exe -version | Select-Object -First 1
       - name: Build
-        run: python -m PyInstaller --onefile --name Mirsad --add-binary "ffmpeg.exe;." --add-data "display-guard/haris.html;." --add-data "display-guard/bridge/help.html;." --add-data "display-guard/bridge/vid_head.json;." --add-data "display-guard/bridge/count.html;." --add-binary "go2rtc.exe;." --add-data "display-guard/bridge/g2r;g2r" --add-data "count_model.onnx;." --hidden-import mirsad_count --paths display-guard/bridge --add-data "mirsad_video.onnx;." --add-data "mp;mp" --collect-all numpy --collect-all onnxruntime display-guard/bridge/mirsad_bridge.py
+        run: python -m PyInstaller --onefile --name Mirsad --add-binary "ffmpeg.exe;." --add-data "display-guard/haris.html;." --add-data "display-guard/bridge/help.html;." --add-data "display-guard/bridge/vid_head.json;." --add-data "display-guard/bridge/count.html;." --add-data "display-guard/bridge/scale.html;." --hidden-import mirsad_scale --add-binary "go2rtc.exe;." --add-data "display-guard/bridge/g2r;g2r" --add-data "count_model.onnx;." --hidden-import mirsad_count --paths display-guard/bridge --add-data "mirsad_video.onnx;." --add-data "mp;mp" --collect-all numpy --collect-all onnxruntime display-guard/bridge/mirsad_bridge.py
       - name: Smoke test (starts, serves /setup, video model answers)
         shell: pwsh
         run: |
@@ -111,6 +111,10 @@ jobs:
           Write-Host $j.Content
           $c = Invoke-WebRequest -Uri http://127.0.0.1:8765/count/state.json -UseBasicParsing
           if ($c.Content -notmatch '"model": *true') { throw ('carton model not built in: ' + $c.Content) }
+          $sc = Invoke-WebRequest -Uri http://127.0.0.1:8765/scale -UseBasicParsing
+          if ($sc.Content.Length -lt 3000) { throw 'scale page not bundled' }
+          $ss = Invoke-WebRequest -Uri http://127.0.0.1:8765/scale/state.json -UseBasicParsing
+          if ($ss.Content -notmatch '"scales"') { throw ('scale module not built in: ' + $ss.Content) }
           $cp = Invoke-WebRequest -Uri http://127.0.0.1:8765/count -UseBasicParsing
           if ($cp.Content.Length -lt 5000) { throw 'counter page not bundled' }
           $g = Invoke-WebRequest -Uri http://127.0.0.1:8765/g2r/state.json -UseBasicParsing

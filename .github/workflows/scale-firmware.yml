@@ -1,0 +1,38 @@
+# يبني برنامج قطعة الميزان (ESP32 + HX711) من scale/mirsad_scale/mirsad_scale.ino: ملف واحد mirsad_scale.merged.bin
+# ينحط على القطعة من متصفح Chrome بصفحة Espressif الرسمية (esptool-js) على العنوان 0x0 — بلا تنصيب أي برنامج.
+name: Build scale firmware
+on:
+  push:
+    paths: ['display-guard/scale/**', '.github/workflows/scale-firmware.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fw:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: arduino-cli (pinned)
+        run: |
+          curl -fsSL https://github.com/arduino/arduino-cli/releases/download/v1.1.1/arduino-cli_1.1.1_Linux_64bit.tar.gz | tar xz -C /usr/local/bin arduino-cli
+          arduino-cli version
+      - uses: actions/cache@v4
+        with:
+          path: ~/.arduino15
+          key: esp32core-3.0.7
+      - name: ESP32 core 3.0.7
+        run: |
+          arduino-cli config init --overwrite --additional-urls https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32@3.0.7
+      - name: Compile
+        run: |
+          arduino-cli compile --fqbn esp32:esp32:esp32 --export-binaries --output-dir out display-guard/scale/mirsad_scale
+          ls -la out
+          cp out/mirsad_scale.ino.merged.bin mirsad_scale.merged.bin
+          test $(stat -c %s mirsad_scale.merged.bin) -gt 200000
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mirsad-Scale-firmware
+          path: mirsad_scale.merged.bin
+          retention-days: 60

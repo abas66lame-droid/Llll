@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>الميزان — مِرصاد</title>
+<style>
+:root{--bg:#050d1f;--p:#0b1a36;--p2:#10244a;--ln:#1d3563;--ink:#eaf2ff;--mut:#8fa6c8;--cy:#35c8ff;--ok:#45d39a;--bad:#ff7a7a;--gold:#e8c46a}
+[hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "Segoe UI",Tahoma,sans-serif}
+header{display:flex;gap:10px;align-items:center;padding:10px 14px;background:var(--p);border-bottom:1px solid var(--ln);position:sticky;top:0;z-index:5}header b{font-size:18px}
+main{max-width:980px;margin:auto;padding:14px 12px 80px}
+.card{background:var(--p);border:1px solid var(--ln);border-radius:14px;padding:14px;margin-bottom:12px}
+h2{margin:0;font-size:18px}.mut{color:var(--mut);font-size:13px}.good{color:var(--ok)}.bad{color:var(--bad)}.flag{color:var(--gold)}
+button.b{font:inherit;padding:9px 14px;border-radius:10px;border:0;background:var(--cy);color:#06142e;font-weight:700;cursor:pointer}
+button.b2{background:var(--p2);color:var(--ink);border:1px solid var(--ln);font-weight:600}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.big{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}.big div{flex:1;min-width:140px;background:var(--p2);border-radius:12px;padding:10px;text-align:center}.big b{display:block;font-size:34px;line-height:1.2}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block;background:var(--bad)}.dot.on{background:var(--ok)}
+.warn{background:#3a2c05;border:1px solid var(--gold);border-radius:12px;padding:12px;margin:10px 0}
+canvas{width:100%;height:90px;background:#081633;border-radius:10px;display:block}
+.q{border:2px solid var(--gold);border-radius:12px;padding:12px;margin:10px 0}.q img,.ev img{max-width:100%;border-radius:8px;background:#000}
+.nb{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.nb button{min-width:54px}
+.ev{display:flex;gap:10px;border-top:1px solid var(--ln);padding:8px 0;flex-wrap:wrap;align-items:flex-start}.ev img{width:140px}
+select,input{font:inherit;background:#081633;color:#fff;border:1px solid var(--ln);border-radius:8px;padding:6px 8px}input.n{width:80px}
+#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--p2);border:1px solid var(--cy);border-radius:10px;padding:8px 14px;display:none}
+</style></head><body>
+<header><b>⚖️ الميزان</b><span class="mut">كم علبة طلعت من العلّاگة، من الوزن</span></header>
+<main><div id="none" class="card" hidden><h2>ماكو ميزان متصل بعد</h2>
+<ol><li>شغّل قطعة الميزان (شاحن موبايل عادي).</li><li>أول مرة: من الموبايل اتصل بالواي فاي «Mirsad-Scale-…» (الرمز 12345678) واختار واي فاي المحل.</li>
+<li>خلي هالحاسبة على نفس الواي فاي/الشبكة. مِرصاد يلكَه وحده خلال ثواني.</li></ol><p class="mut" id="nonet"></p></div>
+<div id="list"></div></main><div id="toast"></div>
+<script>
+const $=s=>document.querySelector(s),E=x=>String(x==null?'':x).replace(/[<>&"]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c]));
+let ST=null,OPEN={};
+function toast(t){const e=$('#toast');e.textContent=t;e.style.display='block';clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',3000)}
+async function post(u,j){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(j)});const o=await r.json().catch(()=>({}));if(!r.ok)throw new Error(o.error||r.status);return o}
+const tm=t=>new Date(t*1000).toLocaleTimeString('ar-IQ',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+const what=e=>e.kind==='taken'?'<b class="good">طلعت '+e.n+'</b>':e.kind==='returned'?'<b>رجعت '+(-e.n)+'</b>':e.kind==='touch'?'<span class="mut">لمسة (ولا شي)</span>':'<b class="flag">❓ مو متأكد</b>';
+const nums=(e)=>'<div class="nb">'+[[-2,'رجعت 2'],[-1,'رجعت 1'],[0,'ولا شي'],[1,'1'],[2,'2'],[3,'3'],[4,'4'],[5,'5']].map(([n,l])=>'<button class="b'+(n<=0?' b2':'')+'" data-e="'+E(e.id)+'" data-n="'+n+'">'+l+'</button>').join('')+'</div>';
+function card(s){const q=s.events.find(e=>e.kind==='unsure'),cams=ST.cams.map(c=>'<option value="'+E(c.id)+'"'+(c.id===s.cam?' selected':'')+'>'+E(c.name)+'</option>').join('');
+ return '<div class="card" data-s="'+E(s.id)+'"><div class="row"><span class="dot'+(s.online?' on':'')+'"></span><h2>'+E(s.name)+'</h2><span class="mut">'+(s.online?'متصل':'مو متصل'+(s.err?' ('+E(s.err)+')':''))+(s.moving?' · <b class="flag">✋ إيد على العلّاگة</b>':'')+'</span>'+
+ '<span style="margin-inline-start:auto" class="mut">الكاميرا: <select data-cam>'+'<option value="">بلا كاميرا</option>'+cams+'</select></span></div>'+
+ (!s.calibrated?'<div class="warn">'+(s.calibrating?'⏳ <b>هسة شيل علبة وحدة بس من العلّاگة، وانتظر ثانيتين.</b>':'<b>خطوة وحدة قبل ما يبدي:</b> اضغط الزر، وبعدين شيل علبة وحدة من العلّاگة.<br><button class="b" data-calib>⚖️ عرّفه وزن العلبة</button>')+'</div>':'')+
+ '<div class="big"><div><span class="mut">طلعت اليوم</span><b class="vout">'+s.out+'</b><span class="mut">'+(s.back?'(رجعت '+s.back+')':'')+'</span></div><div><span class="mut">بالعلّاگة هسة</span><b>'+(s.now==null?'—':s.now)+'</b>'+
+ '<span class="mut"><input class="n" data-now type="number" min="0" max="99" placeholder="كم بيها؟"> <button class="b b2" data-nowb>حفظ</button></span></div></div>'+
+ '<canvas data-cv></canvas><p class="mut" style="margin:4px 0 0">الخط: الوزن آخر دقيقة '+(s.calibrated?'بالعلب (نزل = طلعت)':'(قبل المعايرة)')+'</p>'+
+ (q?'<div class="q"><b>❓ كم علبة طلعت؟</b> <span class="mut">'+tm(q.t)+(q.x!=null?' · الوزن يكول تقريباً '+q.x:'')+'</span>'+(q.img?'<br><img src="/scale/img?f='+E(q.img)+'" alt="">':'')+nums(q)+'</div>':'')+
+ '<h2 style="margin-top:10px">الأحداث اليوم</h2>'+(s.events.map(e=>'<div class="ev">'+(e.img?'<img src="/scale/img?f='+E(e.img)+'" alt="">':'')+'<div style="flex:1"><span class="mut">'+tm(e.t)+'</span> '+what(e)+(e.fixed?' <span class="mut">(صحّحتها)</span>':'')+(e.calib?' <span class="mut">(وزن العلبة)</span>':'')+
+  ' <button class="b b2" data-open="'+E(e.id)+'">✏️ صحّح</button>'+(OPEN[e.id]?nums(e):'')+'</div></div>').join('')||'<p class="mut">بعد ماكو أحداث اليوم.</p>')+'</div>'}
+function spark(cv,L){const r=cv.getBoundingClientRect();cv.width=r.width*devicePixelRatio;cv.height=r.height*devicePixelRatio;const x=cv.getContext('2d');if(L.length<2)return;
+ const vs=L.map(p=>p[1]),lo=Math.min(...vs,-1),hi=Math.max(...vs,1),t0=L[0][0],t1=L[L.length-1][0]||t0+1;x.strokeStyle='#35c8ff';x.lineWidth=2*devicePixelRatio;x.beginPath();
+ L.forEach((p,i)=>{const X=(p[0]-t0)/Math.max(1,t1-t0)*cv.width,Y=cv.height-(p[1]-lo)/(hi-lo)*cv.height*0.9-cv.height*0.05;i?x.lineTo(X,Y):x.moveTo(X,Y)});x.stroke()}
+async function load(){try{ST=await (await fetch('/scale/state.json',{cache:'no-store'})).json()}catch(e){return}
+ $('#none').hidden=!!ST.scales.length;const h=ST.scales.map(card).join('');const L=$('#list');
+ const a=document.activeElement;if(L._h!==h&&!(a&&a.tagName==='INPUT'&&L.contains(a))){L._h=h;L.innerHTML=h}   // بس وقت تكتب رقم ما نعيد الرسم
+ ST.scales.forEach(s=>{const cv=L.querySelector('[data-s="'+CSS.escape(s.id)+'"] [data-cv]');if(cv)spark(cv,s.live)})}
+$('#list').onclick=async e=>{const c=e.target.closest('[data-s]');if(!c)return;const id=c.dataset.s,b=e.target;
+ try{if(b.dataset.calib!=null){await post('/scale/set',{id,calib:1});toast('هسة شيل علبة وحدة')}
+  else if(b.dataset.e){await post('/scale/fix',{eid:b.dataset.e,n:+b.dataset.n});delete OPEN[b.dataset.e];toast('✓ انحفظ')}
+  else if(b.dataset.open){OPEN[b.dataset.open]=!OPEN[b.dataset.open]}
+  else if(b.dataset.nowb!=null){const v=c.querySelector('[data-now]').value;if(v==='')return toast('اكتب كم علبة بيها هسة');await post('/scale/set',{id,now:+v});toast('✓ انحفظ')}
+  else return;}catch(x){toast('❌ '+x.message)}$('#list')._h='';load()};
+$('#list').onchange=async e=>{const c=e.target.closest('[data-s]');if(!c||e.target.dataset.cam==null)return;await post('/scale/set',{id:c.dataset.s,cam:e.target.value});toast('✓ انربطت الكاميرا');$('#list')._h='';load()};
+load();setInterval(load,700);
+</script></body></html>

@@ -13,6 +13,8 @@ import xml.etree.ElementTree as ET
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try: import mirsad_count   # عدّاد الكراتين (ملف بجانب الجسر؛ داخل Mirsad.exe مع البرنامج)
 except Exception: mirsad_count = None
+try: import mirsad_scale   # ميزان العلّاگات (ESP32 + خلية وزن)
+except Exception: mirsad_scale = None
 
 # ملف exe واحد (PyInstaller): ffmpeg وصفحة مِرصاد داخل الحزمة
 BUNDLE = getattr(sys, '_MEIPASS', None)
@@ -1532,7 +1534,7 @@ def wall_page():
 #qrb{display:none;width:min(720px,100%);background:#111a33;border:1px solid #2c3d6b;border-radius:10px;padding:8px 12px;font-size:14px}#vw.qr #qrb{display:block}#qrb small{color:#9fb0d0}#qrb .pg{height:6px;background:#24345c;border-radius:4px;margin:6px 0 2px;overflow:hidden}#qrb .pg i{display:block;height:100%;background:#22c55e}#qrb label{display:block;margin-top:6px;color:#fcd34d;cursor:pointer}#vw .bt button.sug{outline:3px solid #c4b5fd;outline-offset:2px}#vw .bt button.sug::after{content:" 🧠";font-weight:400}#vw .bt kbd{font:inherit;font-size:11px;opacity:.8;margin-inline-start:6px;border:1px solid currentColor;border-radius:4px;padding:0 4px}#top #qr{background:#f5c518;color:#06142e;border-color:#f5c518;font-weight:700}#top #qr .cn{background:#06142e;color:#f5c518}
 </style></head><body>
 <div id="top"><b>مِرصاد</b><span id="sum">…</span><span id="lg">🟢 طبيعي · 🟡 ضمن المهلة · 🔴 تنبيه</span><span id="ld" title="حمل الحاسبة">⚙ …</span><span class="sp"></span>
-<button id="ai" title="حالة الذكاء المحلي (يتنصب وحده). اضغط للتفاصيل">🧠 …</button><button id="tst" title="وضع الاختبار السريع: التنبيه يطلع بعد 10 ثواني بدل المهلة الطويلة، حتى تصير حالات أكثر وتصححها. اضغط للتبديل">…</button><button id="acc" title="نسبة الصح والخطأ من تصحيحك للحالات (✓ / ✗) بآخر 24 ساعة. اضغط للتفاصيل لكل كاميرا ولكل نوع">✓ صح — · ✗ خطأ —</button><a href="/cases/export" download id="ex" title="ملف التصحيحات: كل الحالات وتصحيحك ✓/✗ وأرقام القرار، بدون أي صورة. نزّله وأرسله للتحليل">📤 ملف التصحيحات</a><a href="/count" target="_blank" id="cnt" title="عدّاد الكراتين: الأسئلة، العدّ اليومي، المقاطع، ودقة العدّ">📦 العدّاد</a><a href="/diag.txt" target="_blank" id="dg" title="تشخيص: سبب كل فصلة لكل كاميرا. افتحه وانسخ النص وأرسله">🩺</a><button id="rbtn" title="اكتب سؤال عن اللي تشوفه الكاميرا، جوابه نعم أو لا">🧩 اسأل الكاميرا</button><a href="/pick" id="pk">▦ اختيار الكاميرات</a><button id="qr" hidden title="مراجعة سريعة: تنبيه واحد بالشاشة، تضغط ✓ أو ✗ (أو الأرقام 1 و2 بالكيبورد) وينقلك وحده للي بعده">⚡ راجع بسرعة<span id="qn" class="cn"></span></button><button id="cb">🔔 التنبيهات<span id="cn" class="cn" hidden></span></button><button id="snd" title="صوت التنبيه">🔈 الصوت</button><button id="fs" title="ملء الشاشة">⛶</button><button id="pw" title="إيقاف المراقبة كلها">⏻</button></div>
+<button id="ai" title="حالة الذكاء المحلي (يتنصب وحده). اضغط للتفاصيل">🧠 …</button><button id="tst" title="وضع الاختبار السريع: التنبيه يطلع بعد 10 ثواني بدل المهلة الطويلة، حتى تصير حالات أكثر وتصححها. اضغط للتبديل">…</button><button id="acc" title="نسبة الصح والخطأ من تصحيحك للحالات (✓ / ✗) بآخر 24 ساعة. اضغط للتفاصيل لكل كاميرا ولكل نوع">✓ صح — · ✗ خطأ —</button><a href="/cases/export" download id="ex" title="ملف التصحيحات: كل الحالات وتصحيحك ✓/✗ وأرقام القرار، بدون أي صورة. نزّله وأرسله للتحليل">📤 ملف التصحيحات</a><a href="/scale" target="_blank" id="scl" title="ميزان العلّاگات: كم علبة طلعت من الوزن">⚖️ الميزان</a><a href="/count" target="_blank" id="cnt" title="عدّاد الكراتين: الأسئلة، العدّ اليومي، المقاطع، ودقة العدّ">📦 العدّاد</a><a href="/diag.txt" target="_blank" id="dg" title="تشخيص: سبب كل فصلة لكل كاميرا. افتحه وانسخ النص وأرسله">🩺</a><button id="rbtn" title="اكتب سؤال عن اللي تشوفه الكاميرا، جوابه نعم أو لا">🧩 اسأل الكاميرا</button><a href="/pick" id="pk">▦ اختيار الكاميرات</a><button id="qr" hidden title="مراجعة سريعة: تنبيه واحد بالشاشة، تضغط ✓ أو ✗ (أو الأرقام 1 و2 بالكيبورد) وينقلك وحده للي بعده">⚡ راجع بسرعة<span id="qn" class="cn"></span></button><button id="cb">🔔 التنبيهات<span id="cn" class="cn" hidden></span></button><button id="snd" title="صوت التنبيه">🔈 الصوت</button><button id="fs" title="ملء الشاشة">⛶</button><button id="pw" title="إيقاف المراقبة كلها">⏻</button></div>
 <div id="main"><div id="wall"></div><aside id="side"><h2>🔔 تنبيهات كل الكاميرات</h2><div id="ch"></div><div id="cs">…</div></aside></div>
 <div id="pz">⏸ المراقبة ماخذة استراحة وإنت تراجع التنبيهات · ترجع وحدها أول ما تسكّر القائمة</div>
 <div id="vw"><div id="qrb"></div><video id="vv" controls muted playsinline loop preload="metadata" hidden></video><img id="vi" alt=""><p id="vt"></p><div class="bt" id="vb"></div></div>
@@ -1791,6 +1793,14 @@ class H(BaseHTTPRequestHandler):
             except Exception: return self.plain(400)
             with open(os.path.join(HERE, 'g2r_on.json'), 'w') as fh: json.dump({'on': on}, fh)
             cam_log('العرض بلا إعادة ترميز (go2rtc): %s باليد' % ('تشغّل' if on else 'انطفى')); return self.plain(200, {'ok': True, 'on': on})
+        if route in ('scale/set', 'scale/fix'):
+            n = int(self.headers.get('Content-Length', 0) or 0)
+            if n > 16 * 1024 or not self.local_host(): self.rfile.read(n); return self.plain(403)
+            try: j = json.loads(self.rfile.read(n).decode('utf-8') or '{}')
+            except Exception: return self.plain(400)
+            if not SCALES: return self.plain(503, {'error': 'الميزان ما اشتغل'})
+            try: return self.plain(200, {'ok': True, 'r': SCALES.set(j) if route == 'scale/set' else SCALES.fix(j)})
+            except (ValueError, TypeError) as e: return self.plain(400, {'error': str(e)})
         if route.startswith('count/'):
             n = int(self.headers.get('Content-Length', 0) or 0)
             if n > 64 * 1024 or not self.local_host(): self.rfile.read(n); return self.plain(403)
@@ -2136,6 +2146,16 @@ class H(BaseHTTPRequestHandler):
         if path == 'count' or path.startswith('count/'):
             if not self.local_host(): return self.plain(403)
             return self.count_get(path[6:], qs)
+        if path == 'scale' or path.startswith('scale/'):   # ميزان العلّاگات
+            if not self.local_host(): return self.plain(403)
+            if path == 'scale': self.head(200, 'text/html; charset=utf-8'); self.wfile.write(bundled('scale.html')); return
+            if not SCALES: return self.plain(503, {'error': 'الميزان ما اشتغل'})
+            if path == 'scale/state.json': return self.plain(200, SCALES.state() | {'cams': [{'id': c['id'], 'name': c.get('name', c['id']), 'wall': c['id'] in (CFG.get('wall') or [])} for c in CFG.get('cameras', [])]})
+            if path == 'scale/img':
+                f = (qs.get('f') or [''])[0]
+                if not re.fullmatch(r'e\d+\.jpg', f) or not os.path.exists(SCALES.p('img', f)): return self.plain(404)
+                self.head(200, 'image/jpeg'); self.wfile.write(open(SCALES.p('img', f), 'rb').read()); return
+            return self.plain(404)
         if path == 'store/wait':   # انتظار طويل: يرجع فوراً أول ما إطار ثاني يغيّر شي
             if not self.local_host(): return self.plain(403)
             v = (qs.get('v') or ['0'])[0]; v = int(v) if v.isdigit() else 0; src = (qs.get('src') or [''])[0][:40]
@@ -2549,6 +2569,23 @@ def count_start():
         COUNTER.trial = trial_view        # تجربة Molmo2 المضغوط (تنزيل + امتحان + مقارنة على جواباتك)
         threading.Thread(target=trial_loop, daemon=True).start()
     except Exception as e: print('العدّاد ما اشتغل: %s' % e, flush=True)
+SCALES = None
+def scale_snap(cid):
+    """صورة الكاميرا المربوطة بالميزان لحظة الإيد: من البث إذا شغّال، وإلا لقطة جديدة (بلا الذاكرة المؤقتة مال شاشة الاختيار)"""
+    c = CAMS.get(cid)
+    if c and c.frame and time.time() - c.t < 3: return c.frame
+    cam = next((x for x in CFG.get('cameras', []) if x.get('id') == cid), None)
+    if not cam: return None
+    THUMB.pop(cid, None); return thumb(CFG, cam)
+def scale_start():
+    global SCALES
+    if not mirsad_scale: return
+    try: SCALES = mirsad_scale.Scales(os.path.join(HERE, 'scale'), snap=scale_snap, log=cam_log, hosts=lambda: CFG.get('scales') or [])
+    except Exception as e: print('الميزان ما اشتغل: %s' % e, flush=True)
+def bundled(name):
+    for fp in [os.path.join(HERE, name)] + ([os.path.join(BUNDLE, name)] if BUNDLE else []):
+        if os.path.exists(fp): return open(fp, 'rb').read()
+    return ('%s ناقص' % name).encode()
 def count_page():
     for fp in [os.path.join(HERE, 'count.html')] + ([os.path.join(BUNDLE, 'count.html')] if BUNDLE else []):
         if os.path.exists(fp): return open(fp, 'rb').read()
@@ -2589,6 +2626,7 @@ def main():
         except Exception: pass
     store_load(); threading.Thread(target=store_saver, daemon=True).start()
     count_start()
+    scale_start()
     threading.Thread(target=g2r_loop, daemon=True).start()   # العرض بلا إعادة ترميز (إذا go2rtc موجود)
     keep_awake(); threading.Thread(target=watchdog, args=(port,), daemon=True).start()
     threading.Thread(target=cases_loop, daemon=True).start()   # فهرس الحالات بالخلفية (الطلبات ما تلمس القرص)
