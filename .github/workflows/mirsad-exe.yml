@@ -126,6 +126,31 @@ jobs:
           Get-Process -Name Mirsad -ErrorAction SilentlyContinue | Stop-Process -Force
           Stop-Process -Id $p.Id -ErrorAction SilentlyContinue
           Write-Host ('Mirsad.exe MB: ' + [math]::Round((Get-Item dist\Mirsad.exe).Length / 1MB))
+      # مختبر Molmo2 (طلب المستخدم 2026-12-07): برنامج صغير لحاله بنفس ربط الكاميرات، واجهته /lab بس، يجرّب Molmo2 المضغوط (بلا جدار ولا محرك ولا عدّاد)
+      - name: Build Mirsad-Molmo.exe (lab)
+        run: python -m PyInstaller --onefile --name Mirsad-Molmo --add-binary "ffmpeg.exe;." --add-data "display-guard/bridge/lab.html;." --add-data "display-guard/bridge/help.html;." --paths display-guard/bridge --hidden-import mirsad_bridge --exclude-module mirsad_count --exclude-module numpy --exclude-module onnxruntime display-guard/bridge/molmo_lab.py
+      - name: Smoke test lab (starts, serves /lab, /setup and a camera picture)
+        shell: pwsh
+        run: |
+          $env:MIRSAD_LAB_PORT = '8766'
+          $p = Start-Process -FilePath dist\Mirsad-Molmo.exe -ArgumentList 'smoke.json' -PassThru
+          $r = $null
+          foreach ($i in 1..30) { Start-Sleep -Seconds 2; try { $r = Invoke-WebRequest -Uri http://127.0.0.1:8766/lab -UseBasicParsing; break } catch {} }
+          if (-not $r -or $r.Content.Length -lt 5000) { throw 'lab page not served' }
+          $s = Invoke-WebRequest -Uri http://127.0.0.1:8766/setup -UseBasicParsing
+          if ($s.StatusCode -ne 200) { throw 'setup not served in lab' }
+          $j = Invoke-WebRequest -Uri http://127.0.0.1:8766/lab/state.json -UseBasicParsing
+          if ($j.Content -notmatch '"smk"') { throw ('lab does not see the camera: ' + $j.Content) }
+          $im = Invoke-WebRequest -Uri 'http://127.0.0.1:8766/lab/snap?id=smk' -UseBasicParsing -TimeoutSec 60
+          if ($im.RawContentLength -lt 2000) { throw 'lab camera picture missing' }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Get-Process -Name Mirsad-Molmo -ErrorAction SilentlyContinue | Stop-Process -Force
+          Write-Host ('Mirsad-Molmo.exe MB: ' + [math]::Round((Get-Item dist\Mirsad-Molmo.exe).Length / 1MB))
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mirsad-Molmo-windows
+          path: dist/Mirsad-Molmo.exe
+          retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
           name: Mirsad-windows

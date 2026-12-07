@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>مختبر Molmo2 — مِرصاد</title>
+<style>
+:root{--bg:#050d1f;--p:#0b1a36;--p2:#10244a;--ln:#1d3563;--ink:#eaf2ff;--mut:#8fa6c8;--cy:#35c8ff;--ok:#45d39a;--bad:#ff7a7a;--gold:#e8c46a}
+[hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "Segoe UI",Tahoma,sans-serif}
+header{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 14px;background:var(--p);border-bottom:1px solid var(--ln);position:sticky;top:0;z-index:5}
+header b{font-size:18px}header a{color:var(--cy);margin-inline-start:auto;font-size:13px}
+main{max-width:1000px;margin:auto;padding:14px 12px 80px}
+.card{background:var(--p);border:1px solid var(--ln);border-radius:14px;padding:14px;margin-bottom:12px}
+h2{margin:0 0 8px;font-size:17px}.mut{color:var(--mut);font-size:13px}.good{color:var(--ok)}.bad{color:var(--bad)}.flag{color:var(--gold)}
+button.b{font:inherit;padding:10px 16px;border-radius:10px;border:0;background:var(--cy);color:#06142e;font-weight:700;cursor:pointer}
+button.b2{background:var(--p2);color:var(--ink);border:1px solid var(--ln);font-weight:600}button:disabled{opacity:.45;cursor:default}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px}
+.cam{background:var(--p2);border:2px solid var(--ln);border-radius:12px;padding:6px;cursor:pointer;text-align:center}.cam.on{border-color:var(--cy)}
+.cam img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px;background:#000;display:block}
+.pic{position:relative;display:block;max-width:100%;user-select:none;touch-action:none;background:#000;border-radius:10px;min-height:120px}
+.pic img{display:block;width:100%;border-radius:10px}.pic canvas{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair}
+input{font:inherit;background:#081633;color:#fff;border:1px solid var(--ln);border-radius:8px;padding:9px 10px;flex:1;min-width:200px}
+.bar{height:12px;background:var(--p2);border-radius:6px;overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:var(--cy)}
+.res{display:flex;gap:10px;border-top:1px solid var(--ln);padding:10px 0;flex-wrap:wrap}.res img{width:150px;border-radius:8px;background:#000}
+.res .a{font-size:22px;font-weight:800}.nb button{min-width:40px;padding:6px 10px}.nb button.on{background:var(--ok);color:#06142e}
+.big{display:flex;gap:10px;flex-wrap:wrap}.big div{flex:1;min-width:150px;background:var(--p2);border-radius:12px;padding:10px;text-align:center}.big b{display:block;font-size:26px}
+#busy{position:fixed;inset:0;background:rgba(5,13,31,.75);display:flex;align-items:center;justify-content:center;font-size:20px;z-index:9}
+#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--p2);border:1px solid var(--cy);border-radius:10px;padding:8px 14px;display:none;z-index:10}
+</style></head><body>
+<header><b>🧪 مختبر Molmo2</b><span class="mut">برنامج تجربة بس: يشوف الكاميرا ويسأل Molmo2 المضغوط. ما يراقب وما ينبّه.</span><a href="/setup">⚙ ربط جهاز التسجيل</a></header>
+<main>
+<div class="card" id="st"><h2>🧠 حالة Molmo2</h2><div id="stt">…</div><div class="bar" id="stb" hidden><i></i></div></div>
+<div class="card"><h2>١) اختار الكاميرا</h2><div class="grid" id="cams"><span class="mut">…</span></div>
+ <p class="mut" id="nocam" hidden>ماكو كاميرات بعد. اضغط «⚙ ربط جهاز التسجيل» فوگ.</p></div>
+<div class="card" id="work" hidden><h2>٢) الصورة</h2>
+ <p class="mut" style="margin-top:0">اسحب بالماوس مربع على العلب اللي تريد تجربها (اختياري، يخلي الذكاء يركّز). بدون مربع = كل الصورة.</p>
+ <div class="pic" id="pic"><img id="img" alt=""><canvas id="cv"></canvas></div>
+ <div class="row" style="margin-top:8px"><button class="b b2" id="snap">📸 صورة جديدة</button><button class="b b2" id="clr" hidden>✖ امسح المربع</button><span class="mut" id="when"></span></div>
+ <h2 style="margin-top:14px">٣) جرّب</h2>
+ <div class="row"><button class="b" id="cnt">🔢 كم علبة بالصورة؟</button></div>
+ <div class="row" style="margin-top:8px"><button class="b" id="bef">📸 صوّر «قبل»</button><span class="mut" id="befn">بعدين افتح الواجهة وطلّع علب، سدّها، واضغط ←</span><button class="b" id="aft" disabled>📸 صوّر «بعد» واحسب الناقص</button></div>
+ <div class="row" style="margin-top:8px"><input id="q" placeholder="اكتب سؤال عن الصورة، مثلاً: شكد سماعة بيضة بالرف الثاني؟" maxlength="300"><button class="b b2" id="ask">❓ اسأل</button></div>
+</div>
+<div class="card"><h2>٤) النتائج</h2><div class="big"><div><span class="mut">«كم علبة بالصورة؟»</span><b id="ac">—</b></div><div><span class="mut">«قبل/بعد: كم نقصت؟»</span><b id="ad">—</b></div></div>
+ <p class="mut">بعد كل جواب اضغط الرقم الصحيح اللي إنت تعرفه، حتى نعرف Molmo2 صح كم مرة.</p><div id="res"></div></div>
+</main><div id="busy" hidden>⏳ Molmo2 دا يفكر… <span id="bs"></span></div><div id="toast"></div>
+<script>
+const $=s=>document.querySelector(s),E=x=>String(x==null?'':x).replace(/[<>&"]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c]));
+let ST=null,CAM=localStorage.getItem('lab_cam')||'',BOX=null,DRAG=null,CAMS_H='';
+function toast(t){const e=$('#toast');e.textContent=t;e.style.display='block';clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',3500)}
+async function post(u,j){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(j||{})});let o={};try{o=await r.json()}catch(e){}if(!r.ok)throw new Error(o.error||('خطأ '+r.status));return o}
+const tm=t=>new Date(t*1000).toLocaleTimeString('ar-IQ',{hour:'2-digit',minute:'2-digit'});
+function stLine(s){const l=s.lab,st=l.state;
+ if(st==='ready')return l.eyes_ok?'<span class="good">✅ Molmo2 جاهز، ونجح بامتحان العيون</span> <span class="mut">('+E(l.eyes)+')</span>'
+  :'<span class="bad">⚠ Molmo2 نزل بس فشل بامتحان العيون</span> <span class="mut">('+E(l.eyes)+')</span><br>يعني الأغلب ما يشوف الصور زين بهالنسخة المضغوطة. تكدر تجرّبه بنفسك تحت وتشوف.';
+ const t={start:'يشغّل برنامج الذكاء…',install:'ينزّل برنامج الذكاء (Ollama)…',pull:'ينزل Molmo2 المضغوط (~3.6 غيغا)…',eyes:'امتحان العيون (صورتين جوابهن معروف)…'}[st];
+ return t?'⏳ '+t:st?'<span class="flag">'+E(l.msg||st)+'</span>':'⏳ يبدي…'}
+function draw(){const cv=$('#cv'),im=$('#img');if(!im.naturalWidth)return;cv.width=im.clientWidth;cv.height=im.clientHeight;const x=cv.getContext('2d');x.clearRect(0,0,cv.width,cv.height);
+ const b=DRAG||BOX;if(!b)return;x.fillStyle='rgba(5,13,31,.55)';x.fillRect(0,0,cv.width,cv.height);const r=[b[0]*cv.width,b[1]*cv.height,b[2]*cv.width,b[3]*cv.height];
+ x.clearRect(...r);x.strokeStyle='#35c8ff';x.lineWidth=3;x.strokeRect(...r)}
+function render(){const s=ST;$('#stt').innerHTML=stLine(s)+(s.lab.state==='ready'?' <button class="b b2" id="rt">↻ أعد امتحان العيون</button>':'');
+ $('#stb').hidden=s.pct==null;if(s.pct!=null)$('#stb i').style.width=s.pct+'%';const rt=$('#rt');if(rt)rt.onclick=async()=>{await post('/lab/retry');toast('بدا الامتحان');load()};
+ $('#nocam').hidden=!!s.cams.length;const h=s.cams.map(c=>'<div class="cam'+(c.id===CAM?' on':'')+'" data-id="'+E(c.id)+'"><img loading="lazy" alt="" src="/pick/thumb?id='+encodeURIComponent(c.id)+'"><b>'+E(c.name)+'</b></div>').join('');
+ if(h!==CAMS_H){CAMS_H=h;$('#cams').innerHTML=h}
+ $('#work').hidden=!s.cams.some(c=>c.id===CAM);const ready=s.lab.state==='ready';['#cnt','#bef','#ask'].forEach(k=>$(k).disabled=!ready);$('#aft').disabled=!ready||!s.before.includes(CAM);
+ const a=(s.acc||{}),f=k=>(a[k]&&a[k][1])?a[k][0]+' صح من '+a[k][1]:'—';$('#ac').textContent=f('count');$('#ad').textContent=f('diff');
+ const rh=s.results.map(r=>'<div class="res"><div>'+(r.imgs||[]).map(i=>'<img src="/lab/img?f='+E(i)+'" alt="">').join(' ')+'</div><div style="flex:1;min-width:220px"><span class="mut">'+tm(r.t)+' · '+E(r.cam_name)+' · '+r.sec+' ثانية</span><br>'+E(r.q)+'<br>'+
+  (r.mode==='free'?'<div>'+E(r.raw)+'</div>':'<span class="a">'+(r.n==null?'؟':r.n)+'</span>'+(r.n==null?' <span class="mut">'+E(r.raw)+'</span>':'')+'<div class="row nb" style="margin-top:4px"><span class="mut">الصحيح:</span>'+
+  [0,1,2,3,4,5,6,7,8,9,10].map(n=>'<button class="b b2'+(r.truth===n?' on':'')+'" data-r="'+E(r.id)+'" data-n="'+n+'">'+n+'</button>').join('')+'</div>'+(r.truth!=null?(r.truth===r.n?'<span class="good">✓ صح</span>':'<span class="bad">✗ غلط</span>'):''))+'</div></div>').join('')||'<p class="mut">بعد ماكو تجارب.</p>';
+ const rs=$('#res');if(rs._h!==rh){rs._h=rh;rs.innerHTML=rh}}
+async function load(){try{ST=await (await fetch('/lab/state.json',{cache:'no-store'})).json();render()}catch(e){$('#stt').textContent='برنامج المختبر مو شغّال'}}
+function snap(){if(!CAM)return;const im=$('#img');im.onload=()=>{draw();$('#when').textContent='الصورة من '+new Date().toLocaleTimeString('ar-IQ')};im.onerror=()=>toast('ما وصلت صورة من الكاميرا');im.src='/lab/snap?id='+encodeURIComponent(CAM)+'&t='+Date.now()}
+$('#cams').onclick=e=>{const c=e.target.closest('[data-id]');if(!c)return;CAM=c.dataset.id;try{localStorage.setItem('lab_cam',CAM)}catch(x){}BOX=null;$('#clr').hidden=true;CAMS_H='';render();snap()};
+$('#snap').onclick=snap;$('#clr').onclick=()=>{BOX=null;$('#clr').hidden=true;draw()};
+const pos=e=>{const r=$('#cv').getBoundingClientRect();return[Math.min(1,Math.max(0,(e.clientX-r.left)/r.width)),Math.min(1,Math.max(0,(e.clientY-r.top)/r.height))]};
+$('#cv').onpointerdown=e=>{$('#cv').setPointerCapture(e.pointerId);const p=pos(e);DRAG=[p[0],p[1],0,0];DRAG.o=p};
+$('#cv').onpointermove=e=>{if(!DRAG)return;const p=pos(e),o=DRAG.o;DRAG=[Math.min(o[0],p[0]),Math.min(o[1],p[1]),Math.abs(p[0]-o[0]),Math.abs(p[1]-o[1])];DRAG.o=o;draw()};
+$('#cv').onpointerup=()=>{if(DRAG&&DRAG[2]>0.02&&DRAG[3]>0.02){BOX=DRAG.slice(0,4);$('#clr').hidden=false}DRAG=null;draw()};
+addEventListener('resize',draw);
+async function run(mode,extra){const b=$('#busy');b.hidden=false;const t0=Date.now(),iv=setInterval(()=>$('#bs').textContent=Math.round((Date.now()-t0)/1000)+' ث',500);
+ try{const r=await post('/lab/ask',Object.assign({id:CAM,mode,box:BOX},extra||{}));if(mode==='before')toast('✓ تصوّرت «قبل». هسة طلّع العلب وسد الواجهة، واضغط «بعد»');else toast('✓ جاوب');snap()}
+ catch(e){toast('❌ '+e.message)}finally{clearInterval(iv);b.hidden=true;load()}}
+$('#cnt').onclick=()=>run('count');$('#bef').onclick=()=>run('before');$('#aft').onclick=()=>run('diff');
+$('#ask').onclick=()=>{const q=$('#q').value.trim();if(!q)return toast('اكتب سؤالك أول');run('free',{q})};$('#q').onkeydown=e=>{if(e.key==='Enter')$('#ask').click()};
+$('#res').onclick=async e=>{const b=e.target.closest('[data-r]');if(!b)return;try{await post('/lab/truth',{rid:b.dataset.r,n:+b.dataset.n});load()}catch(x){toast('❌ '+x.message)}};
+load().then(()=>{if(CAM&&ST&&ST.cams.some(c=>c.id===CAM))snap()});setInterval(load,2000);
+</script></body></html>
