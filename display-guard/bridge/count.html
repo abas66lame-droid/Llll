@@ -23,6 +23,9 @@ input,select{font:inherit;background:#081633;color:#fff;border:1px solid var(--l
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}.cam{background:var(--p2);border:2px solid var(--ln);border-radius:12px;padding:6px;cursor:pointer;text-align:center;font:inherit;color:var(--ink)}
 .cam:hover{border-color:var(--cy)}.cam img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px;background:#000;display:block}.good{color:var(--ok)}.badc{color:var(--bad)}
 video{max-width:100%;border-radius:8px;margin-top:6px}.bar{height:14px;background:var(--cy);border-radius:4px}
+#hpic{display:block;background:#000;border-radius:10px;min-height:120px}#hpic canvas{cursor:default}#hpic img{width:100%}#hwait{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--mut)}
+#pop{position:absolute;top:10px;left:50%;transform:translateX(-50%);background:var(--ok);color:#06142e;font-weight:800;font-size:22px;border-radius:12px;padding:4px 16px;opacity:0;transition:opacity .25s;pointer-events:none}#pop.on{opacity:1}#pop.ask{background:var(--gold)}
+.big div.flash{animation:fl 1.2s}@keyframes fl{0%{background:var(--ok);color:#06142e}100%{background:var(--p2)}}
 #toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--p2);border:1px solid var(--cy);border-radius:10px;padding:8px 14px;display:none}
 </style></head><body>
 <header><b>📦 عدّاد الكراتين</b><span id="tabs" hidden>
@@ -33,7 +36,10 @@ video{max-width:100%;border-radius:8px;margin-top:6px}.bar{height:14px;backgroun
 <section id="home">
 <div class="card" id="pick" hidden><h2>اختار كاميرا الكراتين</h2><p>اضغط على صورة الكاميرا اللي تشوف الكراتين وهي تطلع. <b>بس هذا</b>، والباقي يصير وحده.</p><div class="grid" id="pcams"></div></div>
 <div id="main" hidden>
-<div class="big"><div>⬆ طلع اليوم<b id="hout">—</b></div><div>⬇ دخل اليوم<b id="hin">—</b></div></div>
+<div class="big"><div id="bout">⬆ طلع اليوم<b id="hout">—</b></div><div id="bin">⬇ دخل اليوم<b id="hin">—</b></div></div>
+<div class="card" id="livec" style="margin-top:10px"><div class="row" style="justify-content:space-between"><h2 style="margin:0">🎥 مباشر</h2><span class="mut" id="lstat"></span></div>
+<div class="pic" id="hpic" style="margin-top:6px"><img id="himg" alt=""><canvas id="hcv"></canvas><div id="hwait">⏳ الصورة المباشرة تطلع خلال ثواني…</div><div id="pop"></div></div>
+<p class="mut" style="margin:6px 2px 0">🟩 كرتونة متأكد منها · 🟨 يشك بيها (يسألك) · الخط الوردي = خط العدّ · السهم الأخضر = اتجاه «دخل»</p></div>
 <p id="hstat" class="mut" style="margin:8px 2px"></p>
 <div class="card qcard"><h2 id="qtitle">هذي كرتونة؟</h2><p class="mut" id="qinfo"></p>
 <div class="pic" id="qpic"><img id="qimg" alt=""><canvas id="qcv"></canvas></div>
@@ -169,7 +175,7 @@ function loadHome(){const c=ST.configured;$('#pick').hidden=c;$('#main').hidden=
   document.querySelectorAll('#pcams img').forEach(i=>{let n=0;i.onerror=()=>{if(i.dataset.ch&&!i.dataset.f){i.dataset.f=1;i.src='/thumb?ch='+i.dataset.ch}else if(n++<30)setTimeout(()=>i.src=i.src.replace(/t=\d+/,'t='+Date.now()),2000)}});   // الصورة بعدها ما وصلت: نعيد
   document.querySelectorAll('#pcams .cam').forEach(b=>b.onclick=async()=>{PICKED=1;$('#pcams').innerHTML='<p>⏳ يشغّل العدّاد…</p>';
    const r=await post('/count/settings',{cam:b.dataset.cam,enabled:true});if(!r.ok){PICKED=0;toast(r.error||'ما اشتغل');}else toast('✓ اشتغل العدّاد');loadState()});return}
- const t=ST.today,h=ST.hb||{},cam=(ST.cams.find(k=>k.id===ST.settings.cam)||{}).name||ST.settings.cam;$('#hout').textContent=t.out;$('#hin').textContent=t.in;
+ const t=ST.today,h=ST.hb||{},cam=(ST.cams.find(k=>k.id===ST.settings.cam)||{}).name||ST.settings.cam;if(LV.n){if(t.out>LV.n.out){const e=$('#bout');e.classList.remove('flash');void e.offsetWidth;e.classList.add('flash')}if(t.in>LV.n.in){const e=$('#bin');e.classList.remove('flash');void e.offsetWidth;e.classList.add('flash')}}LV.n={out:t.out,in:t.in};$('#hout').textContent=t.out;$('#hin').textContent=t.in;$('#livec').hidden=!ST.active;
  $('#hstat').innerHTML=(!ST.active?'⏸ العدّاد طافي':h.up?'🟢 شغّال على «'+cam+'»':h.err?'<span class="badc">⚠ '+h.err+'</span>':'⏳ يتصل بـ«'+cam+'»…')+
   (t.ask_in+t.ask_out?' · <span class="flag">'+(t.ask_in+t.ask_out)+' تنتظر جوابك</span>':'')+((t.flags||[]).length?' · <span class="flag">'+t.flags.join(' · ')+'</span>':'')+
   ' · <a href="#" id="gol" style="color:var(--cy)">📏 غيّر الكاميرا أو الخط</a>';$('#gol').onclick=e=>{e.preventDefault();tab('set')};
@@ -177,6 +183,23 @@ function loadHome(){const c=ST.configured;$('#pick').hidden=c;$('#main').hidden=
   $('#hev').innerHTML=E.map(e=>'<tr><td>'+tm(e.t)+'</td><td>'+dir(e.dir)+'</td><td>'+(e.status==='ok'?'<span class="good">✓ محسوبة</span>':e.status==='ask'?'<span class="flag">تنتظر جوابك</span>':'<span class="badc">✗ مو كرتونة</span>')+(e.outside?' <span class="flag">· برّه الدوام</span>':'')+
    '</td><td>'+(e.clip?'<button class="b b2" data-clip="'+e.id+'">▶ المقطع</button>':'')+'</td></tr>').join('')||'<tr><td class="mut">بعد ماكو عدّات اليوم.</td></tr>';
   document.querySelectorAll('#hev [data-clip]').forEach(b=>b.onclick=()=>{const v=document.createElement('video');v.controls=v.autoplay=true;v.src='/count/clip?id='+b.dataset.clip;b.replaceWith(v)})})}
+// ---------- المباشر بالرئيسية (طلب المستخدم: «يعد مباشر ويحدد عليهن»): الصورة 3-4 مرات بالثانية ومربع على كل كرتونة ويّا رقمها،
+// ولحظة ما تعبر الخط يطلع «+1 طلع» فوگ الصورة (العدّة الرسمية تتثبت بعدها بثواني بالأرقام الكبيرة)
+const LV={busy:false,seen:new Set(),n:null};
+function drawLine(cx,W,H,L,ins){if(!L)return;const[a,b,c,d]=[L[0]*W,L[1]*H,L[2]*W,L[3]*H];cx.strokeStyle='#ff4fd8';cx.lineWidth=4;cx.beginPath();cx.moveTo(a,b);cx.lineTo(c,d);cx.stroke();
+ const mx=(a+c)/2,my=(b+d)/2,dx=c-a,dy=d-b,l=Math.hypot(dx,dy)||1,nx=-dy/l*ins,ny=dx/l*ins;cx.strokeStyle='#45d39a';cx.lineWidth=5;cx.beginPath();cx.moveTo(mx-nx*30,my-ny*30);cx.lineTo(mx+nx*30,my+ny*30);cx.stroke();cx.beginPath();cx.arc(mx+nx*30,my+ny*30,7,0,7);cx.fillStyle='#45d39a';cx.fill()}
+function drawLive(){const cv=$('#hcv'),img=$('#himg');if(!img.naturalWidth)return;fitCanvas(cv,img);const cx=cv.getContext('2d'),W=cv.width,H=cv.height,j=LV.j||{},s=ST.settings,hi=s.hi||.5,lo=s.lo||.25;cx.clearRect(0,0,W,H);
+ drawLine(cx,W,H,s.line,s.in_side||1);cx.font='bold 14px Segoe UI,Tahoma,sans-serif';cx.textBaseline='bottom';
+ (j.tracks||[]).forEach(t=>{const b=t.slice(1,5),p=t[5]==null?hi:t[5],dr=t[6]||'',col=p>=hi?'#45d39a':p>=lo?'#ffd23f':'rgba(255,255,255,.35)';rect(cx,b,col,3);
+  const lab=(dr?(dr==='in'?'⬇ دخل':'⬆ طلع')+(p>=hi?' ✓':' ؟')+' · ':'')+t[0],w=cx.measureText(lab).width+10,x=Math.min(W-w,Math.max(0,b[2]*W-w)),y=Math.max(18,b[1]*H);
+  cx.direction='rtl';cx.textAlign='right';cx.fillStyle=col;cx.fillRect(x,y-18,w,18);cx.fillStyle='#06142e';cx.fillText(lab,x+w-5,y-2);
+  const k=t[0]+dr;if(dr&&!LV.seen.has(k)){LV.seen.add(k);const pp=$('#pop');pp.textContent=p>=hi?'+1 '+(dr==='in'?'⬇ دخل':'⬆ طلع'):'؟ '+(dr==='in'?'دخل':'طلع')+' شي، راح يسألك';pp.className=p>=hi?'on':'on ask';clearTimeout(LV.ph);LV.ph=setTimeout(()=>pp.className='',1800)}})}
+async function homeLive(){if(TAB!=='home'||!ST||!ST.configured||!ST.active||document.hidden||LV.busy||MODE)return;LV.busy=true;
+ try{LV.j=await J('/count/live.json');const img=$('#himg');await new Promise(r=>{img.onload=img.onerror=r;img.src='/count/live.bmp?'+Date.now()});
+  $('#hwait').hidden=!!img.naturalWidth;drawLive();const h=ST.hb||{},age=Date.now()/1000-(LV.j.t||0);
+  $('#lstat').textContent=!LV.j.t?'':age>6?'⏳ الصورة متأخرة '+Math.round(age)+' ث':LV.j.idle?'😴 ماكو حركة قرب الخط (يرتاح)':'🟢 يحلّل '+(h.an_fps||'…')+' صورة/ث'}catch(e){}
+ LV.busy=false}
+setInterval(homeLive,250);
 async function liveTick(){if(TAB!=='set')return;try{J.live=await J('/count/live.json')}catch(e){}$('#limg').src='/count/live.bmp?'+Date.now()}
 setInterval(()=>{if(TAB==='set')liveTick();if(TAB==='health'||TAB==='today')loadState();if(TAB==='home'&&!MODE)load()},3000);
 tab(TAB);

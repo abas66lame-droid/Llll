@@ -137,8 +137,32 @@ try:
         if s['hb'].get('up') and s['hb'].get('an_fps'): t0 = time.time() - 1; break
         time.sleep(0.5)
     check('worker_up', t0 is not None, s)
-    while time.time() - t0 < 47:
-        time.sleep(2); s = get('count/state.json')
+    # المباشر بالرئيسية (طلب المستخدم 2026-12-07: «يعد مباشر ويحدد عليهن»): والصفحة مفتوحة طول العدّ، الصورة تتحدث أكثر من مرة بالثانية،
+    # مربع على كل كرتونة، ولحظة العبور يطلع «+1» فوگ الصورة والرقم الكبير يومض لما تتثبت العدّة
+    live = None
+    try:
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            br = pw.chromium.launch(executable_path=os.environ.get('CHROME') or None); pg = br.new_page(viewport={'width': 1000, 'height': 900})
+            pg.goto(U + 'count'); pg.wait_for_function("()=>!document.getElementById('main').hidden", timeout=10000)
+            pg.evaluate("()=>{window._pops=[];window._fl=0;const p=document.getElementById('pop');new MutationObserver(()=>{if(p.className.includes('on'))_pops.push(p.textContent)}).observe(p,{attributes:true});"
+                        "new MutationObserver(m=>{if(m.some(x=>x.target.classList&&x.target.classList.contains('flash')))_fl++}).observe(document.querySelector('.big'),{attributes:true,subtree:true})}")
+            ts, maxtr, boxes = set(), 0, 0
+            while time.time() - t0 < 47:
+                r = pg.evaluate("()=>{const c=document.getElementById('hcv'),x=c.getContext('2d').getImageData(0,0,c.width||1,c.height||1).data;let g=0;for(let i=0;i<x.length;i+=4)if(x[i+3]&&x[i+1]>180&&x[i]<120)g++;"
+                                "return {w:document.getElementById('himg').naturalWidth,wait:document.getElementById('hwait').hidden,tr:(LV.j&&LV.j.tracks||[]).length,t:LV.j&&LV.j.t,green:g,st:document.getElementById('lstat').textContent}}")
+                if r['t']: ts.add(r['t'])
+                maxtr = max(maxtr, r['tr']); boxes = max(boxes, r['green'] if r['tr'] else 0); time.sleep(0.25)
+                if os.environ.get('MIRSAD_SHOT') and r['tr'] and not os.path.exists(os.path.join(os.environ['MIRSAD_SHOT'], 'count_live.png')) and pg.evaluate("document.getElementById('pop').className.includes('on')"):
+                    pg.screenshot(path=os.path.join(os.environ['MIRSAD_SHOT'], 'count_live.png'))   # صورة للمستخدم (اختياري)
+            live = {'frames': len(ts), 'max_tracks': maxtr, 'green_px': boxes, 'pops': pg.evaluate('_pops'), 'flash': pg.evaluate('_fl'), 'img': r['w'], 'shown': r['wait'], 'status': r['st']}
+            br.close()
+    except ImportError:
+        live = 'skip'
+        while time.time() - t0 < 47: time.sleep(2)
+    print('  live:', live, flush=True)
+    check('live_view', live == 'skip' or (live['img'] > 0 and live['shown'] and live['frames'] >= 60 and live['max_tracks'] >= 1 and live['green_px'] > 50
+                                          and any('+1' in x for x in live['pops']) and live['flash'] >= 1), live)
     s = get('count/state.json'); h = s['hb']
     print('  stats:', {k: h.get(k) for k in ('in_fps', 'an_fps', 'delay', 'det_ms', 'dropped', 'cpu', 'mem', 'ff_cpu', 'ff_mem')}, 'rec', s['rec'], flush=True)
     check('motion_gate_rests', h.get('idle', 0) > 10, h.get('idle'))

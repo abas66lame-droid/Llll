@@ -427,9 +427,15 @@ def worker_main(argv):
                 for trk in ended:
                     if trk.cross: say({'end': {'track': trk.id, 'p': round(trk.conf(), 3)}})
                 st['an'].append(time.time()); delays.append(time.time() - ft)
-                if os.path.exists(live_flag) and now - os.path.getmtime(live_flag) < 10 and now - last_live > 1:
-                    last_live = now; tmp = os.path.join(D, 'live.bmp.tmp'); open(tmp, 'wb').write(b); os.replace(tmp, os.path.join(D, 'live.bmp'))
-                    jwrite(os.path.join(D, 'live.json'), {'t': ft, 'dets': [[round(v, 4) for v in d] for d in shown], 'tracks': [[t2.id] + [round(v, 4) for v in t2.box] for t2 in tr.tracks]})
+                # العرض المباشر (طلب المستخدم 2026-12-07: «يعد مباشر ويحدد عليهن»): بس والصفحة مفتوحة، كل ربع ثانية بالأكثر (كل صورة تنحلل تقريباً).
+                # لكل مسار: المربع + ثقته + آخر عبور (دخل/طلع) حتى الصفحة ترسم المربع وتگول «انحسبت» لحظة العبور
+                if os.path.exists(live_flag) and now - os.path.getmtime(live_flag) < 10 and now - last_live > 0.25:
+                    last_live = now
+                    try:   # ويندوز ما يخلي نبدّل ملف الصفحة دا تقراه هسة: نفوّت هالصورة بس (التحليل ما يتأثر)
+                        tmp = os.path.join(D, 'live.bmp.tmp'); open(tmp, 'wb').write(b); os.replace(tmp, os.path.join(D, 'live.bmp'))
+                        jwrite(os.path.join(D, 'live.json'), {'t': ft, 'idle': bool(idle), 'dets': [[round(v, 4) for v in d] for d in shown],
+                               'tracks': [[t2.id] + [round(v, 4) for v in t2.box] + [round(t2.conf(), 3), t2.cross[-1][0] if t2.cross else ''] for t2 in tr.tracks if not t2.miss]})
+                    except OSError: pass
             except Exception as e:
                 say({'log': 'خطأ بالتحليل: %s' % str(e)[:160]}); time.sleep(0.5)
         if now - last_hb >= 1:
