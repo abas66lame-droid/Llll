@@ -963,14 +963,14 @@ def trial_undo():
     except OSError: pass
     trial_set(state='lost' if TRIAL.get('state') == 'won' else TRIAL.get('state', ''), msg='رجعنا للنموذج الحالي باليد')
 def trial_loop():
-    """تلقائي: من تصير عندك جوابات كافية، يجرّب Molmo2 مرة وحدة بالخلفية (بلا ضغطة)."""
+    """مطفية افتراضياً (المستخدم 2026-12-07: «التجربة فاشلة ومو واضحة وتعلق»): تشتغل بس إذا cameras.json بيه shelf_try باسم نموذج."""
     try: TRIAL.update(json.load(open(count_dir('shelf_trial.json'), encoding='utf-8')) or {})
     except Exception: pass
     if TRIAL.get('state') in ('pull', 'eyes', 'score'): TRIAL['state'] = ''   # البرنامج انسد بنص التجربة: تنعاد
     while True:
         TRIAL_WAKE.wait(float(os.environ.get('MIRSAD_TRIAL_TICK') or 600)); force = TRIAL_WAKE.is_set(); TRIAL_WAKE.clear()
         try:
-            if CFG.get('shelf_try') is False or not COUNTER or COUNTER.S.get('mode') != 'shelf' or not COUNTER.S.get('enabled'): continue
+            if not CFG.get('shelf_try') or not COUNTER or COUNTER.S.get('mode') != 'shelf' or not COUNTER.S.get('enabled'): continue
             shelf_trial(force=force)
         except Exception: pass
 def jread_safe(fp):

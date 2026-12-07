@@ -221,7 +221,7 @@ function trialLine(t){if(!t)return '';const e=x=>String(x||'').replace(/[<>&]/g,
  if(t.using)return '<br>✅ Molmo2 هو اللي يعدّ هسة'+(m?' · '+m:'')+' <button class="b b2" id="trun">↩ رجّع للحالي</button>';
  if(st==='pull')return '<br>🧪 Molmo2 دا ينزل… '+(t.pct||0)+'%';if(st==='eyes')return '<br>🧪 Molmo2: امتحان العيون…';
  if(st==='score')return '<br>🧪 Molmo2 دا يعدّ حالاتك القديمة: '+t.n+' من '+t.of;
- if(!st)return '<br>🧪 تجربة Molmo2: تبدي وحدها من تجاوب على 8 أسئلة «كم علبة طلعت؟» '+go;
+ if(!st)return '';   // مطفية افتراضياً: ما تبين إلا إذا انطلبت بالإعدادات
  return '<br>🧪 Molmo2: '+m+' '+(st==='few'?'':go.replace('جرّب هسة','جرّب مرة ثانية'))}
 $('#ssub').addEventListener('click',async e=>{const b=e.target.closest('#trgo,#trun');if(!b)return;e.preventDefault();b.disabled=true;
  await post('/count/trial',b.id==='trun'?{undo:1}:{});toast(b.id==='trun'?'↩ رجعنا للحالي':'🧪 بدت التجربة بالخلفية');loadState()});

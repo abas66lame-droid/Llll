@@ -62,7 +62,7 @@ def until(fn, sec=60):
 srv = ThreadingHTTPServer(('127.0.0.1', OL), Fake); threading.Thread(target=srv.serve_forever, daemon=True).start()
 d = tempfile.mkdtemp(); res = {}
 for f in ('mirsad_bridge.py', 'mirsad_count.py', 'count.html'): shutil.copy(os.path.join(ROOT, 'bridge', f), d)
-json.dump({'port': PORT, 'auto_ai': False, 'ollama': 'http://127.0.0.1:%d' % OL, 'cameras': [{'id': 'sh', 'name': 'رف', 'file': os.path.join(d, 'none.mp4')}]}, open(os.path.join(d, 'cameras.json'), 'w'))
+json.dump({'port': PORT, 'auto_ai': False, 'shelf_try': MOLMO, 'ollama': 'http://127.0.0.1:%d' % OL, 'cameras': [{'id': 'sh', 'name': 'رف', 'file': os.path.join(d, 'none.mp4')}]}, open(os.path.join(d, 'cameras.json'), 'w'))
 os.makedirs(os.path.join(d, 'count')); json.dump({'enabled': True, 'cam': 'sh', 'mode': 'shelf'}, open(os.path.join(d, 'count', 'settings.json'), 'w'))
 cd = os.path.join(d, 'نسخة مرصاد', time.strftime('%Y-%m-%d')); os.makedirs(cd); t = time.time() - 60
 for i, a in enumerate(ANS): case(cd, i, a, t - i)
