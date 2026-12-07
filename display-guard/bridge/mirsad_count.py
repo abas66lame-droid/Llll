@@ -557,6 +557,7 @@ class Counter:
     # الإنذارات الكاذبة من 93% إلى 12%). إذا اتفق وية تقدير المساحة ينحسب وحده؛ إذا اختلف أو مو متأكد: «كم علبة طلعت؟» للمستخدم.
     # shelf_ai يعطيه الجسر: (مسار ملف الحالة) -> {'missing','in_hand','unsure','confidence','model','sec'}، أو None إذا ماكو ذكاء محلي
     shelf_ai = None
+    trial = None   # الجسر: حالة تجربة النموذج الثاني (Molmo2 المضغوط) حتى تبين بالصفحة
 
     def shelf_ai_loop(self):
         while True:
@@ -625,7 +626,8 @@ class Counter:
                 'unjudged': sum(1 for x in out if not x['truth']), 'back': len(items) - len(out), 'items': items[:200],
                 'cam_today': sum(1 for r in mine if DAY(float(r.get('t_start') or 0)) == day), 'unit': round(unit, 6), 'ask': sum(1 for x in items if x['ask']),
                 'ai_state': ('off' if not self.shelf_ai else 'off' if self.ai_err == 'off' else ('err' if self.ai_err else 'on')), 'ai_err': self.ai_err if self.ai_err != 'off' else '',
-                'ai_wait': sum(1 for x in items if x['out'] and not x['ai'] and not x['fixed']), 'acc': acc}
+                'ai_wait': sum(1 for x in items if x['out'] and not x['ai'] and not x['fixed']), 'acc': acc,
+                'trial': self.trial() if self.trial else None}
 
     # ---------- مشرف عملية التحليل (المراقب: إذا علّگت أو سكتت 20 ث نعيد تشغيلها هي بس) ----------
     def supervise(self):

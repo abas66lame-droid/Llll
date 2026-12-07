@@ -857,9 +857,131 @@ def ff_jpg(jpg, vf):
         r = subprocess.run([FFMPEG, '-nostdin', '-loglevel', 'error', '-f', 'mjpeg', '-i', 'pipe:0', '-frames:v', '1', '-vf', vf, '-q:v', '3', '-f', 'image2pipe', '-vcodec', 'mjpeg', '-'], input=jpg, capture_output=True, timeout=12)
         return r.stdout if r.returncode == 0 and r.stdout[:2] == b'\xff\xd8' else b''
     except Exception: return b''
-def shelf_ai_ask(fp):
+def ollama_chat(req, timeout=180):
+    """طلب للذكاء المحلي. نموذج ما يعرف «التفكير» (مثل Molmo2 المضغوط) ممكن يرفض حقل think: نعيد بدونه."""
+    def go(q):
+        r = urllib.request.Request(ollama_url() + '/api/chat', data=json.dumps(q).encode(), headers={'Content-Type': 'application/json'})
+        return json.load(urllib.request.urlopen(r, timeout=timeout))
+    try: return go(req)
+    except urllib.error.HTTPError as e:
+        try: why = e.read().decode('utf-8', 'replace')
+        except Exception: why = ''
+        if 'think' in req and 'think' in why.lower(): return go({k: v for k, v in req.items() if k != 'think'})
+        raise RuntimeError(('الذكاء رفض: ' + why)[:200]) from None
+# ----- تجربة نموذج ثاني للعدّ (طلب المستخدم 2026-12-07 «ضيفه خصوصا المضغوطة»): Molmo2 المضغوط -----
+# البحث: Molmo2 (Ai2، رخصة Apache-2.0) من أحسن النماذج بالعدّ. النسخة المضغوطة (GGUF) مسوّيها شخص من المجتمع، وجزء الصور بيها يحتاج
+# محرك llama.cpp معدّل (Ollama ما يعرف معماريتها)، وصاحبها كاتب إنها «تضعف لما تنضاف الصور». لذلك ما نعتمدها عمياني:
+# ننزّلها، نمتحن عيونها بصورتين معروفة إجابتها، ونعدّ بيها حالاتك اللي إنت جاوبت عليها؛ تنعتمد فقط إذا صحّت أكثر من النموذج الحالي،
+# وإلا تنمسح (حتى ما تاكل القرص) ونبقى على الحالي. زر «رجّع للحالي» يلغي الاعتماد بأي وقت.
+SHELF_TRY = 'hf.co/reubk/Molmo2-4B-GGUF:Q4_K_M'
+TRIAL = {'state': '', 'model': '', 'msg': '', 'new': [0, 0], 'cur': [0, 0], 'eyes': '', 'n': 0, 'of': 0, 't': 0}; TRIAL_LOCK, TRIAL_WAKE = threading.Lock(), threading.Event()
+TRIAL_MIN = int(os.environ.get('MIRSAD_TRIAL_MIN') or 8)   # أقل عدد جوابات منك حتى تصير المقارنة عادلة
+def count_dir(*a): return os.path.join(COUNTER.D if COUNTER else os.path.join(HERE, 'count'), *a)
+def shelf_model():
+    """النموذج اللي يعدّ العلب: المعتمد بالتجربة إذا بعده منصّب، وإلا نفس الذكاء المحلي العادي."""
+    m, tags = local_model()
+    try: want = (json.load(open(count_dir('shelf_model.json'), encoding='utf-8')) or {}).get('model')
+    except Exception: want = None
+    return (want if want and want in tags else m), m
+def trial_view():
+    v = dict(TRIAL)
+    if v['state'] == 'pull': v['pct'] = PULL.get('pct', 0)
+    try: v['using'] = (json.load(open(count_dir('shelf_model.json'), encoding='utf-8')) or {}).get('model') or ''
+    except Exception: v['using'] = ''
+    return v
+def trial_set(**kw):
+    TRIAL.update(kw, t=time.time())
+    try: json.dump({k: TRIAL[k] for k in ('state', 'model', 'msg', 'new', 'cur', 'eyes', 'n', 'of', 't')}, open(count_dir('shelf_trial.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+    except Exception: pass
+    if kw.get('msg'): cam_log('[عدّاد] تجربة %s: %s' % (TRIAL.get('model'), kw['msg']))
+def eye_img(n):
+    """صورة سودة بيها n مربعات بيض (امتحان العيون: الجواب معروف)"""
+    boxes = ','.join('drawbox=x=%d:y=%d:w=70:h=70:color=white:t=fill' % (30 + (i % 3) * 140, 60 + (i // 3) * 170) for i in range(n))
+    try:
+        r = subprocess.run([FFMPEG, '-nostdin', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=448x448', '-frames:v', '1', '-vf', boxes, '-q:v', '3', '-f', 'image2pipe', '-vcodec', 'mjpeg', '-'], capture_output=True, timeout=12)
+        return r.stdout if r.stdout[:2] == b'\xff\xd8' else b''
+    except Exception: return b''
+def eye_test(model):
     import base64
-    model, _ = local_model()
+    got = []
+    for n in (2, 5):
+        im = eye_img(n)
+        if not im: return None, 'ffmpeg ما سوّى صورة الامتحان'
+        try:
+            out = ollama_chat({'model': model, 'stream': False, 'think': False, 'options': {'temperature': 0}, 'format': {'type': 'object', 'required': ['count'], 'properties': {'count': {'type': 'integer'}}},
+                               'messages': [{'role': 'user', 'content': 'How many white squares are in this image? Reply ONLY with JSON {"count": integer}.', 'images': [base64.b64encode(im).decode()]}]}, timeout=300)
+            m = re.search(r'-?\d+', (out.get('message') or {}).get('content') or ''); got.append(int(m.group(0)) if m else -1)
+        except Exception as e: return False, str(e)[:160]
+    return got == [2, 5], 'شاف %s والصحيح 2 و 5' % got
+def shelf_trial(force=False, model=None):
+    """تنزيل النموذج الثاني وامتحانه ومقارنته بالحالي على جواباتك. يرجّع True إذا اعتمده."""
+    if not TRIAL_LOCK.acquire(blocking=False): return False
+    try:
+        model = model or CFG.get('shelf_try') or SHELF_TRY
+        if TRIAL.get('model') != model: TRIAL.update(state='', new=[0, 0], cur=[0, 0], eyes='', n=0, of=0)
+        TRIAL['model'] = model
+        if not force and TRIAL.get('state') in ('won', 'lost', 'blind'): return False   # جرّبناه قبل: ما نعيد وحده
+        if not COUNTER: return False
+        cur, tags = local_model()
+        if not cur: trial_set(state='wait', msg='الذكاء المحلي لازم يشتغل أول (زر 🧠 بالجدار)'); return False
+        F = jread_safe(count_dir('shelf_fix.json'))
+        kinds = getattr(COUNTER, 'SHELF_KINDS', ('removal', 'night', 'weak')); cam = COUNTER.S.get('cam')
+        rows = sorted((r for r in cases_scan(40) if r.get('id') in F and r.get('kind') in kinds and (not cam or r.get('cam') == cam) and r.get('_fp') and os.path.exists(r['_fp'])), key=lambda r: -(r.get('t_start') or 0))[:30]
+        if len(rows) < TRIAL_MIN: trial_set(state='few', n=len(rows), msg='يحتاج %d جوابات منك على «كم علبة طلعت؟» حتى نقارن بعدل، هسة %d' % (TRIAL_MIN, len(rows))); return False
+        if model not in tags:
+            try: free = shutil.disk_usage(os.path.expanduser('~')).free / 1e9
+            except Exception: free = 99
+            if free < float(os.environ.get('MIRSAD_TRIAL_DISK') or 6): trial_set(state='disk', msg='القرص بيه %.1f غيغا بس، والنموذج يحتاج ~4' % free); return False
+            trial_set(state='pull', msg='دا ينزل (~3.6 غيغا)…'); pull_model(model)
+            if PULL['error'] or model not in local_model()[1]: trial_set(state='err', msg='ما نزل: ' + (PULL['error'] or 'ما معروف')); return False
+        trial_set(state='eyes', msg='امتحان العيون…')
+        ok, why = eye_test(model)
+        if not ok:
+            ollama_delete(model)
+            trial_set(state='blind', eyes=why, msg='ما يشوف الصور زين (%s)، فمسحناه وبقينا على %s' % (why, cur)); return False
+        A = jread_safe(count_dir('shelf_ai.json')); new, old = [0, 0], [0, 0]
+        trial_set(state='score', of=len(rows), n=0, eyes=why, msg='يعدّ حالاتك…')
+        for i, r in enumerate(rows):
+            try: v = shelf_ai_ask(r['_fp'], model)
+            except Exception: v = None
+            new[1] += 1; new[0] += int(bool(v) and mirsad_count.Counter.ai_n(v) == F[r['id']]); trial_set(n=i + 1, new=list(new))
+        for r in rows:   # الحالي: حكمه المحفوظ، وإذا ماكو نسأله هسة على نفس الحالة
+            v = A.get(r['id']) if (A.get(r['id']) or {}).get('model') in (None, 'local:' + cur) else None
+            if not v:
+                try: v = shelf_ai_ask(r['_fp'], cur)
+                except Exception: v = None
+            old[1] += 1; old[0] += int(bool(v) and mirsad_count.Counter.ai_n(v) == F[r['id']])
+        res = 'الجديد صح %d من %d، والحالي صح %d من %d' % (new[0], new[1], old[0], old[1])
+        if new[0] > old[0]:
+            json.dump({'model': model, 'over': cur, 't': time.time(), 'new': new, 'cur': old}, open(count_dir('shelf_model.json'), 'w', encoding='utf-8'))
+            trial_set(state='won', new=new, cur=old, msg=res + ': اعتمدناه للعدّ'); return True
+        ollama_delete(model); trial_set(state='lost', new=new, cur=old, msg=res + ': بقينا على الحالي ومسحناه'); return False
+    except Exception as e: trial_set(state='err', msg='خطأ: %s' % str(e)[:120]); return False
+    finally: TRIAL_LOCK.release()
+def trial_undo():
+    try: os.remove(count_dir('shelf_model.json'))
+    except OSError: pass
+    trial_set(state='lost' if TRIAL.get('state') == 'won' else TRIAL.get('state', ''), msg='رجعنا للنموذج الحالي باليد')
+def trial_loop():
+    """تلقائي: من تصير عندك جوابات كافية، يجرّب Molmo2 مرة وحدة بالخلفية (بلا ضغطة)."""
+    try: TRIAL.update(json.load(open(count_dir('shelf_trial.json'), encoding='utf-8')) or {})
+    except Exception: pass
+    if TRIAL.get('state') in ('pull', 'eyes', 'score'): TRIAL['state'] = ''   # البرنامج انسد بنص التجربة: تنعاد
+    while True:
+        TRIAL_WAKE.wait(float(os.environ.get('MIRSAD_TRIAL_TICK') or 600)); force = TRIAL_WAKE.is_set(); TRIAL_WAKE.clear()
+        try:
+            if CFG.get('shelf_try') is False or not COUNTER or COUNTER.S.get('mode') != 'shelf' or not COUNTER.S.get('enabled'): continue
+            shelf_trial(force=force)
+        except Exception: pass
+def jread_safe(fp):
+    try: return json.load(open(fp, encoding='utf-8')) or {}
+    except Exception: return {}
+def ollama_delete(model):
+    try: urllib.request.urlopen(urllib.request.Request(ollama_url() + '/api/delete', data=json.dumps({'model': model}).encode(), method='DELETE', headers={'Content-Type': 'application/json'}), timeout=30)
+    except Exception: pass
+def shelf_ai_ask(fp, model=None):
+    import base64
+    if not model: model, _ = shelf_model()
     if not model: return None
     e = json.load(open(fp, encoding='utf-8'))
     def raw(u):
@@ -875,8 +997,7 @@ def shelf_ai_ask(fp):
     schema = {'type': 'object', 'required': ['missing', 'in_hand', 'unsure', 'confidence'], 'properties': {'missing': {'type': 'integer'}, 'in_hand': {'type': 'integer'}, 'unsure': {'type': 'boolean'}, 'confidence': {'type': 'number'}}}
     req = {'model': model, 'stream': False, 'think': False, 'format': schema, 'options': {'temperature': 0},
            'messages': [{'role': 'system', 'content': SHELF_SYSTEM}, {'role': 'user', 'content': txt, 'images': [base64.b64encode(b).decode() for b in ims]}]}
-    t0 = time.time(); r = urllib.request.Request(ollama_url() + '/api/chat', data=json.dumps(req).encode(), headers={'Content-Type': 'application/json'})
-    out = json.load(urllib.request.urlopen(r, timeout=180)); m = re.search(r'\{.*\}', (out.get('message') or {}).get('content') or '{}', re.S); v = json.loads(m.group(0)) if m else {}
+    t0 = time.time(); out = ollama_chat(req); m = re.search(r'\{.*\}', (out.get('message') or {}).get('content') or '{}', re.S); v = json.loads(m.group(0)) if m else {}
     num = lambda k, lo, d: max(lo, min(9, int(v.get(k)))) if isinstance(v.get(k), (int, float)) else d
     return {'missing': num('missing', 0, 0), 'in_hand': num('in_hand', -1, -1) if hand else -1, 'unsure': bool(v.get('unsure')) or 'missing' not in v,
             'confidence': max(0.0, min(1.0, float(v.get('confidence') or 0))), 'model': 'local:' + model, 'sec': round(time.time() - t0, 1)}
@@ -1681,6 +1802,10 @@ class H(BaseHTTPRequestHandler):
                 if r == 'settings': return self.plain(200, {'ok': True, 'settings': C.set(j)})
                 if r == 'answer': return self.plain(200, {'ok': True, 'a': C.q_answer(j)})
                 if r == 'shelf_n': return self.plain(200, {'ok': True, 'n': C.shelf_n(j)})
+                if r == 'trial':   # «🧪 جرّب Molmo2 هسة» أو «رجّع للحالي»
+                    if j.get('undo'): trial_undo()
+                    else: TRIAL_WAKE.set()
+                    return self.plain(200, {'ok': True, 'trial': trial_view()})
                 if r == 'manual': return self.plain(200, {'ok': True, 'r': C.set_manual(j)})
                 if r == 'rollback': return self.plain(200, {'ok': True, 'models': C.rollback(j.get('v', 0))})
                 if r == 'train': return self.plain(200, {'ok': True, 'r': C.maybe_train(force=True)})
@@ -2421,6 +2546,8 @@ def count_start():
         COUNTER.wall = lambda: {c.id: (round(time.time() - c.t, 1) if c.t else None) for c in list(CAMS.values())}
         COUNTER.shelf_src = lambda: cases_scan(2)   # طريقة «نقص الرف»: حالات محرك مرصاد لكاميرا العدّاد (من الذاكرة)
         COUNTER.shelf_ai = shelf_ai_ask   # العدّ الذكي: الذكاء المحلي يعدّ العلب بكل حالة
+        COUNTER.trial = trial_view        # تجربة Molmo2 المضغوط (تنزيل + امتحان + مقارنة على جواباتك)
+        threading.Thread(target=trial_loop, daemon=True).start()
     except Exception as e: print('العدّاد ما اشتغل: %s' % e, flush=True)
 def count_page():
     for fp in [os.path.join(HERE, 'count.html')] + ([os.path.join(BUNDLE, 'count.html')] if BUNDLE else []):

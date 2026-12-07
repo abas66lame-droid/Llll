@@ -215,7 +215,16 @@ function loadShelf(){const r=ST.shelf||{items:[]},k=ST.cams.find(c=>c.id===ST.se
   document.querySelectorAll('#saskb button').forEach(b=>{b.disabled=false;b.classList.toggle('hint',!!q.ai&&+b.dataset.a===q.ai.n)})}}
 function aiLine(r){if(r.ai_state==='off')return '🧠 الذكاء المحلي مو شغّال، فالعدّ من حجم المكان بس (شوف زر «🧠» بالجدار)';
  if(r.ai_state==='err')return '<span class="flag">🧠 العدّ الذكي وگف: '+String(r.ai_err||'').replace(/[<>&]/g,'')+'</span>';
- const a=(r.acc||{}).ai||[0,0],b=(r.acc||{}).area||[0,0];return '🧠 العدّ الذكي شغّال'+(r.ai_wait?' · '+r.ai_wait+' ينحسب هسة':'')+(r.ask?' · <span class="flag">'+r.ask+' تنتظر جوابك</span>':'')+(a[1]?' · من جواباتك اليوم: الذكاء صح '+a[0]+' من '+a[1]+'، وحجم المكان صح '+b[0]+' من '+b[1]:'')}
+ const a=(r.acc||{}).ai||[0,0],b=(r.acc||{}).area||[0,0];return '🧠 العدّ الذكي شغّال'+(r.ai_wait?' · '+r.ai_wait+' ينحسب هسة':'')+(r.ask?' · <span class="flag">'+r.ask+' تنتظر جوابك</span>':'')+(a[1]?' · من جواباتك اليوم: الذكاء صح '+a[0]+' من '+a[1]+'، وحجم المكان صح '+b[0]+' من '+b[1]:'')+trialLine(r.trial)}
+// تجربة Molmo2 المضغوط: ينزل وحده، يمتحن عيونه، ويقارن بجواباتك؛ ينعتمد بس إذا طلع أشطر من الحالي
+function trialLine(t){if(!t)return '';const e=x=>String(x||'').replace(/[<>&]/g,''),go='<button class="b b2" id="trgo">🧪 جرّب هسة</button>',m=e(t.msg),st=t.state||'';
+ if(t.using)return '<br>✅ Molmo2 هو اللي يعدّ هسة'+(m?' · '+m:'')+' <button class="b b2" id="trun">↩ رجّع للحالي</button>';
+ if(st==='pull')return '<br>🧪 Molmo2 دا ينزل… '+(t.pct||0)+'%';if(st==='eyes')return '<br>🧪 Molmo2: امتحان العيون…';
+ if(st==='score')return '<br>🧪 Molmo2 دا يعدّ حالاتك القديمة: '+t.n+' من '+t.of;
+ if(!st)return '<br>🧪 تجربة Molmo2: تبدي وحدها من تجاوب على 8 أسئلة «كم علبة طلعت؟» '+go;
+ return '<br>🧪 Molmo2: '+m+' '+(st==='few'?'':go.replace('جرّب هسة','جرّب مرة ثانية'))}
+$('#ssub').addEventListener('click',async e=>{const b=e.target.closest('#trgo,#trun');if(!b)return;e.preventDefault();b.disabled=true;
+ await post('/count/trial',b.id==='trun'?{undo:1}:{});toast(b.id==='trun'?'↩ رجعنا للحالي':'🧪 بدت التجربة بالخلفية');loadState()});
 $('#saskb').onclick=async e=>{const b=e.target.closest('[data-a]');if(!b||!LV.qid)return;const id=LV.qid,n=+b.dataset.a,x=((ST.shelf||{}).items||[]).find(i=>i.id===id)||{};
  document.querySelectorAll('#saskb button').forEach(k=>k.disabled=true);await post('/count/shelf_n',{id,n});
  if(n===0||!x.truth)await post('/cases/judge',{id,ok:n>0,why:n>0?'':'none'});   // مرصاد يتعلّم من جوابك هم
