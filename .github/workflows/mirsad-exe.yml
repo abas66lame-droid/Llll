@@ -16,7 +16,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: PyInstaller
-        run: python -m pip install pyinstaller==6.11.1 numpy==2.5.3 onnxruntime==1.29.0
+        run: python -m pip install pyinstaller==6.11.1 numpy==2.5.3 onnxruntime-directml==1.24.4
       # «العين» تُبنى من مصدرها العام (microsoft/xclip-base-patch32، MIT، نسخة وبصمة مثبّتتان) وتُفحص مقابل vid_ref.json،
       # في بيئة منفصلة حتى لا تدخل مكتبات البناء الثقيلة (torch) داخل البرنامج. تُحفظ في الكاش ما دام السكربت والمرجع لم يتغيّرا.
       - uses: actions/cache@v4

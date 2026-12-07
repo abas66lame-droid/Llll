@@ -47,6 +47,34 @@ check('roi_full_for_wide_line', mc.roi_crop([0.05, 0.72, 0.95, 0.72]) == (0.0, 0
 mo = mc.Motion(); a0 = np.full((90, 160, 3), 80, np.uint8); a1 = a0.copy(); a1[30:60, 40:80] = 200
 noise = np.clip(a0.astype(int) + np.random.randint(-6, 7, a0.shape), 0, 255).astype(np.uint8)
 check('motion_gate', mo(a0, (0, 0, 1, 1), 0) and not mo(a0, (0, 0, 1, 1), 1) and not mo(noise, (0, 0, 1, 1), 2) and mo(a1, (0, 0, 1, 1), 3))
+mo2 = mc.Motion(); mo2(a0, (0, 0, 1, 1), 0); mo2(a0, (0, 0, 1, 1), 0.1); mo2(a0, (0, 0, 1, 1), 0.2)   # 8 صور/ث: المرجع يبقى صورة عمرها ربع ثانية
+check('motion_ref_quarter_second', mo2.pt == 0 and (mo2(a0, (0, 0, 1, 1), 0.3) or True) and mo2.pt == 0.3, mo2.pt)
+# كرت الشاشة (DirectML بويندوز، ما موجود هنا): نقلّده. أسرع وجوابه نفسه = يشتغل عليه؛ أبطأ / يخرب / جوابه غلط / MIRSAD_GPU=0 = يبقى على المعالج
+MP = os.path.join(BR, 'count_model.onnx')
+if os.path.exists(MP):
+    import onnxruntime as ort
+    RealS, realp = ort.InferenceSession, ort.get_available_providers
+    def fake_gpu(mode):
+        class S2(RealS):
+            def __init__(self, path, so=None, providers=None, **k):
+                self.g = bool(providers and providers[0] == 'DmlExecutionProvider')
+                if self.g and mode == 'boom': raise RuntimeError('no device')
+                super().__init__(path, so, providers=['CPUExecutionProvider'])
+            def run(self, out, feed):
+                if not self.g: time.sleep(0.4 if mode == 'slow_cpu' else 0); return super().run(out, feed)
+                if mode == 'slow': time.sleep(0.6)
+                r = super().run(out, feed)
+                return [r[0] + 5] + r[1:] if mode == 'wrong' else r
+        ort.InferenceSession, ort.get_available_providers = S2, lambda: ['DmlExecutionProvider', 'CPUExecutionProvider']
+    got = {}
+    try:
+        for mode in ('slow_cpu', 'slow', 'boom', 'wrong'):
+            fake_gpu(mode); d = mc.Detector(MP, threads=2); got[mode] = (d.prov, d.why[:40])
+        os.environ['MIRSAD_GPU'] = '0'; fake_gpu('slow_cpu'); d = mc.Detector(MP); got['off'] = (d.prov, d.why)
+    finally: ort.InferenceSession, ort.get_available_providers = RealS, realp; os.environ.pop('MIRSAD_GPU', None)
+    d = mc.Detector(MP); got['here'] = (d.prov, d.why)
+    print('  gpu choice:', got, flush=True)
+    check('gpu_choice', got['slow_cpu'][0] == 'gpu' and all(got[k][0] == 'cpu' and got[k][1] for k in ('slow', 'boom', 'wrong', 'off', 'here')), got)
 img = (np.random.rand(37, 53, 3) * 255).astype(np.uint8)
 check('bmp_roundtrip', np.array_equal(mc.bmp_decode(mc.bmp_encode(img)), img))
 
@@ -145,7 +173,7 @@ try:
         with sync_playwright() as pw:
             br = pw.chromium.launch(executable_path=os.environ.get('CHROME') or None); pg = br.new_page(viewport={'width': 1000, 'height': 900})
             pg.goto(U + 'count'); pg.wait_for_function("()=>!document.getElementById('main').hidden", timeout=10000)
-            pg.evaluate("()=>{window._pops=[];window._fl=0;const p=document.getElementById('pop');new MutationObserver(()=>{if(p.className.includes('on'))_pops.push(p.textContent)}).observe(p,{attributes:true});"
+            pg.evaluate("()=>{window._pops=[];window._fl=0;window._img=0;document.getElementById('himg').addEventListener('load',()=>_img++);const p=document.getElementById('pop');new MutationObserver(()=>{if(p.className.includes('on'))_pops.push(p.textContent)}).observe(p,{attributes:true});"
                         "new MutationObserver(m=>{if(m.some(x=>x.target.classList&&x.target.classList.contains('flash')))_fl++}).observe(document.querySelector('.big'),{attributes:true,subtree:true})}")
             ts, maxtr, boxes = set(), 0, 0
             while time.time() - t0 < 47:
@@ -155,13 +183,13 @@ try:
                 maxtr = max(maxtr, r['tr']); boxes = max(boxes, r['green'] if r['tr'] else 0); time.sleep(0.25)
                 if os.environ.get('MIRSAD_SHOT') and r['tr'] and not os.path.exists(os.path.join(os.environ['MIRSAD_SHOT'], 'count_live.png')) and pg.evaluate("document.getElementById('pop').className.includes('on')"):
                     pg.screenshot(path=os.path.join(os.environ['MIRSAD_SHOT'], 'count_live.png'))   # صورة للمستخدم (اختياري)
-            live = {'frames': len(ts), 'max_tracks': maxtr, 'green_px': boxes, 'pops': pg.evaluate('_pops'), 'flash': pg.evaluate('_fl'), 'img': r['w'], 'shown': r['wait'], 'status': r['st']}
+            live = {'frames': len(ts), 'max_tracks': maxtr, 'green_px': boxes, 'pops': pg.evaluate('_pops'), 'flash': pg.evaluate('_fl'), 'img': r['w'], 'shown': r['wait'], 'status': r['st'], 'pic_fps': round(pg.evaluate('_img') / max(1, time.time() - t0), 1)}
             br.close()
     except ImportError:
         live = 'skip'
         while time.time() - t0 < 47: time.sleep(2)
     print('  live:', live, flush=True)
-    check('live_view', live == 'skip' or (live['img'] > 0 and live['shown'] and live['frames'] >= 60 and live['max_tracks'] >= 1 and live['green_px'] > 50
+    check('live_view', live == 'skip' or (live['img'] > 0 and live['shown'] and live['frames'] >= 60 and live['pic_fps'] >= 5 and live['max_tracks'] >= 1 and live['green_px'] > 50
                                           and any('+1' in x for x in live['pops']) and live['flash'] >= 1), live)
     s = get('count/state.json'); h = s['hb']
     print('  stats:', {k: h.get(k) for k in ('in_fps', 'an_fps', 'delay', 'det_ms', 'dropped', 'cpu', 'mem', 'ff_cpu', 'ff_mem')}, 'rec', s['rec'], flush=True)

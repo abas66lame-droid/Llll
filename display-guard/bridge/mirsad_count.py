@@ -144,13 +144,14 @@ def roi_crop(line, pad=0.3, minf=0.5):
 class Motion:
     """بوابة الحركة: فرق رمادي مصغّر حول الخط. ماكو حركة = ما نشغّل الكاشف (يوفّر المعالج والحاسبة تبقى سلسة)؛
     الكرتونة اللي تتحرك دائماً تسوّي حركة، فما تفوت."""
-    def __init__(self, thr=18, frac=0.0025):
-        self.prev, self.last, self.thr, self.frac = None, 0.0, thr, frac
+    def __init__(self, thr=18, frac=0.0025, gap=0.25):
+        self.prev, self.pt, self.last, self.thr, self.frac, self.gap = None, 0.0, 0.0, thr, frac, gap
     def __call__(self, rgb, roi, t):
         import numpy as np
         h, w = rgb.shape[:2]
         g = rgb[int(roi[1] * h):max(int(roi[1] * h) + 1, int(roi[3] * h)):4, int(roi[0] * w):max(int(roi[0] * w) + 1, int(roi[2] * w)):4].astype(np.int16).sum(2) // 3
-        pv, self.prev = self.prev, g
+        pv = self.prev
+        if pv is None or pv.shape != g.shape or t - self.pt >= self.gap or t < self.pt: self.prev, self.pt = g, t   # المرجع: صورة عمرها ربع ثانية على الأقل
         if pv is None or pv.shape != g.shape: self.last = t; return True
         if float((np.abs(g - pv) > self.thr).mean()) > self.frac: self.last = t; return True
         return False
@@ -281,11 +282,35 @@ class Usage:
 
 # ======================= الكاشف =======================
 class Detector:
-    def __init__(self, path, classes=(21,), threads=2, size=640):
+    """الكاشف. يجرّب كرت الشاشة (DirectML: ويندوز، أي كرت NVIDIA/AMD/Intel) أول مرة: يشتغل عليه بس إذا ما خرب، وجوابه نفس جواب المعالج،
+    وأسرع منه فعلاً؛ غير هيج يبقى على المعالج. MIRSAD_GPU=0 يطفيه. (شكوى المستخدم 2026-12-07: «بطيء جداً» على المعالج بس)"""
+    def __init__(self, path, classes=(21,), threads=2, size=640, gpu=None):
         import onnxruntime as ort, numpy as np
-        so = ort.SessionOptions(); so.intra_op_num_threads = max(1, int(threads)); so.inter_op_num_threads = 1
-        self.s = ort.InferenceSession(path, so, providers=['CPUExecutionProvider']); self.np, self.size, self.cls = np, size, list(classes)
-        self.inp = self.s.get_inputs()[0].name
+        self.np, self.size, self.cls, self.prov, self.why, self.ms = np, size, list(classes), 'cpu', '', {}
+        def mk(dml):
+            so = ort.SessionOptions(); so.intra_op_num_threads = max(1, int(threads)); so.inter_op_num_threads = 1
+            if dml: so.enable_mem_pattern = False; so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL   # شرط DirectML
+            return ort.InferenceSession(path, so, providers=['DmlExecutionProvider', 'CPUExecutionProvider'] if dml else ['CPUExecutionProvider'])
+        self.s = mk(False); self.inp = self.s.get_inputs()[0].name
+        if gpu is None: gpu = os.environ.get('MIRSAD_GPU', '1') != '0'
+        try: has = 'DmlExecutionProvider' in ort.get_available_providers()
+        except Exception: has = False
+        if not gpu: self.why = 'مطفي'
+        elif not has: self.why = 'هالنسخة ما بيها كرت الشاشة'
+        else:
+            try:
+                yy, xx = np.mgrid[0:size, 0:size]; x = np.stack([(xx * 7 + yy * 3) % 256, (xx * 5) % 256, (yy * 11) % 256]).astype(np.float32)[None] / 255.0
+                def tm(sess, n):
+                    out, best = None, 1e9
+                    for _ in range(n): t0 = time.time(); out = sess.run(None, {self.inp: x}); best = min(best, time.time() - t0)
+                    return out, 1000 * best
+                g = mk(True); tm(g, 2)   # أول مرتين يجهّز نفسه
+                og, tg = tm(g, 3); oc, tc = tm(self.s, 2); self.ms = {'gpu': round(tg), 'cpu': round(tc)}
+                diff = float(np.abs(og[0] - oc[0]).max())
+                if not np.isfinite(diff) or diff > 0.5: self.why = 'جواب كرت الشاشة مو مثل المعالج (%.2f)' % diff
+                elif tg > 0.8 * tc: self.why = 'كرت الشاشة مو أسرع (%d ms مقابل %d ms)' % (tg, tc)
+                else: self.s, self.prov = g, 'gpu'
+            except Exception as e: self.why = ('ما اشتغل على كرت الشاشة: %s' % e)[:160]
 
     def __call__(self, rgb):
         np = self.np; h, w, _ = rgb.shape; S = self.size
@@ -301,7 +326,7 @@ class Detector:
 
 class FakeDetector:
     """للاختبارات فقط (MIRSAD_COUNT_FAKE=1): «الكرتونة» مستطيل برتقالي، وثقته = القناة الزرقاء ÷ 100"""
-    def __init__(self, *a, **k): import numpy as np; self.np = np
+    def __init__(self, *a, **k): import numpy as np; self.np, self.prov, self.why, self.ms = np, 'cpu', 'اختبار', {}
     def __call__(self, rgb):
         np = self.np; h, w, _ = rgb.shape; g = 8
         r, gg, b = [rgb[::g, ::g, i].astype(int) for i in range(3)]
@@ -332,7 +357,10 @@ def worker_main(argv):
     W = json.loads(sys.stdin.readline()) if not argv or argv[0] == '-' else jread(argv[0], {}); S = {**DEFAULTS, **W.get('settings', {})}; D = W['dir']; FF = W['ffmpeg']
     os.makedirs(os.path.join(D, 'review'), exist_ok=True)
     det = (FakeDetector if os.environ.get('MIRSAD_COUNT_FAKE') else Detector)(W.get('model'), S['classes'], S['threads'])
-    fps = max(1, min(6, int(S['fps']))); slot = {'f': None, 't': 0.0, 'n': 0, 'seq': 0}; cv = threading.Condition()
+    an_cap = 8 if det.prov == 'gpu' else max(1, min(6, int(S['fps']))); fps = max(an_cap, 8)   # الصورة الحية 8/ث دائماً، التحليل بحدّه
+    say({'log': 'الكاشف على %s%s' % ('كرت الشاشة 🎮' if det.prov == 'gpu' else 'المعالج', (' — ' + det.why) if det.why else '') + (' %s' % det.ms if det.ms else '')})
+    live_flag = os.path.join(D, 'want_live'); live_st = {'t': 0.0, 'chk': 0.0, 'on': False}
+    slot = {'f': None, 't': 0.0, 'n': 0, 'seq': 0}; cv = threading.Condition()
     st = {'reconnects': 0, 'freezes': 0, 'dropped': 0, 'in': collections.deque(maxlen=60), 'an': collections.deque(maxlen=60), 'err': '', 'ffproc': None, 'up': False, 'w': 0, 'h': 0}
 
     def cmd():
@@ -348,12 +376,23 @@ def worker_main(argv):
                 threading.Thread(target=lambda: [err.append(l[:200]) for l in iter(p.stderr.readline, b'')], daemon=True).start()
                 for b in read_bmps(p.stdout):
                     with cv:
-                        if slot['f'] is not None and slot['seq'] != slot.get('used'): st['dropped'] += 1   # التحليل ما لحّگ: الأقدم ينرمى
+                        if slot['f'] is not None and slot['seq'] != slot.get('used') and time.time() - slot['t'] >= 1.0 / an_cap: st['dropped'] += 1   # التحليل ما لحّگ بحدّه: الأقدم ينرمى
                         slot['f'], slot['t'] = b, time.time(); slot['seq'] += 1; st['in'].append(slot['t']); st['up'] = True; cv.notify_all()
+                    live_write(b)
                 p.kill(); p.wait(5)
             except Exception as e: err.append(str(e).encode())
             st['up'] = False; st['reconnects'] += 1; st['err'] = (b''.join(err).decode('utf-8', 'replace').strip().splitlines() or ['انقطع'])[-1][:160]
             say({'log': 'البث الخفيف انقطع بعد %d ث — %s — يعيد الاتصال بعد 3 ث' % (time.time() - t_run, st['err'])}); time.sleep(3)
+
+    def live_write(b):
+        # الصورة الحية (بس والصفحة مفتوحة) من القارئ نفسه، 8 مرات بالثانية بالأكثر: تبقى تتحرك حتى لو التحليل أبطأ. المربعات بملف live.json
+        now = time.time()
+        if now - live_st['chk'] > 1: live_st['chk'] = now; live_st['on'] = os.path.exists(live_flag) and now - os.path.getmtime(live_flag) < 10
+        if not live_st['on'] or now - live_st['t'] < 0.09: return
+        live_st['t'] = now
+        try:   # ويندوز ما يخلي نبدّل ملف الصفحة دا تقراه هسة: نفوّت هالصورة بس
+            tmp = os.path.join(D, 'live.bmp.tmp'); open(tmp, 'wb').write(b); os.replace(tmp, os.path.join(D, 'live.bmp'))
+        except OSError: pass
 
     def freezer():   # بث حي بلا صور 20 ث = متجمّد: نقتل ffmpeg بس (القارئ يعيد الاتصال وحده)
         while True:
@@ -366,14 +405,16 @@ def worker_main(argv):
                 except Exception: pass
 
     threading.Thread(target=reader, daemon=True).start(); threading.Thread(target=freezer, daemon=True).start()
-    tr = Tracker(S.get('line'), int(S.get('in_side') or 1), lo=float(S['lo'])); hi, lo = float(S['hi']), float(S['lo'])
+    tr = Tracker(S.get('line'), int(S.get('in_side') or 1), lo=float(S['lo']), max_miss=max(6, round(1.2 * an_cap))); hi, lo = float(S['hi']), float(S['lo'])   # المسار يصبر ~1.2 ث مهما كانت السرعة (مثل قبل)
     roi = roi_crop(S.get('line')); mo = Motion(); last_det, gate, verify = 0.0, bool(S.get('gate', True)), float(S.get('verify') or 0)
     st['idle'] = 0; shown = []; recent = collections.deque(maxlen=12)   # آخر الصور (BMP) حتى صورة السؤال تكون نفس صورة المربع
     import random
-    model, mt = None, 0; mfile = os.path.join(D, 'models', 'current.json'); live_flag = os.path.join(D, 'want_live')
+    model, mt = None, 0; mfile = os.path.join(D, 'models', 'current.json')
     me, ffu, last_hb, last_live, delays, det_ms = Usage(), Usage(), 0.0, 0.0, collections.deque(maxlen=40), collections.deque(maxlen=20)
     recent_q, last_q, saveq = collections.deque(maxlen=200), 0.0, []
-    seq_seen = 0
+    seq_seen, last_an = 0, 0.0
+    rate = lambda q: round((len(q) - 1) / (q[-1] - q[0]), 1) if len(q) > 2 and q[-1] > q[0] else 0
+    rate_an = lambda: rate(st['an']) or an_cap
 
     def save_q(rgb, q):
         try:
@@ -385,10 +426,13 @@ def worker_main(argv):
     while True:
         with cv:
             cv.wait_for(lambda: slot['seq'] != seq_seen, timeout=1.0)
+        wait = 1.0 / an_cap - (time.time() - last_an)
+        if wait > 0: time.sleep(wait)   # حد التحليل بالثانية (المعالج يبقى مرتاح للجدار)؛ بعد الانتظار ناخذ أحدث صورة
+        with cv:
             b, ft, seq = slot['f'], slot['t'], slot['seq']; slot['used'] = seq
         now = time.time()
         if seq != seq_seen and b is not None:
-            seq_seen = seq
+            seq_seen = seq; last_an = now
             try:
                 rgb = bmp_decode(b); st['h'], st['w'] = rgb.shape[:2]
                 try:   # طبقة التصحيح الحالية (تتبدّل وحدها لما الجسر يعتمد نسخة جديدة أو يرجع لقديمة)
@@ -427,24 +471,25 @@ def worker_main(argv):
                 for trk in ended:
                     if trk.cross: say({'end': {'track': trk.id, 'p': round(trk.conf(), 3)}})
                 st['an'].append(time.time()); delays.append(time.time() - ft)
-                # العرض المباشر (طلب المستخدم 2026-12-07: «يعد مباشر ويحدد عليهن»): بس والصفحة مفتوحة، كل ربع ثانية بالأكثر (كل صورة تنحلل تقريباً).
-                # لكل مسار: المربع + ثقته + آخر عبور (دخل/طلع) حتى الصفحة ترسم المربع وتگول «انحسبت» لحظة العبور
-                if os.path.exists(live_flag) and now - os.path.getmtime(live_flag) < 10 and now - last_live > 0.25:
+                # العرض المباشر (طلب المستخدم 2026-12-07: «يعد مباشر ويحدد عليهن»): بس والصفحة مفتوحة، بعد كل صورة تنحلل.
+                # لكل مسار: المربع + ثقته + آخر عبور (دخل/طلع) + سرعته، حتى الصفحة ترسم المربع على الصورة الأحدث وتگول «انحسبت» لحظة العبور
+                if live_st['on'] and now - last_live > 0.1:
                     last_live = now
-                    try:   # ويندوز ما يخلي نبدّل ملف الصفحة دا تقراه هسة: نفوّت هالصورة بس (التحليل ما يتأثر)
-                        tmp = os.path.join(D, 'live.bmp.tmp'); open(tmp, 'wb').write(b); os.replace(tmp, os.path.join(D, 'live.bmp'))
+                    try:
                         jwrite(os.path.join(D, 'live.json'), {'t': ft, 'idle': bool(idle), 'dets': [[round(v, 4) for v in d] for d in shown],
-                               'tracks': [[t2.id] + [round(v, 4) for v in t2.box] + [round(t2.conf(), 3), t2.cross[-1][0] if t2.cross else ''] for t2 in tr.tracks if not t2.miss]})
+                               'tracks': [[t2.id] + [round(v, 4) for v in t2.box] + [round(t2.conf(), 3), t2.cross[-1][0] if t2.cross else ''] for t2 in tr.tracks if not t2.miss],
+                               'gap': round(1.0 / max(0.5, rate_an()), 3) if not idle else 0})
                     except OSError: pass
             except Exception as e:
                 say({'log': 'خطأ بالتحليل: %s' % str(e)[:160]}); time.sleep(0.5)
         if now - last_hb >= 1:
-            last_hb = now; rate = lambda q: round((len(q) - 1) / (q[-1] - q[0]), 1) if len(q) > 2 and q[-1] > q[0] else 0
+            last_hb = now
             c1, m1 = me(None); c2, m2 = ffu(st['ffproc']) if st['ffproc'] else (None, None)
             say({'hb': {'t': round(now, 2), 'up': st['up'], 'in_fps': rate(st['in']), 'an_fps': rate(st['an']), 'delay': round(max(delays), 2) if delays else None,
                         'delay_avg': round(sum(delays) / len(delays), 2) if delays else None, 'det_ms': round(sum(det_ms) / len(det_ms)) if det_ms else None,
                         'dropped': st['dropped'], 'reconnects': st['reconnects'], 'freezes': st['freezes'], 'err': st['err'], 'size': [st['w'], st['h']],
-                        'cpu': c1, 'mem': m1, 'ff_cpu': c2, 'ff_mem': m2, 'tracks': len(tr.tracks), 'idle': st['idle'], 'roi': [round(v, 3) for v in roi]}})
+                        'cpu': c1, 'mem': m1, 'ff_cpu': c2, 'ff_mem': m2, 'tracks': len(tr.tracks), 'idle': st['idle'], 'roi': [round(v, 3) for v in roi],
+                        'prov': det.prov, 'prov_why': det.why, 'prov_ms': det.ms, 'an_cap': an_cap}})
 
 
 # ======================= داخل الجسر: المشرف، المقاطع، الأسئلة، التقارير، التعلّم =======================

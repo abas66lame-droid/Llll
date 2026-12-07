@@ -144,7 +144,7 @@ function fillSet(){const s=ST.settings;$('#scam').innerHTML=ST.cams.map(c=>'<opt
 // ---------- الصحة ----------
 function loadHealth(){const h=ST.hb||{}, s=ST.sup, f=(v,u)=>v==null?'—':v+(u||'');
  const rows=[['الكاميرا',(ST.cams.find(c=>c.id===ST.settings.cam)||{}).name||'ما مختارة'],['الحالة',!ST.active?'العدّاد طافي':h.err&&!h.up?'<span class="badc">'+h.err+'</span>':h.up?'<span class="good">شغّال</span>':'<span class="flag">يتصل…</span>'],
-  ['صور التحليل بالثانية',f(h.an_fps)+' (يوصل من الكاميرا '+f(h.in_fps)+')'],['التأخير',f(h.delay_avg,' ث')+' (أكثر شي '+f(h.delay,' ث')+')'],['زمن الكاشف للصورة',f(h.det_ms,' ms')],
+  ['صور التحليل بالثانية',f(h.an_fps)+' (يوصل من الكاميرا '+f(h.in_fps)+')'],['التأخير',f(h.delay_avg,' ث')+' (أكثر شي '+f(h.delay,' ث')+')'],['زمن الكاشف للصورة',f(h.det_ms,' ms')],['الكاشف يشتغل على',h.prov==='gpu'?'<span class="good">🎮 كرت الشاشة</span>':h.prov?'المعالج'+(h.prov_why?' <span class="mut">('+h.prov_why+')</span>':''):'—'],
   ['صور انرمت (التحليل ما لحّگ، دائماً ياخذ الأحدث)',f(h.dropped)],['إعادة اتصال / تجمّد',f(h.reconnects)+' / '+f(h.freezes)],['إعادة تشغيل التحليل (المراقب)',s.worker_restarts],
   ['المعالج والذاكرة: التحليل',f(h.cpu,'%')+' · '+f(h.mem,' MB')],['المعالج والذاكرة: فكّ البث الخفيف',f(h.ff_cpu,'%')+' · '+f(h.ff_mem,' MB')],
   ['تسجيل المقاطع (بلا إعادة ترميز)',(ST.rec.up?'<span class="good">شغّال</span>':'واگف')+' · '+f(ST.rec.cpu,'%')+' · '+f(ST.rec.mem,' MB')+' · إعادات '+s.rec_restarts],['مقاطع فشلت',s.clips_failed]];
@@ -185,21 +185,26 @@ function loadHome(){const c=ST.configured;$('#pick').hidden=c;$('#main').hidden=
   document.querySelectorAll('#hev [data-clip]').forEach(b=>b.onclick=()=>{const v=document.createElement('video');v.controls=v.autoplay=true;v.src='/count/clip?id='+b.dataset.clip;b.replaceWith(v)})})}
 // ---------- المباشر بالرئيسية (طلب المستخدم: «يعد مباشر ويحدد عليهن»): الصورة 3-4 مرات بالثانية ومربع على كل كرتونة ويّا رقمها،
 // ولحظة ما تعبر الخط يطلع «+1 طلع» فوگ الصورة (العدّة الرسمية تتثبت بعدها بثواني بالأرقام الكبيرة)
-const LV={busy:false,seen:new Set(),n:null};
+const LV={busy:false,seen:new Set(),n:null,H:{},ti:0,u:null};
+// الصورة تجي أسرع من التحليل (8/ث)، فنقدّم كل مربع بسرعته لنفس لحظة الصورة حتى يبقى لازم على الكرتونة
+function lvTrack(j){if(!j.t||j.t===LV.jt)return;const H={};(j.tracks||[]).forEach(t=>{const b=t.slice(1,5),o=LV.H[t[0]];let v=[0,0];
+  if(o&&j.t>o.t&&j.t-o.t<1.5){const d=j.t-o.t;v=[0,1,2,3].map(i=>(b[i]-o.b[i])/d);v=[(v[0]+v[2])/2,(v[1]+v[3])/2].map((x,i)=>.5*x+.5*o.v[i])}H[t[0]]={b,t:j.t,v}});LV.H=H;LV.jt=j.t}
+function lvBox(t,j){const h=LV.H[t[0]],b=t.slice(1,5);if(!h||j.idle||!LV.ti)return b;const d=Math.max(-.3,Math.min(.6,LV.ti-j.t));return[b[0]+h.v[0]*d,b[1]+h.v[1]*d,b[2]+h.v[0]*d,b[3]+h.v[1]*d]}
 function drawLine(cx,W,H,L,ins){if(!L)return;const[a,b,c,d]=[L[0]*W,L[1]*H,L[2]*W,L[3]*H];cx.strokeStyle='#ff4fd8';cx.lineWidth=4;cx.beginPath();cx.moveTo(a,b);cx.lineTo(c,d);cx.stroke();
  const mx=(a+c)/2,my=(b+d)/2,dx=c-a,dy=d-b,l=Math.hypot(dx,dy)||1,nx=-dy/l*ins,ny=dx/l*ins;cx.strokeStyle='#45d39a';cx.lineWidth=5;cx.beginPath();cx.moveTo(mx-nx*30,my-ny*30);cx.lineTo(mx+nx*30,my+ny*30);cx.stroke();cx.beginPath();cx.arc(mx+nx*30,my+ny*30,7,0,7);cx.fillStyle='#45d39a';cx.fill()}
 function drawLive(){const cv=$('#hcv'),img=$('#himg');if(!img.naturalWidth)return;fitCanvas(cv,img);const cx=cv.getContext('2d'),W=cv.width,H=cv.height,j=LV.j||{},s=ST.settings,hi=s.hi||.5,lo=s.lo||.25;cx.clearRect(0,0,W,H);
  drawLine(cx,W,H,s.line,s.in_side||1);cx.font='bold 14px Segoe UI,Tahoma,sans-serif';cx.textBaseline='bottom';
- (j.tracks||[]).forEach(t=>{const b=t.slice(1,5),p=t[5]==null?hi:t[5],dr=t[6]||'',col=p>=hi?'#45d39a':p>=lo?'#ffd23f':'rgba(255,255,255,.35)';rect(cx,b,col,3);
+ (j.tracks||[]).forEach(t=>{const b=lvBox(t,j),p=t[5]==null?hi:t[5],dr=t[6]||'',col=p>=hi?'#45d39a':p>=lo?'#ffd23f':'rgba(255,255,255,.35)';rect(cx,b,col,3);
   const lab=(dr?(dr==='in'?'⬇ دخل':'⬆ طلع')+(p>=hi?' ✓':' ؟')+' · ':'')+t[0],w=cx.measureText(lab).width+10,x=Math.min(W-w,Math.max(0,b[2]*W-w)),y=Math.max(18,b[1]*H);
   cx.direction='rtl';cx.textAlign='right';cx.fillStyle=col;cx.fillRect(x,y-18,w,18);cx.fillStyle='#06142e';cx.fillText(lab,x+w-5,y-2);
   const k=t[0]+dr;if(dr&&!LV.seen.has(k)){LV.seen.add(k);const pp=$('#pop');pp.textContent=p>=hi?'+1 '+(dr==='in'?'⬇ دخل':'⬆ طلع'):'؟ '+(dr==='in'?'دخل':'طلع')+' شي، راح يسألك';pp.className=p>=hi?'on':'on ask';clearTimeout(LV.ph);LV.ph=setTimeout(()=>pp.className='',1800)}})}
 async function homeLive(){if(TAB!=='home'||!ST||!ST.configured||!ST.active||document.hidden||LV.busy||MODE)return;LV.busy=true;
- try{LV.j=await J('/count/live.json');const img=$('#himg');await new Promise(r=>{img.onload=img.onerror=r;img.src='/count/live.bmp?'+Date.now()});
+ try{const[j,r]=await Promise.all([J('/count/live.json'),fetch('/count/live.bmp?'+Date.now(),{cache:'no-store'})]);LV.j=j;lvTrack(j);const img=$('#himg');
+  if(r.ok){const ti=+r.headers.get('X-T')||0;if(ti!==LV.ti){LV.ti=ti;const u=URL.createObjectURL(await r.blob());await new Promise(z=>{img.onload=img.onerror=z;img.src=u});if(LV.u)URL.revokeObjectURL(LV.u);LV.u=u}}
   $('#hwait').hidden=!!img.naturalWidth;drawLive();const h=ST.hb||{},age=Date.now()/1000-(LV.j.t||0);
-  $('#lstat').textContent=!LV.j.t?'':age>6?'⏳ الصورة متأخرة '+Math.round(age)+' ث':LV.j.idle?'😴 ماكو حركة قرب الخط (يرتاح)':'🟢 يحلّل '+(h.an_fps||'…')+' صورة/ث'}catch(e){}
+  $('#lstat').textContent=!LV.j.t?'':age>6?'⏳ الصورة متأخرة '+Math.round(age)+' ث':LV.j.idle?'😴 ماكو حركة قرب الخط (يرتاح)':'🟢 يحلّل '+(h.an_fps||'…')+' صورة/ث'+(h.prov==='gpu'?' · 🎮 كرت الشاشة':h.prov?' · المعالج':'')}catch(e){}
  LV.busy=false}
-setInterval(homeLive,250);
+setInterval(homeLive,120);
 async function liveTick(){if(TAB!=='set')return;try{J.live=await J('/count/live.json')}catch(e){}$('#limg').src='/count/live.bmp?'+Date.now()}
 setInterval(()=>{if(TAB==='set')liveTick();if(TAB==='health'||TAB==='today')loadState();if(TAB==='home'&&!MODE)load()},3000);
 tab(TAB);

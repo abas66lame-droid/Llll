@@ -1876,9 +1876,10 @@ class H(BaseHTTPRequestHandler):
             self.head(200, 'text/html; charset=utf-8'); self.wfile.write(count_page()); return
         if not COUNTER: return self.plain(503, {'error': 'العدّاد ما اشتغل'})
         C = COUNTER; arg = lambda k: (qs.get(k) or [''])[0]
-        def send_file(fp, ctype):
+        def send_file(fp, ctype, hdr=None):
             if not os.path.exists(fp): return self.plain(404)
             b = open(fp, 'rb').read(); self.send_response(200); self.send_header('Content-Type', ctype); self.send_header('Content-Length', str(len(b)))
+            for k, v in (hdr or {}).items(): self.send_header(k, v)
             self.send_header('Cache-Control', 'no-store'); self.end_headers()
             try: self.wfile.write(b)
             except OSError: pass
@@ -1886,7 +1887,10 @@ class H(BaseHTTPRequestHandler):
         if r == 'badge.json':   # خفيف لزر الجدار: كم سؤال ينتظرك
             q = C.q_next(); return self.plain(200, {'on': C.active(), 'n': min(q['open'], q['left'])})
         if r == 'live.bmp':   # الصورة الحية للعدّاد (العملية تكتبها بس لما هالصفحة مفتوحة)
-            open(C.p('want_live'), 'w').close(); return send_file(C.p('live.bmp'), 'image/bmp')
+            open(C.p('want_live'), 'w').close(); fp = C.p('live.bmp')
+            try: t = '%.3f' % os.path.getmtime(fp)
+            except OSError: t = '0'
+            return send_file(fp, 'image/bmp', {'X-T': t})   # وقت الصورة: الصفحة تقدّم المربعات لنفس اللحظة
         if r == 'live.json': open(C.p('want_live'), 'w').close(); return self.plain(200, mirsad_count.jread(C.p('live.json'), {}))
         if r == 'q/next.json': return self.plain(200, C.q_next())
         if r == 'q/img':
