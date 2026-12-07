@@ -124,7 +124,7 @@ T = tempfile.mkdtemp()
 for f in ('mirsad_bridge.py', 'mirsad_count.py', 'count.html'): shutil.copy(os.path.join(BR, f), T)
 PORT = 8791
 json.dump({'listen': '127.0.0.1', 'port': PORT, 'cameras': [{'id': 'door', 'name': 'باب العارضة', 'file': VID, 'fps': 6, 'width': 640}], 'wall': ['door']}, open(os.path.join(T, 'cameras.json'), 'w'))
-env = dict(os.environ, MIRSAD_COUNT_FAKE='1', MIRSAD_WD_START='99999')
+env = dict(os.environ, MIRSAD_COUNT_FAKE='1', MIRSAD_WD_START='99999', MIRSAD_CASES_TICK='1')
 B = subprocess.Popen([sys.executable, os.path.join(T, 'mirsad_bridge.py'), os.path.join(T, 'cameras.json')], cwd=T, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 U = 'http://127.0.0.1:%d/' % PORT
 def get(u):
@@ -150,13 +150,17 @@ try:
             pg.goto(U + 'count'); pg.wait_for_selector('#pcams .cam', timeout=10000)
             first = pg.evaluate("()=>({pick:!document.getElementById('pick').hidden,main:!document.getElementById('main').hidden,tabs:!document.getElementById('tabs').hidden})")
             pg.click('#pcams .cam'); pg.wait_for_function("()=>!document.getElementById('main').hidden", timeout=10000)
-            ui = {'first': first, 'status': pg.inner_text('#hstat')}
+            pg.wait_for_function("()=>/غيّر الكاميرا/.test(document.getElementById('ssub').textContent)", timeout=10000)
+            ui = {'first': first, 'status': pg.inner_text('#ssub'), 'shelf': pg.evaluate("!document.getElementById('shelfv').hidden")}
             br.close()
     except ImportError: ui = 'skip'
     s1 = get('count/state.json')
     print('  one-tap:', ui, s1['settings']['line'], s1['settings']['in_side'], flush=True)
-    check('one_tap_start', (ui == 'skip' or (ui['first'] == {'pick': True, 'main': False, 'tabs': False} and 'غيّر الكاميرا' in ui['status'])) and s1['configured'] and
-          s1['settings']['line'] == mc.DEFAULT_LINE and s1['settings']['in_side'] == -1 and s1['settings']['cam'] == 'door', (ui, s1['settings']))
+    # ضغطة وحدة = طريقة «نقص الرف» (علب صغيرة على رفوف)؛ «عبور الخط» من الإعدادات، وأول تشغيل له يحط الخط الجاهز
+    check('one_tap_start', (ui == 'skip' or (ui['first'] == {'pick': True, 'main': False, 'tabs': False} and 'غيّر الكاميرا' in ui['status'] and ui['shelf'])) and s1['configured'] and
+          s1['settings']['mode'] == 'shelf' and not s1['active'] and s1['settings']['cam'] == 'door', (ui, s1['settings']))
+    r0 = post('count/settings', {'mode': 'line'}); s2 = get('count/state.json')
+    check('line_mode_default_line', r0.get('ok') and s2['settings']['line'] == mc.DEFAULT_LINE and s2['settings']['in_side'] == -1 and s2['active'], s2['settings'])
     r = post('count/settings', {'cam': 'door', 'enabled': True, 'line': [0.1, 0.5, 0.9, 0.5], 'in_side': 1, 'fps': 5, 'hours': '00:00-23:59', 'verify': 1})
     check('settings_saved', r.get('ok') and r['settings']['cam'] == 'door', r)
     t0 = None
@@ -174,7 +178,7 @@ try:
             br = pw.chromium.launch(executable_path=os.environ.get('CHROME') or None); pg = br.new_page(viewport={'width': 1000, 'height': 900})
             pg.goto(U + 'count'); pg.wait_for_function("()=>!document.getElementById('main').hidden", timeout=10000)
             pg.evaluate("()=>{window._pops=[];window._fl=0;window._img=0;document.getElementById('himg').addEventListener('load',()=>_img++);const p=document.getElementById('pop');new MutationObserver(()=>{if(p.className.includes('on'))_pops.push(p.textContent)}).observe(p,{attributes:true});"
-                        "new MutationObserver(m=>{if(m.some(x=>x.target.classList&&x.target.classList.contains('flash')))_fl++}).observe(document.querySelector('.big'),{attributes:true,subtree:true})}")
+                        "new MutationObserver(m=>{if(m.some(x=>x.target.classList&&x.target.classList.contains('flash')))_fl++}).observe(document.querySelector('#linev .big'),{attributes:true,subtree:true})}")
             ts, maxtr, boxes = set(), 0, 0
             while time.time() - t0 < 47:
                 r = pg.evaluate("()=>{const c=document.getElementById('hcv'),x=c.getContext('2d').getImageData(0,0,c.width||1,c.height||1).data;let g=0;for(let i=0;i<x.length;i+=4)if(x[i+3]&&x[i+1]>180&&x[i]<120)g++;"
@@ -266,6 +270,41 @@ try:
     time.sleep(12); s = get('count/state.json')
     print('  soak:', s['soak'].get('now'), flush=True)
     check('soak_report', s['soak'].get('end') and 'pass' in s['soak']['now'], s['soak'])
+    # طريقة «نقص الرف + الإيد» (طلب المستخدم 2026-12-07: علب صغيرة ملزوگة على رفوف معلّقة، ولا كاشف شافها؛ «الاثنين سوا»، «كم علبة طلعت باليوم»):
+    # العدد من حالات محرك مرصاد لنفس الكاميرا اليوم: اللي رجعت / «غلط» / كاميرا ثانية / نوع ثاني ما تنحسب؛ ✗ من الصفحة تشيلها من العدد
+    dd = os.path.join(T, 'نسخة مرصاد', time.strftime('%Y-%m-%d')); os.makedirs(dd, exist_ok=True); tn = time.time()
+    for cid, cam_, kind, st, extra in (('s1', 'door', 'removal', 'pending', {}), ('s2', 'door', 'removal', 'incident', {}), ('s3', 'door', 'removal', 'returned', {}),
+                                        ('s4', 'other', 'removal', 'incident', {}), ('s5', 'door', 'added', 'info', {}), ('s6', 'door', 'removal', 'resolved', {'truth': 'false', 'resolution': 'false'})):
+        json.dump({'id': cid, 'cam': cam_, 'kind': kind, 'status': st, 't_start': tn - 60, 'zone_name': 'رف 1', **extra}, open(os.path.join(dd, 'case_%s.json' % cid), 'w', encoding='utf-8'), ensure_ascii=False)
+    r = post('count/settings', {'mode': 'shelf'}); sh = None
+    for _ in range(20):
+        s = get('count/state.json'); sh = s.get('shelf')
+        if sh and len(sh['items']) == 4: break
+        time.sleep(0.5)
+    print('  shelf:', {k: v for k, v in (sh or {}).items() if k != 'items'}, flush=True)
+    check('shelf_counts_engine_takes', r.get('ok') and s['configured'] and sh and sh['out'] == 2 and sh['wait'] == 1 and sh['back'] == 2 and {x['id'] for x in sh['items']} == {'s1', 's2', 's3', 's6'}, sh)
+    time.sleep(4); s = get('count/state.json')
+    check('shelf_no_worker', not s['active'] and not s['hb'], (s['active'], s['hb']))
+    ui = 'skip'
+    try:
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            br = pw.chromium.launch(executable_path=os.environ.get('CHROME') or None); pg = br.new_page(viewport={'width': 1000, 'height': 900})
+            pg.goto(U + 'count'); pg.wait_for_function("()=>!document.getElementById('shelfv').hidden&&document.getElementById('sout').textContent==='2'", timeout=10000)
+            ui = {'line_hidden': pg.evaluate("document.getElementById('linev').hidden"), 'warn': pg.evaluate("!document.getElementById('swarn').hidden"),
+                  'rows': pg.evaluate("document.querySelectorAll('#stab tr').length")}
+            pg.click('#stab [data-j="0"][data-id="s2"]')   # ✗ ماكو شي طلع
+            pg.wait_for_function("()=>document.getElementById('sout').textContent==='1'", timeout=10000)
+            pg.click('#stab [data-j="1"][data-id="s1"]')   # ✓ صح
+            pg.wait_for_function("()=>!document.querySelector('#stab [data-id=\"s1\"]')", timeout=10000)
+            ui['after'] = pg.evaluate("document.getElementById('sout').textContent")
+            br.close()
+    except ImportError: pass
+    s = get('count/state.json'); sh = s['shelf']
+    print('  shelf ui:', ui, {k: v for k, v in sh.items() if k != 'items'}, flush=True)
+    if ui == 'skip':
+        post('cases/judge', {'id': 's2', 'ok': False}); post('cases/judge', {'id': 's1', 'ok': True}); time.sleep(2); sh = get('count/state.json')['shelf']
+    check('shelf_page_and_judge', (ui == 'skip' or (ui['line_hidden'] and not ui['warn'] and ui['rows'] == 4 and ui['after'] == '1')) and sh['out'] == 1 and sh['sure'] == 1 and sh['back'] == 3, (ui, sh))
 finally:
     B.terminate()
     try: B.wait(10)

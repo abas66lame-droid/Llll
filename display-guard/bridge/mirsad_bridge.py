@@ -2378,6 +2378,7 @@ def count_start():
     try:
         COUNTER = mirsad_count.Counter(HERE, FFMPEG, BUNDLE, count_cam, cam_log)
         COUNTER.wall = lambda: {c.id: (round(time.time() - c.t, 1) if c.t else None) for c in list(CAMS.values())}
+        COUNTER.shelf_src = lambda: cases_scan(2)   # طريقة «نقص الرف»: حالات محرك مرصاد لكاميرا العدّاد (من الذاكرة)
     except Exception as e: print('العدّاد ما اشتغل: %s' % e, flush=True)
 def count_page():
     for fp in [os.path.join(HERE, 'count.html')] + ([os.path.join(BUNDLE, 'count.html')] if BUNDLE else []):

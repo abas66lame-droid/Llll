@@ -19,7 +19,7 @@ LOWPRI = 0x00004000 if os.name == 'nt' else 0   # BELOW_NORMAL_PRIORITY_CLASS: �
 
 DEFAULTS = {'enabled': False, 'cam': '', 'stream': 2, 'fps': 3, 'line': None, 'in_side': 1, 'hours': '08:00-22:00', 'off_days': [],
             'keep_days': 30, 'q_per_day': 30, 'retrain_at': 200, 'hi': 0.5, 'lo': 0.25, 'classes': [21], 'threads': 2, 'pre': 8, 'post': 8,
-            'verify': 0.5, 'gate': True}
+            'verify': 0.5, 'gate': True, 'mode': 'line'}
 DEFAULT_LINE = [0.05, 0.72, 0.95, 0.72]   # خط أفقي قرب أسفل الصورة: الكرتونة الطالعة تنزل باتجاه الكاميرا = «طلع»
 
 
@@ -525,11 +525,12 @@ class Counter:
         if 'q_per_day' in ok: ok['q_per_day'] = max(1, min(200, int(ok['q_per_day'])))
         if 'retrain_at' in ok: ok['retrain_at'] = max(20, min(5000, int(ok['retrain_at'])))
         if 'verify' in ok: ok['verify'] = max(0.0, min(1.0, float(ok['verify'])))
-        if ok.get('enabled') and not ok.get('line') and not self.S.get('line'): ok['line'], ok['in_side'] = list(DEFAULT_LINE), -1   # ضغطة وحدة: خط جاهز
+        if ok.get('enabled', self.S.get('enabled')) and ok.get('mode', self.S.get('mode')) != 'shelf' and not ok.get('line') and not self.S.get('line'): ok['line'], ok['in_side'] = list(DEFAULT_LINE), -1   # ضغطة وحدة: خط جاهز
+        if 'mode' in ok and ok['mode'] not in ('line', 'shelf'): raise ValueError('طريقة العد غير معروفة')
         if 'hours' in ok and not re.fullmatch(r'\d\d:\d\d-\d\d:\d\d', str(ok['hours'])): raise ValueError('أوقات الدوام مثل 08:00-22:00')
         with self.lock:
             old = dict(self.S); self.S.update(ok); jwrite(self.p('settings.json'), self.S)
-        if any(old.get(k) != self.S.get(k) for k in ('enabled', 'cam', 'stream', 'fps', 'line', 'in_side', 'hi', 'lo', 'classes', 'threads')): self.restart('settings')
+        if any(old.get(k) != self.S.get(k) for k in ('enabled', 'cam', 'stream', 'fps', 'line', 'in_side', 'hi', 'lo', 'classes', 'threads', 'mode')): self.restart('settings')
         return self.S
 
     def restart(self, why):
@@ -538,8 +539,29 @@ class Counter:
             try: pr and pr.kill()
             except Exception: pass
 
-    def active(self):
-        return bool(self.S.get('enabled') and self.S.get('cam') and self.cam_cfg(self.S['cam'], int(self.S.get('stream') or 2)))
+    def active(self):   # عملية التحليل والتسجيل: بس بطريقة «عبور الخط». طريقة «نقص الرف» تعتمد على محرك مرصاد بالجدار نفسه
+        return bool(self.S.get('enabled') and self.S.get('mode') != 'shelf' and self.S.get('cam') and self.cam_cfg(self.S['cam'], int(self.S.get('stream') or 2)))
+
+    # ---------- طريقة «نقص الرف + الإيد» (طلب المستخدم 2026-12-07: «الاثنين سوا»، «كم علبة طلعت باليوم») ----------
+    # بكاميرا الإكسسوار العلب صغيرة وملزوگة ببعض (رفوف معلّقة ورا زجاج): ولا كاشف جاهز يشوفها وحدة وحدة، حتى الأقوى (جرّبناها على صورة الكاميرا).
+    # فنعدّ من محرك مرصاد اللي يشتغل على الكاميرا بالجدار: «شيل» = إيد أو شخص وصل للرف وبعدها مكان ناقص. كل حالة = علبة طلعت،
+    # إلا اللي رجعت، أو صحّحتها ✗ (ماكو شي صار)، أو انگال عنها «غلط». shelf_src يعطيه الجسر: سطور الحالات من الذاكرة (بلا قرص)
+    shelf_src = None
+    SHELF_KINDS = ('removal', 'night', 'weak')
+
+    def shelf_report(self, day):
+        cam = self.S.get('cam'); rows = []
+        try: rows = list(self.shelf_src() or []) if self.shelf_src else []
+        except Exception: rows = []
+        items = []
+        for r in rows:
+            if r.get('cam') != cam or r.get('kind') not in self.SHELF_KINDS or DAY(float(r.get('t_start') or 0)) != day: continue
+            back = r.get('status') in ('returned', 'moved') or r.get('resolution') in ('returned', 'false') or r.get('truth') == 'false'
+            items.append({'id': r['id'], 't': r.get('t_start'), 'zone': r.get('zone_name') or '', 'status': r.get('status'), 'resolution': r.get('resolution'),
+                          'truth': r.get('truth') or '', 'img': r.get('img') or '', 'out': not back, 'wait': r.get('status') == 'pending' and not back})
+        items.sort(key=lambda x: -(x['t'] or 0)); out = [x for x in items if x['out']]
+        return {'day': day, 'out': len(out), 'wait': sum(x['wait'] for x in out), 'sure': sum(1 for x in out if x['truth']), 'unjudged': sum(1 for x in out if not x['truth']),
+                'back': len(items) - len(out), 'items': items[:200]}
 
     # ---------- مشرف عملية التحليل (المراقب: إذا علّگت أو سكتت 20 ث نعيد تشغيلها هي بس) ----------
     def supervise(self):
@@ -837,7 +859,8 @@ class Counter:
                 'sup': self.sup, 'rec': {'up': bool(self.rec and self.rec.poll() is None), **dict(zip(('cpu', 'mem'), self.ru(self.rec) if self.rec and self.rec.poll() is None else (None, None)))},
                 'model': bool(self.model_path()), 'today': self.day_report(DAY(time.time())), 'q': {k: v for k, v in self.q_next().items() if k != 'q'},
                 'models': self.models(), 'soak': self.soak and {**{k: v for k, v in self.soak.items() if k not in ('delays',)}, 'now': self.soak_result()},
-                'cam_ok': bool(cc), 'configured': bool(self.S.get('enabled') and self.S.get('cam') and self.S.get('line')), 'need': int(self.S['retrain_at']), 'rows': len(self.train_rows())}
+                'cam_ok': bool(cc), 'configured': bool(self.S.get('enabled') and self.S.get('cam') and (self.S.get('line') or self.S.get('mode') == 'shelf')),
+                'shelf': self.shelf_report(DAY(time.time())) if self.S.get('mode') == 'shelf' else None, 'need': int(self.S['retrain_at']), 'rows': len(self.train_rows())}
 
 
 if __name__ == '__main__' and '--count-worker' in sys.argv:

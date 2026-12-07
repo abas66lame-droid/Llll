@@ -36,6 +36,10 @@ video{max-width:100%;border-radius:8px;margin-top:6px}.bar{height:14px;backgroun
 <section id="home">
 <div class="card" id="pick" hidden><h2>اختار كاميرا الكراتين</h2><p>اضغط على صورة الكاميرا اللي تشوف الكراتين وهي تطلع. <b>بس هذا</b>، والباقي يصير وحده.</p><div class="grid" id="pcams"></div></div>
 <div id="main" hidden>
+<div id="shelfv" hidden><div class="big"><div id="sbig">📦 طلعت اليوم<b id="sout">—</b></div></div>
+<p id="ssub" class="mut" style="margin:8px 2px"></p><p id="swarn" class="flag" hidden></p>
+<div class="card"><h2>علب اليوم</h2><p class="mut" style="margin-top:0">ينحسب من الرف: إيد أو شخص يوصل للعارضة وبعدها مكان ناقص = علبة طلعت. اللي ترجع مكانها ما تنحسب. إذا شي مو صحيح اضغط ✗ وينشال من العدد.</p><table id="stab"></table></div></div>
+<div id="linev">
 <div class="big"><div id="bout">⬆ طلع اليوم<b id="hout">—</b></div><div id="bin">⬇ دخل اليوم<b id="hin">—</b></div></div>
 <div class="card" id="livec" style="margin-top:10px"><div class="row" style="justify-content:space-between"><h2 style="margin:0">🎥 مباشر</h2><span class="mut" id="lstat"></span></div>
 <div class="pic" id="hpic" style="margin-top:6px"><img id="himg" alt=""><canvas id="hcv"></canvas><div id="hwait">⏳ الصورة المباشرة تطلع خلال ثواني…</div><div id="pop"></div></div>
@@ -49,7 +53,7 @@ video{max-width:100%;border-radius:8px;margin-top:6px}.bar{height:14px;backgroun
 <div class="row" id="drawbar" hidden style="margin-top:10px"><span class="mut" id="drawmsg"></span><button class="b ok" id="drawok">احفظ</button><button class="b b2" id="drawno">إلغاء</button></div>
 <p id="qnone" hidden></p></div>
 <div class="card"><h2>آخر العدّات</h2><table id="hev"></table></div>
-</div></section>
+</div></div></section>
 
 <section id="today"><div class="card"><h2>اليوم</h2><div class="big"><div>دخل<b id="tin">—</b></div><div>طلع<b id="tout">—</b></div><div>تنتظر جوابك<b id="task">—</b></div></div>
 <p id="tflags" class="flag"></p><p class="mut">النظام يعرض الدليل بس وما يتّهم أحد: القرار للإنسان.</p></div>
@@ -60,6 +64,7 @@ video{max-width:100%;border-radius:8px;margin-top:6px}.bar{height:14px;backgroun
 <div class="card"><h2>الدقة أسبوع بأسبوع</h2><div id="weeks" class="mut">بعد ما تكتب العدد الحقيقي ليوم واحد على الأقل تبيّن هنا.</div></div></section>
 
 <section id="set"><div class="card"><h2>الكاميرا والخط</h2>
+<div class="row"><label>طريقة العد <select id="smode"><option value="shelf">من نقص الرف + الإيد (للعلب الصغيرة على الرفوف)</option><option value="line">عبور خط (للكراتين الكبيرة)</option></select></label></div>
 <div class="row"><label>الكاميرا <select id="scam"></select></label><label><input type="checkbox" id="sen"> العدّاد شغّال</label>
 <label>البث للتحليل <select id="sstr"><option value="2">الخفيف (موصى به)</option><option value="1">الرئيسي</option></select></label>
 <label>صور/ث <select id="sfps"><option>3</option><option>4</option><option>5</option></select></label></div>
@@ -137,10 +142,10 @@ function drawL(){const cv=$('#lcv'),img=$('#limg');fitCanvas(cv,img);const cx=cv
 $('#limg').onload=drawL;$('#limg').onerror=()=>{$('#smsg').textContent='الصورة الحية تطلع بعد ما تختار الكاميرا وتشغّل العدّاد وتحفظ.'};
 $('#lcv').onclick=e=>{const p=pos(e,$('#lcv'));if(!PT){PT=p;LINE=null}else{LINE=[PT[0],PT[1],p[0],p[1]];PT=null}drawL()};
 $('#flip').onclick=()=>{INS=-INS;drawL()};
-$('#ssave').onclick=async()=>{const b={cam:$('#scam').value,enabled:$('#sen').checked,stream:+$('#sstr').value,fps:+$('#sfps').value,in_side:INS,hours:$('#shrs').value,q_per_day:+$('#sq').value,retrain_at:+$('#sr').value};
+$('#ssave').onclick=async()=>{const b={mode:$('#smode').value,cam:$('#scam').value,enabled:$('#sen').checked,stream:+$('#sstr').value,fps:+$('#sfps').value,in_side:INS,hours:$('#shrs').value,q_per_day:+$('#sq').value,retrain_at:+$('#sr').value};
  if(LINE)b.line=LINE;const r=await post('/count/settings',b);$('#smsg').textContent=r.ok?'انحفظ. العدّاد يعيد تشغيل نفسه بالإعداد الجديد (البث ما يتأثر).':(r.error||'ما انحفظ');loadState()};
 function fillSet(){const s=ST.settings;$('#scam').innerHTML=ST.cams.map(c=>'<option value="'+c.id+'"'+(c.id===s.cam?' selected':'')+'>'+c.name+'</option>').join('');
- $('#sen').checked=!!s.enabled;$('#sstr').value=s.stream;$('#sfps').value=s.fps;$('#shrs').value=s.hours;$('#sq').value=s.q_per_day;$('#sr').value=s.retrain_at;if(!fillSet.done){LINE=s.line;INS=s.in_side||1;fillSet.done=1}}
+ $('#sen').checked=!!s.enabled;$('#smode').value=s.mode||'line';$('#sstr').value=s.stream;$('#sfps').value=s.fps;$('#shrs').value=s.hours;$('#sq').value=s.q_per_day;$('#sr').value=s.retrain_at;if(!fillSet.done){LINE=s.line;INS=s.in_side||1;fillSet.done=1}}
 // ---------- الصحة ----------
 function loadHealth(){const h=ST.hb||{}, s=ST.sup, f=(v,u)=>v==null?'—':v+(u||'');
  const rows=[['الكاميرا',(ST.cams.find(c=>c.id===ST.settings.cam)||{}).name||'ما مختارة'],['الحالة',!ST.active?'العدّاد طافي':h.err&&!h.up?'<span class="badc">'+h.err+'</span>':h.up?'<span class="good">شغّال</span>':'<span class="flag">يتصل…</span>'],
@@ -174,7 +179,8 @@ function loadHome(){const c=ST.configured;$('#pick').hidden=c;$('#main').hidden=
   $('#pcams').innerHTML=L.map(k=>'<button class="cam" data-cam="'+k.id+'"><img alt="" src="/cam/'+encodeURIComponent(k.id)+'.jpg?t='+Date.now()+'"'+(k.ch?' data-ch="'+k.ch+'"':'')+'><b>'+k.name+'</b></button>').join('')||'<p class="mut">ماكو كاميرات بعد: ضيفها من صفحة الإعداد.</p>';
   document.querySelectorAll('#pcams img').forEach(i=>{let n=0;i.onerror=()=>{if(i.dataset.ch&&!i.dataset.f){i.dataset.f=1;i.src='/thumb?ch='+i.dataset.ch}else if(n++<30)setTimeout(()=>i.src=i.src.replace(/t=\d+/,'t='+Date.now()),2000)}});   // الصورة بعدها ما وصلت: نعيد
   document.querySelectorAll('#pcams .cam').forEach(b=>b.onclick=async()=>{PICKED=1;$('#pcams').innerHTML='<p>⏳ يشغّل العدّاد…</p>';
-   const r=await post('/count/settings',{cam:b.dataset.cam,enabled:true});if(!r.ok){PICKED=0;toast(r.error||'ما اشتغل');}else toast('✓ اشتغل العدّاد');loadState()});return}
+   const r=await post('/count/settings',{cam:b.dataset.cam,enabled:true,mode:'shelf'});if(!r.ok){PICKED=0;toast(r.error||'ما اشتغل');}else toast('✓ اشتغل العدّاد');loadState()});return}
+ const sh=ST.settings.mode==='shelf';$('#shelfv').hidden=!sh;$('#linev').hidden=sh;if(sh)return loadShelf();
  const t=ST.today,h=ST.hb||{},cam=(ST.cams.find(k=>k.id===ST.settings.cam)||{}).name||ST.settings.cam;if(LV.n){if(t.out>LV.n.out){const e=$('#bout');e.classList.remove('flash');void e.offsetWidth;e.classList.add('flash')}if(t.in>LV.n.in){const e=$('#bin');e.classList.remove('flash');void e.offsetWidth;e.classList.add('flash')}}LV.n={out:t.out,in:t.in};$('#hout').textContent=t.out;$('#hin').textContent=t.in;$('#livec').hidden=!ST.active;
  $('#hstat').innerHTML=(!ST.active?'⏸ العدّاد طافي':h.up?'🟢 شغّال على «'+cam+'»':h.err?'<span class="badc">⚠ '+h.err+'</span>':'⏳ يتصل بـ«'+cam+'»…')+
   (t.ask_in+t.ask_out?' · <span class="flag">'+(t.ask_in+t.ask_out)+' تنتظر جوابك</span>':'')+((t.flags||[]).length?' · <span class="flag">'+t.flags.join(' · ')+'</span>':'')+
@@ -183,6 +189,17 @@ function loadHome(){const c=ST.configured;$('#pick').hidden=c;$('#main').hidden=
   $('#hev').innerHTML=E.map(e=>'<tr><td>'+tm(e.t)+'</td><td>'+dir(e.dir)+'</td><td>'+(e.status==='ok'?'<span class="good">✓ محسوبة</span>':e.status==='ask'?'<span class="flag">تنتظر جوابك</span>':'<span class="badc">✗ مو كرتونة</span>')+(e.outside?' <span class="flag">· برّه الدوام</span>':'')+
    '</td><td>'+(e.clip?'<button class="b b2" data-clip="'+e.id+'">▶ المقطع</button>':'')+'</td></tr>').join('')||'<tr><td class="mut">بعد ماكو عدّات اليوم.</td></tr>';
   document.querySelectorAll('#hev [data-clip]').forEach(b=>b.onclick=()=>{const v=document.createElement('video');v.controls=v.autoplay=true;v.src='/count/clip?id='+b.dataset.clip;b.replaceWith(v)})})}
+// ---------- طريقة «نقص الرف + الإيد»: العدد من محرك مرصاد بالجدار، والمستخدم يصحّح ✓/✗ ----------
+function loadShelf(){const r=ST.shelf||{items:[]},k=ST.cams.find(c=>c.id===ST.settings.cam)||{},cam=k.name||ST.settings.cam;
+ if(LV.s!=null&&r.out>LV.s){const e=$('#sbig');e.classList.remove('flash');void e.offsetWidth;e.classList.add('flash')}LV.s=r.out;$('#sout').textContent=r.out;
+ $('#ssub').innerHTML='الكاميرا «'+cam+'» · '+(r.wait?'<span class="flag">'+r.wait+' بعدها تنتظر (ممكن ترجع لمكانها)</span> · ':'')+(r.back?r.back+' رجعت أو مو صحيحة (ما انحسبت) · ':'')+(r.unjudged?r.unjudged+' بلا تصحيح':'كلها مصحّحة')+' · <a href="#" id="gol" style="color:var(--cy)">⚙ غيّر الكاميرا</a>';
+ $('#gol').onclick=e=>{e.preventDefault();tab('set')};
+ $('#swarn').hidden=!!k.wall;$('#swarn').textContent='⚠ هالكاميرا مو بالجدار، فمرصاد ما يراقبها وما ينحسب شي. افتح «▦ اختيار الكاميرات» بالجدار وأشّرها.';
+ const st=x=>!x.out?'<span class="mut">↩ رجعت / مو صحيحة</span>':x.truth?'<span class="good">✓ مؤكدة</span>':x.wait?'<span class="flag">⏳ تنتظر</span>':'طلعت';
+ const h=r.items.map(x=>'<tr><td>'+(x.img?'<img src="'+x.img+'" alt="" style="width:120px;border-radius:6px">':'')+'</td><td>'+tm(x.t)+(x.zone?'<br><span class="mut">'+x.zone+'</span>':'')+'</td><td>'+st(x)+'</td><td>'+
+  (x.truth?'':'<button class="b ok" data-j="1" data-id="'+x.id+'">✓ صح</button> <button class="b no" data-j="0" data-id="'+x.id+'">✗ ماكو شي طلع</button>')+'</td></tr>').join('')||'<tr><td class="mut">بعد ماكو علب طلعت اليوم.</td></tr>';
+ const tb=$('#stab');if(tb._h!==h){tb._h=h;tb.innerHTML=h}}
+$('#stab').onclick=async e=>{const b=e.target.closest('[data-j]');if(!b)return;b.disabled=true;await post('/cases/judge',{id:b.dataset.id,ok:b.dataset.j==='1',why:b.dataset.j==='1'?'':'none'});toast(b.dataset.j==='1'?'✓ انحسبت':'✗ انشالت من العدد');loadState()};
 // ---------- المباشر بالرئيسية (طلب المستخدم: «يعد مباشر ويحدد عليهن»): الصورة 3-4 مرات بالثانية ومربع على كل كرتونة ويّا رقمها،
 // ولحظة ما تعبر الخط يطلع «+1 طلع» فوگ الصورة (العدّة الرسمية تتثبت بعدها بثواني بالأرقام الكبيرة)
 const LV={busy:false,seen:new Set(),n:null,H:{},ti:0,u:null};
