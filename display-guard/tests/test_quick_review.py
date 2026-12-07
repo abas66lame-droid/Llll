@@ -28,7 +28,7 @@ async def main():
     still = os.path.join(d, 'still.y4m')
     subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-i', os.path.join(HERE, 'out', 'carrytake.y4m'), '-vf', 'select=eq(n\\,0),loop=239:1:0,setpts=N/12/TB', '-r', '12', '-frames:v', '240', still], check=True)
     json.dump({'port': PORT, 'fps': 6, 'cameras': [{'id': 'c%d' % i, 'name': 'كاميرا %d' % i, 'file': still} for i in range(2)]}, open(os.path.join(d, 'cameras.json'), 'w'))
-    br = subprocess.Popen([sys.executable, os.path.join(d, 'mirsad_bridge.py'), os.path.join(d, 'cameras.json')], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); res = {}
+    br = subprocess.Popen([sys.executable, os.path.join(d, 'mirsad_bridge.py'), os.path.join(d, 'cameras.json')], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=dict(os.environ, MIRSAD_CASES_TICK='1')); res = {}
     try:
         for _ in range(40):
             try: cams(); break
@@ -82,6 +82,24 @@ async def main():
             cj = json.load(urllib.request.urlopen(U + '/cases?days=1', timeout=5))['cases']; tr = {c['id']: c.get('truth') for c in cj}
             res['saved_truths'] = tr.get('q1') not in (None, '', 'false') and tr.get('q2') == 'false' and tr.get('q3') == 'false' and not tr.get('q4')
             res['_truths'] = tr
+            # خلل ميداني 2026-12-07 («أكمّلهن… وأرجعلهن يطلعن نفسهن القديمات»): تنبيه محفوظ بالبرنامج بس الكاميرا ما عندها بذاكرتها
+            # (ذاكرة المتصفح انمسحت). الحكم لازم ينحفظ بالبرنامج نفسه وما يرجع، والكاميرا لمّا تحفظ نسختها بلا حكم ما تمسحه
+            dd = os.path.join(d, 'نسخة مرصاد', time.strftime('%Y-%m-%d')); os.makedirs(dd, exist_ok=True)
+            q5 = {'id': 'q5', 'cam': 'c0', 'cam_name': 'كاميرا 0', 'zone_name': 'رف قديم', 'kind': 'removal', 'status': 'incident', 't_start': time.time() - 60}
+            json.dump(q5, open(os.path.join(dd, 'case_q5.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+            res['orphan_listed'] = bool(await until(lambda: wall.evaluate("CASES.some(c => c.id === 'q5') && document.getElementById('qn').textContent === '2'"), 15))
+            await wall.click('#qr')
+            if await until(lambda: wall.evaluate("VIEW === 'q4' || VIEW === 'q5'"), 5) and await wall.evaluate("VIEW === 'q4'"):
+                await wall.keyboard.press('3'); await until(lambda: wall.evaluate("VIEW === 'q5'"), 5)
+            res['orphan_shown'] = await wall.evaluate("VIEW === 'q5'")
+            await wall.keyboard.press('1')
+            def q5t(): return next((c.get('truth') for c in json.load(urllib.request.urlopen(U + '/cases?days=1', timeout=5))['cases'] if c['id'] == 'q5'), None)
+            res['orphan_judged_saved'] = bool(await until(lambda: asyncio.sleep(0, q5t() not in (None, '', 'false')), 10))
+            await wall.keyboard.press('Escape')
+            rq = urllib.request.Request(U + '/backup?name=case_q5.json', json.dumps(q5 | {'note': 'نسخة الكاميرا بلا حكم'}, ensure_ascii=False).encode('utf-8'), {'Content-Type': 'application/json'}, method='POST')
+            urllib.request.urlopen(rq, timeout=5).read(); await asyncio.sleep(2.5)
+            res['camera_copy_keeps_truth'] = q5t() not in (None, '', 'false')
+            res['not_again'] = bool(await until(lambda: wall.evaluate("(async () => { QJ.clear(); await cases(); return !qList().some(c => c.id === 'q5'); })()"), 10))
             res['no_js_errors'] = not errs; res['_errs'] = errs[:3]
             await b.close()
     finally:

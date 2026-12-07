@@ -1569,7 +1569,8 @@ function qGo(){ const c=qList().find(x=>!QSKIP.has(x.id)); WHYQ=null; QSIM=false
   vb._h=''; vb.innerHTML=(QSKIP.size?'<button class="o" data-again="1">↻ ارجع للي تخطّيتها<kbd>1</kbd></button>':'')+'<button class="y" data-x="1">✓ تمام<kbd>'+(QSKIP.size?2:1)+'</kbd></button>'; qBar(null); }
 function qStop(){ QR=false; QSIM=false; QSKIP.clear(); document.getElementById('vw').classList.remove('qr'); view(null); }
 document.getElementById('qr').onclick=()=>{ QSKIP.clear(); qGo(); };
-function judge(id,ok,why){ WHYQ=null; const c=CASES.find(x=>x.id===id); if(!c) return; if(c.kind==='rule') fetch('/cases/judge',{method:'POST',body:JSON.stringify({id,ok:!!ok})}).then(cases,()=>{}); else if(!T[c.cam]) return; else post(c.cam,{mirsad:'teach',id,ok:!!ok,why:why||''}); c.truth=ok?'ok':'false'; document.getElementById('cs')._h=''; setTimeout(cases,1200); setTimeout(cases,4000); }
+function judge(id,ok,why){ WHYQ=null; const c=CASES.find(x=>x.id===id); if(!c) return; if(c.kind!=='rule'&&T[c.cam]) post(c.cam,{mirsad:'teach',id,ok:!!ok,why:why||''});   // الكاميرا تتعلّم منه
+  fetch('/cases/judge',{method:'POST',body:JSON.stringify({id,ok:!!ok,why:why||''})}).then(cases,()=>{});   /* والبرنامج يحفظه هو نفسه، حتى ما يرجع التنبيه */ c.truth=ok?'ok':'false'; document.getElementById('cs')._h=''; setTimeout(cases,1200); setTimeout(cases,4000); }
 document.getElementById('cs').onclick=ev=>{ if(ev.target.id==='fresh'){ FROZ=null; ACT=Date.now(); const q=cases(); FROZ=null; return q; } if(ev.target.id==='more'){ SHOW+=150; cases(); return; } const b=ev.target.closest('button[data-id]'); if(b){ if(askWhy(b)) return; judge(b.dataset.id,b.dataset.ok==='1',b.dataset.why); b.parentNode.remove(); return; } const c=ev.target.closest('.c'); if(c) view(c.dataset.id); };
 document.getElementById('vw').onclick=ev=>{ const b=ev.target.closest('button'); if(!b){ if(ev.target.id==='vw') qStop(); return; }
   if(b.dataset.id){ if(askWhy(b)) return; const id=b.dataset.id, ok=b.dataset.ok==='1', why=b.dataset.why, c=CASES.find(x=>x.id===id), sim=QR&&QSIM&&c?qSim(c):[];
@@ -1664,11 +1665,19 @@ class H(BaseHTTPRequestHandler):
                 except Exception as e: return self.jsend({'ok': False, 'error': 'الفحص فشل: %s' % type(e).__name__})
                 return self.jsend({'ok': True, 'img': 'data:image/jpeg;base64,' + base64.b64encode(jpg).decode()} | v) if v else self.jsend({'ok': False, 'error': 'الذكاء المحلي ما جاهز بعد (شوف زر 🧠)'})
             if route == 'cases/judge':
+                # حكم ✓/✗ من الجدار ينحفظ هنا بالبرنامج نفسه، مو بس داخل الكاميرا. (خلل ميداني 2026-12-07: «أكمّلهن وأرجعلهن يطلعن نفسهن القديمات»):
+                # الكاميرا كانت تتجاهل الحكم إذا التنبيه مو بذاكرتها (ذاكرة المتصفح انمسحت أو تبدّل عنوانها)، فالحكم يضيع والتنبيه يرجع
                 with RULES_LOCK:
-                    row = next((r for r in cases_scan() if r['id'] == str(j.get('id') or '') and r.get('kind') == 'rule'), None)
-                    if not row: return self.jsend({'ok': False})
-                    e = json.load(open(row['_fp'], encoding='utf-8')); e['truth'] = 'rule' if j.get('ok') else 'false'
-                    if e.get('status') in ('incident', 'info'): e['status'] = 'resolved'; e['resolution'] = 'confirmed' if j.get('ok') else 'false'; e['t_end'] = e.get('t_end') or time.time()
+                    row = next((r for r in cases_scan() if r['id'] == str(j.get('id') or '')), None)
+                    if not row or not os.path.isfile(row['_fp']): return self.jsend({'ok': False})
+                    e = json.load(open(row['_fp'], encoding='utf-8')); ok = bool(j.get('ok')); why = str(j.get('why') or '')[:20]
+                    if e.get('kind') == 'rule':
+                        e['truth'] = 'rule' if ok else 'false'
+                        if e.get('status') in ('incident', 'info'): e['status'] = 'resolved'; e['resolution'] = 'confirmed' if ok else 'false'; e['t_end'] = e.get('t_end') or time.time()
+                    else:
+                        e['truth'] = (e.get('kind') or 'removal') if ok else 'false'; e['wall_judged'] = time.time()
+                        if why: e['why'] = why
+                        if e.get('status') in ('incident', 'pending'): e['status'] = 'resolved'; e['resolution'] = 'theft' if ok else 'false'; e['t_end'] = e.get('t_end') or time.time()
                     case_write(e, row['_fp'])
                 return self.jsend({'ok': True})
             with RULES_LOCK:
@@ -1750,6 +1759,17 @@ class H(BaseHTTPRequestHandler):
                 old = [r['_fp'] for r in cases_scan() if r['id'] == name[5:-5] and os.path.isfile(r['_fp'])]
                 if old: d = os.path.dirname(old[0]); day = os.path.basename(d)
             os.makedirs(d, exist_ok=True)
+            if name.startswith('case_') and name.endswith('.json') and old:   # الكاميرا ما تمسح حكم الجدار إذا هي ما وصلها
+                row = next((r for r in cases_scan() if r['_fp'] == old[0]), None)
+                if row and row.get('truth'):
+                    try:
+                        e = json.loads(body.decode('utf-8'))
+                        if not e.get('truth'):
+                            o = json.load(open(old[0], encoding='utf-8'))
+                            for k in ('truth', 'why', 'status', 'resolution', 't_end', 'wall_judged'):
+                                if o.get(k) is not None: e[k] = o[k]
+                            body = json.dumps(e, ensure_ascii=False).encode('utf-8')
+                    except Exception: pass
             tmp = os.path.join(d, name + '.tmp'); open(tmp, 'wb').write(body); os.replace(tmp, os.path.join(d, name))
             if name.startswith('case_') and name.endswith('.json'):
                 try: case_put(json.loads(body.decode('utf-8')), os.path.join(d, name))
