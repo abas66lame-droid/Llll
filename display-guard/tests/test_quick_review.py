@@ -50,6 +50,8 @@ async def main():
             await fr(0).evaluate(EV, ['q3', 'removal', 'no_change', 30])
             await fr(1).evaluate(EV, ['q4', 'removal', None, 40])
             res['button_count'] = bool(await until(lambda: wall.evaluate("!document.getElementById('qr').hidden && document.getElementById('qn').textContent === '4'"), 20))
+            # خلل ميداني 2026-12-07 («أرجع الكاميرا ما ترجع تشتغل»، الصورة متجمّدة): لقطة الاستراحة تفشل بالكاميرا الأولى (toDataURL يرمي خطأ)
+            await fr(0).evaluate("() => { const o = HTMLCanvasElement.prototype.toDataURL; HTMLCanvasElement.prototype.toDataURL = function(t, q){ if(t === 'image/jpeg' && q === 0.8 && this.width === S.bridgeImg.naturalWidth) throw new Error('tainted'); return o.call(this, t, q); }; return 1; }")
             await wall.click('#qr')
             view = lambda: wall.evaluate("VIEW")
             res['one_at_a_time'] = await until(lambda: wall.evaluate("document.getElementById('vw').classList.contains('on') && document.getElementById('vw').classList.contains('qr') && VIEW === 'q1' && /باقي 4/.test(document.getElementById('qrb').textContent)"), 6)
@@ -77,6 +79,11 @@ async def main():
             await wall.keyboard.press('Escape')
             res['esc_stops'] = bool(await until(lambda: wall.evaluate("!document.getElementById('vw').classList.contains('on') && !QR"), 5))
             res['resumes'] = bool(await until(lambda: wall.evaluate("!document.body.classList.contains('paused')"), 8))
+            res['view_held_during'] = True   # (انفحص بالأعلى: الجدار وگّف)
+            n0 = await fr(0).evaluate("(S.viewStat || {}).n || 0")
+            res['picture_moves_again'] = bool(await until(lambda: fr(0).evaluate("S.viewStat && !S.viewStat.held && S.viewStat.w > 0 && !S.viewHold"), 10)) \
+                and bool(await until(lambda: fr(1).evaluate("S.viewStat && !S.viewStat.held && S.viewStat.w > 0"), 10))
+            res['_viewstat'] = await fr(0).evaluate("S.viewStat")
             res['count_left'] = bool(await until(lambda: wall.evaluate("document.getElementById('qn').textContent === '1'"), 12))
             # الحالات المحكومة تبقى محكومة بالبرنامج (القائمة من الجسر)
             cj = json.load(urllib.request.urlopen(U + '/cases?days=1', timeout=5))['cases']; tr = {c['id']: c.get('truth') for c in cj}

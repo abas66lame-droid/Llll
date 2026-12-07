@@ -2212,7 +2212,7 @@ addEventListener('message',ev=>{ if(ev.source!==parent||!/^http:\/\/k[a-z0-9]+\.
 let n=0, gap=0, last=performance.now(); const raf=()=>{ const t=performance.now(); gap=Math.max(gap,t-last); last=t; n++; requestAnimationFrame(raf); }; requestAnimationFrame(raf);
 setInterval(()=>{ try{ const v=gon()&&G.el.video; parent.postMessage({mirsadView:1,w:v?v.videoWidth:a.naturalWidth,fw:v?v.videoWidth:b.naturalWidth,full:full&&(!!v||!b.hidden),held:held&&!c.hidden,gap:Math.round(gap),n:n,vw:innerWidth,vh:innerHeight,mode:v?'g2r':'mjpeg'},'*'); }catch(e){} gap=0; },1000);
 </script></body></html>'''
-UI_VER, UI_RE, APP = 7, re.compile(rb'<meta name="mirsad-ui" content="(\d+)"'), {'fp': '', 'old': False}
+UI_VER, UI_RE, APP = 8, re.compile(rb'<meta name="mirsad-ui" content="(\d+)"'), {'fp': '', 'old': False}
 def ui_ver(fp):
     try:
         m = UI_RE.search(open(fp, 'rb').read(4096)); return int(m.group(1)) if m else 0
