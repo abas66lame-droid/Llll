@@ -296,7 +296,7 @@ try:
             pg.click('#stab [data-j="0"][data-id="s2"]')   # ✗ ماكو شي طلع
             pg.wait_for_function("()=>document.getElementById('sout').textContent==='1'", timeout=10000)
             pg.click('#stab [data-j="1"][data-id="s1"]')   # ✓ صح
-            pg.wait_for_function("()=>!document.querySelector('#stab [data-id=\"s1\"]')", timeout=10000)
+            pg.wait_for_function("()=>!document.querySelector('#stab [data-j][data-id=\"s1\"]')", timeout=10000)
             ui['after'] = pg.evaluate("document.getElementById('sout').textContent")
             br.close()
     except ImportError: pass

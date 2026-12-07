@@ -1089,7 +1089,7 @@ def auto_ai(delay=int(os.environ.get('MIRSAD_AUTO_AI_DELAY', 25)), retry=int(os.
 
 
 CASEF, CASES_LOCK, DAY_RE, SCAN_T, IDX = {}, threading.Lock(), re.compile(r'\d{4}-\d{2}-\d{2}$'), {}, {'ready': False}
-CASE_KEYS = ('id', 'cam', 'cam_name', 'zone_name', 'kind', 'status', 'truth', 'resolution', 'resolved_by', 't_start', 'note', 'sig', 'rule', 'rule_name', 'trial', 't_end', 'vidId')
+CASE_KEYS = ('id', 'cam', 'cam_name', 'zone_name', 'kind', 'status', 'truth', 'resolution', 'resolved_by', 't_start', 'note', 'sig', 'rule', 'rule_name', 'trial', 't_end', 'vidId', 'box')
 # فهرس الحالات بالذاكرة. (خلل ميداني 2026-12) القائمة كانت تقرا «أحدث مجلد» بالاسم ومجلد vid يجي قبل الأيام فتفرغ، وكانت تعيد قراءة
 # كل الملفات بصورها كل 5 ثواني. و(خلل ميداني ثاني، نفس اليوم) قراءة ملفات الحالات الكبيرة داخل الجسر تاخذ وقت المعالجة من خيوط البث
 # فالكاميرات تتأخر وتنعاد. لذلك: الطلبات ما تلمس القرص أبداً (تقرا الذاكرة فقط)؛ كل حالة ينكتب يمّها ملف صغير «‎.idx» (ملخص بلا صور)
@@ -1642,6 +1642,7 @@ class H(BaseHTTPRequestHandler):
                 C, r = COUNTER, route[6:]
                 if r == 'settings': return self.plain(200, {'ok': True, 'settings': C.set(j)})
                 if r == 'answer': return self.plain(200, {'ok': True, 'a': C.q_answer(j)})
+                if r == 'shelf_n': return self.plain(200, {'ok': True, 'n': C.shelf_n(j)})
                 if r == 'manual': return self.plain(200, {'ok': True, 'r': C.set_manual(j)})
                 if r == 'rollback': return self.plain(200, {'ok': True, 'models': C.rollback(j.get('v', 0))})
                 if r == 'train': return self.plain(200, {'ok': True, 'r': C.maybe_train(force=True)})

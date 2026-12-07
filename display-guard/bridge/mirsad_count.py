@@ -498,7 +498,10 @@ class Counter:
         """cam_cfg(cam_id) -> (src_sub, src_main, is_file, hwaccel) أو None. log(msg) يكتب بسجل البث."""
         self.D = os.path.join(here, 'count'); self.FF, self.bundle, self.cam_cfg, self.log = ffmpeg, bundle, cam_cfg, log
         for d in ('review', 'clips', 'ring', 'models'): os.makedirs(os.path.join(self.D, d), exist_ok=True)
-        self.here = here; self.lock = threading.RLock(); self.S = {**DEFAULTS, **(jread(self.p('settings.json'), {}) or {})}
+        self.here = here; self.lock = threading.RLock(); saved = jread(self.p('settings.json'), {}) or {}
+        if saved and 'mode' not in saved:   # (خلل ميداني 2026-12-07: «بعده على الخط القديم» وعدّ صفر): إعداد قديم بلا طريقة = نقص الرف (قرار المستخدم)
+            saved['mode'] = 'shelf'; jwrite(self.p('settings.json'), saved)
+        self.S = {**DEFAULTS, **saved}
         self.hb, self.wp, self.rec, self.gen = {}, None, None, 0
         self.sup = {'worker_restarts': 0, 'rec_restarts': 0, 'clips_failed': 0, 'last_hb': 0.0, 'started': time.time()}
         self.pending = {}   # track -> عبورات تنتظر نهاية المسار (حتى نعرف ثقته الكاملة)
@@ -549,19 +552,39 @@ class Counter:
     shelf_src = None
     SHELF_KINDS = ('removal', 'night', 'weak')
 
+    @staticmethod
+    def _area(b):
+        try: return max(0.0, float(b['w'])) * max(0.0, float(b['h']))
+        except Exception: return 0.0
+
+    def shelf_n(self, j):
+        """المستخدم يصحّح عدد العلب بحالة وحدة (مثلاً شال 3 سوا). 0 = ماكو علبة."""
+        cid = str(j.get('id') or '')[:80]; n = int(j.get('n'))
+        if not cid or not 0 <= n <= 50: raise ValueError('العدد غير صالح')
+        F = jread(self.p('shelf_fix.json'), {}) or {}; F[cid] = n; jwrite(self.p('shelf_fix.json'), F); return n
+
     def shelf_report(self, day):
         cam = self.S.get('cam'); rows = []
         try: rows = list(self.shelf_src() or []) if self.shelf_src else []
         except Exception: rows = []
+        mine = [r for r in rows if r.get('cam') == cam]; F = jread(self.p('shelf_fix.json'), {}) or {}
+        # حجم العلبة الوحدة بهالكاميرا: وسيط مساحة «الشيل» (أغلب المرات علبة وحدة)، ومن تصحيحك «1» إذا موجود. حالة أكبر بوضوح = أكثر من علبة
+        ones = [self._area(r.get('box')) for r in mine if F.get(r['id']) == 1 and isinstance(r.get('box'), dict)]
+        al = sorted(a for a in (self._area(r.get('box')) for r in mine if r.get('kind') in self.SHELF_KINDS and isinstance(r.get('box'), dict)) if a > 0)
+        unit = (sorted(ones)[len(ones) // 2] if len(ones) >= 3 else al[len(al) // 2] if len(al) >= 5 else 0) or 0
         items = []
-        for r in rows:
-            if r.get('cam') != cam or r.get('kind') not in self.SHELF_KINDS or DAY(float(r.get('t_start') or 0)) != day: continue
+        for r in mine:
+            if r.get('kind') not in self.SHELF_KINDS or DAY(float(r.get('t_start') or 0)) != day: continue
             back = r.get('status') in ('returned', 'moved') or r.get('resolution') in ('returned', 'false') or r.get('truth') == 'false'
+            a = self._area(r.get('box')); est = max(1, min(9, round(a / unit))) if unit and a > 1.7 * unit else 1
+            n = F.get(r['id'], est); back = back or n == 0
             items.append({'id': r['id'], 't': r.get('t_start'), 'zone': r.get('zone_name') or '', 'status': r.get('status'), 'resolution': r.get('resolution'),
-                          'truth': r.get('truth') or '', 'img': r.get('img') or '', 'out': not back, 'wait': r.get('status') == 'pending' and not back})
+                          'truth': r.get('truth') or '', 'img': r.get('img') or '', 'box': r.get('box') if isinstance(r.get('box'), dict) else None,
+                          'n': n if not back else 0, 'est': r['id'] not in F and est > 1, 'out': not back, 'wait': r.get('status') == 'pending' and not back})
         items.sort(key=lambda x: -(x['t'] or 0)); out = [x for x in items if x['out']]
-        return {'day': day, 'out': len(out), 'wait': sum(x['wait'] for x in out), 'sure': sum(1 for x in out if x['truth']), 'unjudged': sum(1 for x in out if not x['truth']),
-                'back': len(items) - len(out), 'items': items[:200]}
+        return {'day': day, 'out': sum(x['n'] for x in out), 'events': len(out), 'wait': sum(x['n'] for x in out if x['wait']), 'sure': sum(x['n'] for x in out if x['truth']),
+                'unjudged': sum(1 for x in out if not x['truth']), 'back': len(items) - len(out), 'items': items[:200],
+                'cam_today': sum(1 for r in mine if DAY(float(r.get('t_start') or 0)) == day), 'unit': round(unit, 6)}
 
     # ---------- مشرف عملية التحليل (المراقب: إذا علّگت أو سكتت 20 ث نعيد تشغيلها هي بس) ----------
     def supervise(self):
