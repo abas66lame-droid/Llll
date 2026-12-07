@@ -19,7 +19,7 @@ button.b2{background:var(--p2);color:var(--ink);border:1px solid var(--ln);font-
 .big{display:flex;gap:10px;flex-wrap:wrap}.big div{flex:1;min-width:130px;background:var(--p2);border-radius:12px;padding:10px;text-align:center}.big b{display:block;font-size:30px}
 table{width:100%;border-collapse:collapse;font-size:14px}td,th{border-bottom:1px solid var(--ln);padding:6px 4px;text-align:right;vertical-align:top}
 input,select{font:inherit;background:#081633;color:#fff;border:1px solid var(--ln);border-radius:8px;padding:6px 8px}input.n{width:70px}
-.flag{color:var(--gold)}.huge{font-size:20px;padding:14px 26px}.qcard h2{font-size:20px}
+.flag{color:var(--gold)}.huge{font-size:20px;padding:14px 26px}.qcard h2{font-size:20px}#saskb button.hint{outline:3px solid var(--gold);outline-offset:2px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}.cam{background:var(--p2);border:2px solid var(--ln);border-radius:12px;padding:6px;cursor:pointer;text-align:center;font:inherit;color:var(--ink)}
 .cam:hover{border-color:var(--cy)}.cam img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px;background:#000;display:block}.good{color:var(--ok)}.badc{color:var(--bad)}
 video{max-width:100%;border-radius:8px;margin-top:6px}.bar{height:14px;background:var(--cy);border-radius:4px}
@@ -38,6 +38,10 @@ video{max-width:100%;border-radius:8px;margin-top:6px}.bar{height:14px;backgroun
 <div id="main" hidden>
 <div id="shelfv" hidden><div class="big"><div id="sbig">📦 طلعت اليوم<b id="sout">—</b></div></div>
 <p id="ssub" class="mut" style="margin:8px 2px"></p><p id="swarn" class="flag" hidden><span id="swt"></span> <button class="b" id="saddw">➕ أضفها للجدار هسة</button></p>
+<div class="card qcard" id="sask" hidden style="border-color:var(--gold)"><h2>❓ كم علبة طلعت؟</h2><p class="mut" id="saskn" style="margin-top:0"></p>
+<img id="saskimg" alt="" style="display:block;max-width:min(100%,560px);border-radius:10px;background:#000"><p id="saskai" style="margin:8px 0"></p>
+<div class="row" id="saskb"><button class="b huge" data-a="0">0</button><button class="b huge" data-a="1">1</button><button class="b huge" data-a="2">2</button><button class="b huge" data-a="3">3</button><button class="b huge" data-a="4">4</button><button class="b huge" data-a="5">5</button></div>
+<p class="mut" style="margin:6px 0 0">صورة اليمين = قبل، اليسار = بعد. اضغط العدد الصحيح. 0 = ماكو شي طلع (انعكاس، ترتيب، أو رجّعها).</p></div>
 <div class="card" id="slive"><div class="row" style="justify-content:space-between"><h2 style="margin:0">🎥 مباشر</h2><span class="mut" id="sls"></span></div>
 <div class="pic" style="margin-top:6px"><img id="simg" alt=""><canvas id="scv"></canvas><div id="spop" class="pop"></div></div>
 <p class="mut" style="margin:6px 2px 0">🟩 علب طلعت بآخر 10 دقايق (الرقم = كم علبة) · 🟨 تنتظر (ممكن ترجع)</p></div>
@@ -196,14 +200,26 @@ function loadHome(){const c=ST.configured;$('#pick').hidden=c;$('#main').hidden=
 function loadShelf(){const r=ST.shelf||{items:[]},k=ST.cams.find(c=>c.id===ST.settings.cam)||{},cam=k.name||ST.settings.cam;
  if(LV.s!=null&&r.out>LV.s){const e=$('#sbig');e.classList.remove('flash');void e.offsetWidth;e.classList.add('flash');const p=$('#spop');p.textContent='+'+(r.out-LV.s)+' علبة طلعت';p.className='pop on';clearTimeout(LV.sp);LV.sp=setTimeout(()=>p.className='pop',2200)}
  LV.s=r.out;$('#sout').textContent=r.out;$('#sls').textContent=r.cam_today?'':'مرصاد بعده ما سجّل ولا حركة على هالكاميرا اليوم';
- $('#ssub').innerHTML='الكاميرا «'+cam+'» · '+(r.wait?'<span class="flag">'+r.wait+' بعدها تنتظر (ممكن ترجع لمكانها)</span> · ':'')+(r.back?r.back+' رجعت أو مو صحيحة (ما انحسبت) · ':'')+(r.unjudged?r.unjudged+' بلا تصحيح':'كلها مصحّحة')+' · <a href="#" id="gol" style="color:var(--cy)">⚙ غيّر الكاميرا</a>';
+ $('#ssub').innerHTML='الكاميرا «'+cam+'» · '+(r.wait?'<span class="flag">'+r.wait+' بعدها تنتظر (ممكن ترجع لمكانها)</span> · ':'')+(r.back?r.back+' رجعت أو مو صحيحة (ما انحسبت) · ':'')+(r.unjudged?r.unjudged+' بلا تصحيح':'كلها مصحّحة')+' · <a href="#" id="gol" style="color:var(--cy)">⚙ غيّر الكاميرا</a><br>'+aiLine(r);
  $('#gol').onclick=e=>{e.preventDefault();tab('set')};
  $('#swarn').hidden=!!k.wall;$('#swt').textContent='⚠ هالكاميرا مو بالجدار، فمرصاد ما يراقبها وما ينحسب شي.';
  const st=x=>!x.out?'<span class="mut">↩ رجعت / مو صحيحة</span>':x.truth?'<span class="good">✓ مؤكدة</span>':x.wait?'<span class="flag">⏳ تنتظر</span>':'طلعت';
  const h=r.items.map(x=>'<tr><td>'+(x.img?'<img src="'+x.img+'" alt="" style="width:120px;border-radius:6px">':'')+'</td><td>'+tm(x.t)+(x.zone?'<br><span class="mut">'+x.zone+'</span>':'')+'</td><td>'+st(x)+
-  (x.out?'<br><button class="b b2" data-n="'+(x.n-1)+'" data-id="'+x.id+'">−</button> <b>'+x.n+'</b> علبة'+(x.est?' <span class="mut">(تقدير)</span>':'')+' <button class="b b2" data-n="'+(x.n+1)+'" data-id="'+x.id+'">+</button>':'')+'</td><td>'+
+  (x.out?'<br><button class="b b2" data-n="'+(x.n-1)+'" data-id="'+x.id+'">−</button> <b>'+x.n+'</b> علبة'+(x.est?' <span class="mut">(تقدير)</span>':'')+' <button class="b b2" data-n="'+(x.n+1)+'" data-id="'+x.id+'">+</button>':'')+
+  (x.ask?'<br><span class="flag">❓ ينتظر جوابك</span>':'')+(x.ai?'<br><span class="mut">🧠 الذكاء: '+x.ai.n+(x.ai.hand>=0?' (بالإيد '+x.ai.hand+')':'')+(x.ai.sure?'':' · مو متأكد')+'</span>':x.out&&!x.fixed&&r.ai_state==='on'?'<br><span class="mut">🧠 يحسب…</span>':'')+'</td><td>'+
   (x.truth?'':'<button class="b ok" data-j="1" data-id="'+x.id+'">✓ صح</button> <button class="b no" data-j="0" data-id="'+x.id+'">✗ ماكو شي طلع</button>')+'</td></tr>').join('')||'<tr><td class="mut">بعد ماكو علب طلعت اليوم.</td></tr>';
- const tb=$('#stab');if(tb._h!==h){tb._h=h;tb.innerHTML=h}}
+ const tb=$('#stab');if(tb._h!==h){tb._h=h;tb.innerHTML=h}
+ const q=r.items.find(x=>x.ask);$('#sask').hidden=!q;if(q&&LV.qid!==q.id){LV.qid=q.id;$('#saskimg').src=q.img||'';
+  $('#saskn').textContent=tm(q.t)+(q.zone?' · '+q.zone:'')+(r.ask>1?' · '+r.ask+' أسئلة تنتظر':'');
+  $('#saskai').innerHTML=q.ai?'🧠 الذكاء يكول <b>'+q.ai.n+'</b>'+(q.ai.hand>=0?' (شاف بالإيد '+q.ai.hand+')':'')+(q.ai.sure?'':' بس مو متأكد')+'، وحجم المكان يكول <b>'+q.area+'</b>. إنت شنو شفت؟':'';
+  document.querySelectorAll('#saskb button').forEach(b=>{b.disabled=false;b.classList.toggle('hint',!!q.ai&&+b.dataset.a===q.ai.n)})}}
+function aiLine(r){if(r.ai_state==='off')return '🧠 الذكاء المحلي مو شغّال، فالعدّ من حجم المكان بس (شوف زر «🧠» بالجدار)';
+ if(r.ai_state==='err')return '<span class="flag">🧠 العدّ الذكي وگف: '+String(r.ai_err||'').replace(/[<>&]/g,'')+'</span>';
+ const a=(r.acc||{}).ai||[0,0],b=(r.acc||{}).area||[0,0];return '🧠 العدّ الذكي شغّال'+(r.ai_wait?' · '+r.ai_wait+' ينحسب هسة':'')+(r.ask?' · <span class="flag">'+r.ask+' تنتظر جوابك</span>':'')+(a[1]?' · من جواباتك اليوم: الذكاء صح '+a[0]+' من '+a[1]+'، وحجم المكان صح '+b[0]+' من '+b[1]:'')}
+$('#saskb').onclick=async e=>{const b=e.target.closest('[data-a]');if(!b||!LV.qid)return;const id=LV.qid,n=+b.dataset.a,x=((ST.shelf||{}).items||[]).find(i=>i.id===id)||{};
+ document.querySelectorAll('#saskb button').forEach(k=>k.disabled=true);await post('/count/shelf_n',{id,n});
+ if(n===0||!x.truth)await post('/cases/judge',{id,ok:n>0,why:n>0?'':'none'});   // مرصاد يتعلّم من جوابك هم
+ toast(n?'✓ انحسبت '+n:'✗ ما انحسبت');LV.qid=null;loadState()};
 $('#saddw').onclick=async()=>{const ids=ST.cams.filter(c=>c.wall).map(c=>c.id).concat([ST.settings.cam]);const r=await post('/pick',{ids});toast(r&&r.ok!==false?'✓ انضافت للجدار، وافتح الجدار حتى يراقبها':'ما انضافت');loadState()};
 function shelfLive(){if(TAB!=='home'||!ST||!ST.settings||ST.settings.mode!=='shelf'||!ST.configured||document.hidden||LV.sb)return;LV.sb=1;const img=$('#simg');
  img.onload=img.onerror=()=>{LV.sb=0;if(!img.naturalWidth)return;const cv=$('#scv');fitCanvas(cv,img);const cx=cv.getContext('2d'),W=cv.width,H=cv.height,n=Date.now()/1000;cx.clearRect(0,0,W,H);cx.font='bold 16px Segoe UI,Tahoma,sans-serif';

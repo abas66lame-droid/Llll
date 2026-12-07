@@ -507,7 +507,8 @@ class Counter:
         self.pending = {}   # track -> عبورات تنتظر نهاية المسار (حتى نعرف ثقته الكاملة)
         self.clipq = collections.deque(); self.ru = Usage(); self.wu = Usage()
         self.soak = jread(self.p('soak.json'), None)
-        for fn in (self.supervise, self.recorder, self.clipper, self.housekeep, self.soak_loop): threading.Thread(target=fn, daemon=True).start()
+        self.ai_err, self.ai_fail = '', {}
+        for fn in (self.supervise, self.recorder, self.clipper, self.housekeep, self.soak_loop, self.shelf_ai_loop): threading.Thread(target=fn, daemon=True).start()
 
     def p(self, *a): return os.path.join(self.D, *a)
 
@@ -551,6 +552,36 @@ class Counter:
     # إلا اللي رجعت، أو صحّحتها ✗ (ماكو شي صار)، أو انگال عنها «غلط». shelf_src يعطيه الجسر: سطور الحالات من الذاكرة (بلا قرص)
     shelf_src = None
     SHELF_KINDS = ('removal', 'night', 'weak')
+    # العدّ الذكي (طلب المستخدم 2026-12-07: «أعلى تقنية تحسب وتشوف شيل الإيد»): لكل شيل، الذكاء المحلي (Ollama على نفس الحاسبة) يشوف
+    # نفس المكان قبل وبعد كصورتين منفصلتين + لحظة الإيد، ويجاوب سؤال ضيّق: كم علبة نقصت هنا؟ (البحث: السؤال عن نفس المكان نزّل
+    # الإنذارات الكاذبة من 93% إلى 12%). إذا اتفق وية تقدير المساحة ينحسب وحده؛ إذا اختلف أو مو متأكد: «كم علبة طلعت؟» للمستخدم.
+    # shelf_ai يعطيه الجسر: (مسار ملف الحالة) -> {'missing','in_hand','unsure','confidence','model','sec'}، أو None إذا ماكو ذكاء محلي
+    shelf_ai = None
+
+    def shelf_ai_loop(self):
+        while True:
+            time.sleep(1.5)
+            try:
+                if not (self.shelf_ai and self.shelf_src and self.S.get('enabled') and self.S.get('mode') == 'shelf' and self.S.get('cam')): continue
+                A = jread(self.p('shelf_ai.json'), {}) or {}; day = DAY(time.time())
+                todo = sorted((r for r in (self.shelf_src() or []) if r.get('cam') == self.S['cam'] and r.get('kind') in self.SHELF_KINDS and r.get('_fp')
+                               and DAY(float(r.get('t_start') or 0)) == day and r['id'] not in A and self.ai_fail.get(r['id'], 0) < 3), key=lambda r: -(r.get('t_start') or 0))
+                if not todo: continue
+                r = todo[0]
+                try: v = self.shelf_ai(r['_fp'])
+                except Exception as e:
+                    self.ai_fail[r['id']] = self.ai_fail.get(r['id'], 0) + 1; self.ai_err = str(e)[:160]; self.log('[عدّاد] العدّ الذكي ما اشتغل: %s' % self.ai_err); time.sleep(5); continue
+                if v is None: self.ai_err = 'off'; time.sleep(20); continue
+                A = jread(self.p('shelf_ai.json'), {}) or {}; old = time.time() - 40 * 86400
+                A = {k: x for k, x in A.items() if (x.get('t') or 0) > old}; A[r['id']] = {**v, 't': time.time()}; jwrite(self.p('shelf_ai.json'), A); self.ai_err = ''
+            except Exception as e: self.ai_err = str(e)[:160]; time.sleep(5)
+
+    @staticmethod
+    def ai_n(v):
+        """عدد الذكاء: الناقص من الرف، أو اللي بالإيد إذا شافها أكثر (العلبة الثانية تكون مخفية ورا الأولى، بس الإيد تطلع ماسكتهن)"""
+        try: m, h = int(v.get('missing') or 0), int(v.get('in_hand') if v.get('in_hand') is not None else -1)
+        except Exception: return 0
+        return max(m, h)
 
     @staticmethod
     def _area(b):
@@ -572,19 +603,29 @@ class Counter:
         ones = [self._area(r.get('box')) for r in mine if F.get(r['id']) == 1 and isinstance(r.get('box'), dict)]
         al = sorted(a for a in (self._area(r.get('box')) for r in mine if r.get('kind') in self.SHELF_KINDS and isinstance(r.get('box'), dict)) if a > 0)
         unit = (sorted(ones)[len(ones) // 2] if len(ones) >= 3 else al[len(al) // 2] if len(al) >= 5 else 0) or 0
-        items = []
+        items, A, acc = [], (jread(self.p('shelf_ai.json'), {}) or {}) if self.shelf_ai else {}, {'ai': [0, 0], 'area': [0, 0]}
         for r in mine:
             if r.get('kind') not in self.SHELF_KINDS or DAY(float(r.get('t_start') or 0)) != day: continue
             back = r.get('status') in ('returned', 'moved') or r.get('resolution') in ('returned', 'false') or r.get('truth') == 'false'
             a = self._area(r.get('box')); est = max(1, min(9, round(a / unit))) if unit and a > 1.7 * unit else 1
-            n = F.get(r['id'], est); back = back or n == 0
+            v = A.get(r['id']); nai = self.ai_n(v) if v else None; sure = bool(v) and not v.get('unsure') and float(v.get('confidence') or 0) >= 0.6
+            if r['id'] in F:
+                n, ask = F[r['id']], False
+                if v: acc['ai'][1] += 1; acc['ai'][0] += int(nai == n); acc['area'][1] += 1; acc['area'][0] += int(est == n)
+            elif v: n, ask = (nai if sure and nai > 0 else est), not (sure and nai == est)   # اتفقوا = ينحسب وحده؛ اختلفوا أو مو متأكد = يسألك
+            else: n, ask = est, False
+            back = back or n == 0
             items.append({'id': r['id'], 't': r.get('t_start'), 'zone': r.get('zone_name') or '', 'status': r.get('status'), 'resolution': r.get('resolution'),
                           'truth': r.get('truth') or '', 'img': r.get('img') or '', 'box': r.get('box') if isinstance(r.get('box'), dict) else None,
-                          'n': n if not back else 0, 'est': r['id'] not in F and est > 1, 'out': not back, 'wait': r.get('status') == 'pending' and not back})
+                          'n': n if not back else 0, 'est': r['id'] not in F and not v and est > 1, 'out': not back, 'wait': r.get('status') == 'pending' and not back,
+                          'ask': ask and not back and not r.get('truth') == 'false', 'fixed': r['id'] in F, 'area': est,
+                          'ai': {'n': nai, 'sure': sure, 'hand': v.get('in_hand'), 'conf': v.get('confidence'), 'model': v.get('model'), 'sec': v.get('sec')} if v else None})
         items.sort(key=lambda x: -(x['t'] or 0)); out = [x for x in items if x['out']]
         return {'day': day, 'out': sum(x['n'] for x in out), 'events': len(out), 'wait': sum(x['n'] for x in out if x['wait']), 'sure': sum(x['n'] for x in out if x['truth']),
                 'unjudged': sum(1 for x in out if not x['truth']), 'back': len(items) - len(out), 'items': items[:200],
-                'cam_today': sum(1 for r in mine if DAY(float(r.get('t_start') or 0)) == day), 'unit': round(unit, 6)}
+                'cam_today': sum(1 for r in mine if DAY(float(r.get('t_start') or 0)) == day), 'unit': round(unit, 6), 'ask': sum(1 for x in items if x['ask']),
+                'ai_state': ('off' if not self.shelf_ai else 'off' if self.ai_err == 'off' else ('err' if self.ai_err else 'on')), 'ai_err': self.ai_err if self.ai_err != 'off' else '',
+                'ai_wait': sum(1 for x in items if x['out'] and not x['ai'] and not x['fixed']), 'acc': acc}
 
     # ---------- مشرف عملية التحليل (المراقب: إذا علّگت أو سكتت 20 ث نعيد تشغيلها هي بس) ----------
     def supervise(self):

@@ -842,6 +842,44 @@ def rule_ask(q, jpg):
     m = re.search(r'\{.*\}', c, re.S); v = json.loads(m.group(0)) if m else {}
     return {'answer': v.get('answer') if v.get('answer') in ('yes', 'no', 'unclear') else 'unclear', 'confidence': max(0.0, min(1.0, float(v.get('confidence') or 0))),
             'reason': ar_clean(v.get('reason'), 300), 'model': 'local:' + model, 'sec': round(time.time() - t0, 1)}
+# ----- العدّ الذكي للرف (طلب المستخدم 2026-12-07): الذكاء المحلي يعدّ كم علبة طلعت بحالة وحدة -----
+# البحث العميق (2026-12): النماذج تتخيّل تغيير إذا انسألت عن الصورة كلها، وتصدق إذا انسألت عن نفس المكان كصورتين منفصلتين («قبل» و«بعد»).
+# العلب معلّقة ورا بعض: بعد الشيل تبين اللي وراها بنفس الشكل، فنعطيه لحظة الإيد كمان (الإيد تطلع ماسكة العلب).
+SHELF_SYSTEM = """You count small retail packages (earphones, chargers, cables in white or clear blister packs) hanging on peg hooks inside a glass showcase, seen by a fixed CCTV camera.
+You get crops of the SAME spot at the SAME size: image 1 = BEFORE an employee opened the showcase, image 2 = AFTER. Sometimes image 3 shows the moment a hand was there.
+Packages hang one behind another on the same hook: after the front package is taken, an identical one behind it can look almost the same, only slightly smaller or further back. Count that as one missing.
+Glass reflections, lighting changes and small shifts are NOT missing packages.
+missing = how many packages are gone from this spot in AFTER compared with BEFORE.
+in_hand = how many packages the hand is carrying out in image 3 (-1 if there is no image 3 or the hand is not visible).
+If you cannot tell, set unsure true. Reply ONLY with JSON: {"missing": integer 0..9, "in_hand": integer -1..9, "unsure": true or false, "confidence": number 0..1}"""
+def ff_jpg(jpg, vf):
+    try:
+        r = subprocess.run([FFMPEG, '-nostdin', '-loglevel', 'error', '-f', 'mjpeg', '-i', 'pipe:0', '-frames:v', '1', '-vf', vf, '-q:v', '3', '-f', 'image2pipe', '-vcodec', 'mjpeg', '-'], input=jpg, capture_output=True, timeout=12)
+        return r.stdout if r.returncode == 0 and r.stdout[:2] == b'\xff\xd8' else b''
+    except Exception: return b''
+def shelf_ai_ask(fp):
+    import base64
+    model, _ = local_model()
+    if not model: return None
+    e = json.load(open(fp, encoding='utf-8'))
+    def raw(u):
+        m = re.match(r'data:image/[\w.+-]+;base64,(.*)', u or '', re.S) if isinstance(u, str) else None
+        return base64.b64decode(m.group(1)) if m else b''
+    c = raw(e.get('img_c'))   # المقارنة المقرّبة: يمين = قبل، يسار = بعد، وفوگها شريط الكتابة 24 بكسل
+    ims = [ff_jpg(c, 'crop=(iw-10)/2:ih-24:(iw-10)/2+10:24,scale=-2:448'), ff_jpg(c, 'crop=(iw-10)/2:ih-24:0:24,scale=-2:448')] if c else [raw(e.get('img_b')), raw(e.get('img_a'))]
+    if not all(ims): raise ValueError('صور الحالة ناقصة')
+    hand = raw(e.get('img_p'))
+    if hand: ims.append(shrink(hand, 960))
+    AI_BUSY['t'] = time.time()
+    txt = 'Image 1: BEFORE (this spot before the showcase was opened). Image 2: AFTER (the same spot after it was closed).' + (' Image 3: the moment a hand was at the showcase.' if hand else ' There is no hand image, so in_hand = -1.')
+    schema = {'type': 'object', 'required': ['missing', 'in_hand', 'unsure', 'confidence'], 'properties': {'missing': {'type': 'integer'}, 'in_hand': {'type': 'integer'}, 'unsure': {'type': 'boolean'}, 'confidence': {'type': 'number'}}}
+    req = {'model': model, 'stream': False, 'think': False, 'format': schema, 'options': {'temperature': 0},
+           'messages': [{'role': 'system', 'content': SHELF_SYSTEM}, {'role': 'user', 'content': txt, 'images': [base64.b64encode(b).decode() for b in ims]}]}
+    t0 = time.time(); r = urllib.request.Request(ollama_url() + '/api/chat', data=json.dumps(req).encode(), headers={'Content-Type': 'application/json'})
+    out = json.load(urllib.request.urlopen(r, timeout=180)); m = re.search(r'\{.*\}', (out.get('message') or {}).get('content') or '{}', re.S); v = json.loads(m.group(0)) if m else {}
+    num = lambda k, lo, d: max(lo, min(9, int(v.get(k)))) if isinstance(v.get(k), (int, float)) else d
+    return {'missing': num('missing', 0, 0), 'in_hand': num('in_hand', -1, -1) if hand else -1, 'unsure': bool(v.get('unsure')) or 'missing' not in v,
+            'confidence': max(0.0, min(1.0, float(v.get('confidence') or 0))), 'model': 'local:' + model, 'sec': round(time.time() - t0, 1)}
 def case_write(e, fp=None):
     d = os.path.dirname(fp) if fp else os.path.join(HERE, 'نسخة مرصاد', time.strftime('%Y-%m-%d')); os.makedirs(d, exist_ok=True)
     e['saved_at'] = time.strftime('%Y-%m-%dT%H:%M:%S'); e['sig'] = '|'.join(str(e.get(k) or '') for k in ('status', 'truth', 'resolution'))
@@ -1420,7 +1458,7 @@ function beep(){ try{ AC=AC||new (window.AudioContext||window.webkitAudioContext
 function sndShow(){ const ok=AC&&AC.state==='running'; const b=document.getElementById('snd'); b.classList.toggle('on',!!ok); b.textContent=ok?'🔊 الصوت شغّال':'🔈 فعّل الصوت'; }
 document.getElementById('snd').onclick=()=>{ beep(); if(AC&&AC.resume) AC.resume().then(sndShow); setTimeout(sndShow,300); };
 let CB=0; async function cntBadge(){ if(Date.now()-CB<8000) return; CB=Date.now(); const a=document.getElementById('cnt'); if(!a) return;   // عدّاد الكراتين: كم سؤال ينتظرك
-  try{ const j=await (await fetch('/count/badge.json',{cache:'no-store'})).json(); a.innerHTML='📦 العدّاد'+(j.n?'<span class="cn">'+j.n+'</span>':''); a.title=j.n?('العدّاد يسألك '+j.n+' سؤال: اضغط وجاوب بنعم أو لا'):j.on?'عدّاد الكراتين شغّال':'عدّاد الكراتين: اضغط واختار الكاميرا (ضغطة وحدة)'; }catch(e){} }
+  try{ const j=await (await fetch('/count/badge.json',{cache:'no-store'})).json(); a.innerHTML='📦 العدّاد'+(j.n?'<span class="cn">'+j.n+'</span>':''); a.title=j.n?('العدّاد يسألك '+j.n+' سؤال: اضغط وجاوب'):j.on?'عدّاد الكراتين شغّال':'عدّاد الكراتين: اضغط واختار الكاميرا (ضغطة وحدة)'; }catch(e){} }
 async function tick(){ if(STOP) return; let L; try{ const J=await (await fetch('/cameras.json',{cache:'no-store'})).json(); L=J.cameras||[]; loadShow(J.load); }catch(e){ document.getElementById('sum').textContent='⚠ برنامج مِرصاد مو شغّال على هاي الحاسبة'; return; }
   if(!L.length){ location.replace('/pick'); return; }   // ماكو كاميرات مختارة: نرجع لشاشة الاختيار
   CAMS=L; let ch=false; cntBadge();
@@ -1906,6 +1944,8 @@ class H(BaseHTTPRequestHandler):
             except OSError: pass
         if r == 'state.json': return self.plain(200, C.state() | {'cams': [{'id': c['id'], 'name': c.get('name', c['id']), 'ch': c.get('channel'), 'wall': c['id'] in (CFG.get('wall') or [])} for c in CFG.get('cameras', [])]})
         if r == 'badge.json':   # خفيف لزر الجدار: كم سؤال ينتظرك
+            if C.S.get('mode') == 'shelf':   # نقص الرف: أسئلة «كم علبة طلعت؟» اللي الذكاء ما تأكد منها
+                sh = C.shelf_report(mirsad_count.DAY(time.time())) if C.S.get('enabled') else {}; return self.plain(200, {'on': bool(C.S.get('enabled')), 'n': sh.get('ask', 0)})
             q = C.q_next(); return self.plain(200, {'on': C.active(), 'n': min(q['open'], q['left'])})
         if r == 'live.bmp':   # الصورة الحية للعدّاد (العملية تكتبها بس لما هالصفحة مفتوحة)
             open(C.p('want_live'), 'w').close(); fp = C.p('live.bmp')
@@ -2380,6 +2420,7 @@ def count_start():
         COUNTER = mirsad_count.Counter(HERE, FFMPEG, BUNDLE, count_cam, cam_log)
         COUNTER.wall = lambda: {c.id: (round(time.time() - c.t, 1) if c.t else None) for c in list(CAMS.values())}
         COUNTER.shelf_src = lambda: cases_scan(2)   # طريقة «نقص الرف»: حالات محرك مرصاد لكاميرا العدّاد (من الذاكرة)
+        COUNTER.shelf_ai = shelf_ai_ask   # العدّ الذكي: الذكاء المحلي يعدّ العلب بكل حالة
     except Exception as e: print('العدّاد ما اشتغل: %s' % e, flush=True)
 def count_page():
     for fp in [os.path.join(HERE, 'count.html')] + ([os.path.join(BUNDLE, 'count.html')] if BUNDLE else []):
