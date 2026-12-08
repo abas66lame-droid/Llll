@@ -108,7 +108,7 @@ def autostart():
     """التشغيل التلقائي بسجل ويندوز (يقبل مسار عربي)، والملف القديم Mirsad.cmd ينشال؛ سجل وهمي."""
     reg = type('R', (), {})(); reg.vals = {}
     reg.HKEY_CURRENT_USER, reg.KEY_SET_VALUE, reg.REG_SZ = 1, 2, 1
-    reg.OpenKey = lambda root, path, z, acc: path
+    reg.CreateKeyEx = lambda root, path, z, acc: path   # (CI ويندوز) مفتاح Run ممكن ما موجود بحساب جديد: لازم ينسوّى، مو OpenKey
     reg.SetValueEx = lambda k, n, z, t, v: reg.vals.__setitem__((k, n), v)
     def dele(k, n):
         if (k, n) not in reg.vals: raise OSError('missing')

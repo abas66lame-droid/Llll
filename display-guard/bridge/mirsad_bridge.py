@@ -2786,7 +2786,7 @@ def autostart_set(on, exe=None, startup=None, reg=None):
     exe = exe or (sys.executable if BUNDLE else None)
     startup = startup or os.path.join(os.environ.get('APPDATA', ''), r'Microsoft\Windows\Start Menu\Programs\Startup')
     old = os.path.join(startup, 'Mirsad.cmd')
-    k = reg.OpenKey(reg.HKEY_CURRENT_USER, RUN_KEY, 0, reg.KEY_SET_VALUE)
+    k = reg.CreateKeyEx(reg.HKEY_CURRENT_USER, RUN_KEY, 0, reg.KEY_SET_VALUE)   # يفتحه، أو يسوّيه إذا ماكو (حساب ويندوز جديد ما بيه Run)
     try:
         if on:
             cmd = '"%s"' % exe if exe else '"%s" "%s" --open' % (sys.executable, os.path.abspath(__file__))
