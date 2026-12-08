@@ -579,7 +579,8 @@ const ENG = {
     const wx = wc.getContext('2d', { willReadFrequently: true }); wx.drawImage(c, 0, 0); wx.setTransform(T.a, T.b, T.c, T.d, T.e, T.f); wx.drawImage(this.baseCv, 0, 0); wx.setTransform(1, 0, 0, 1, 0, 0);
     const B = DET.frameFromCanvas(wc);
     // نفس قرار المراقبة العادي (يد، نقل، إضافة، شيل) على المرجع بعد مطابقته — حتى لا يضيع نقلٌ أو إضافة حدثا أثناء حركة الكاميرا أو لمس الشاشة
-    const old = this.base, cands = [], before = S.events.length; this.base = B;
+    // (مراجعة المحرك 2026-12-08) صورة «قبل» للحالات لازم تكون المرجع بعد المطابقة هم (كانت القديمة المزاحة: صورة قبل لمكان ثاني)
+    const old = this.base, oldCv = this.baseCv, cands = [], before = S.events.length; this.base = B; this.baseCv = wc;
     for(const z of S.zones){
       const r = DET.compareZone(B, F, z, [0, 0], { fine: fineDet(z) });
       if(r.changed > 0.5) continue; // تغيّر شامل للعارضة بعد الحركة: لا نستطيع الحكم بثقة
@@ -593,7 +594,7 @@ const ENG = {
         cands.push(cd);
       }
     }
-    this.decide(cands, c, night); this.base = old;
+    this.decide(cands, c, night); this.base = old; this.baseCv = oldCv;
     n = S.events.slice(0, S.events.length - before).filter(e => e.kind === 'removal' || e.kind === 'night').length;
     this.rebaseAll(F, c, ppl);
     return n;
@@ -657,9 +658,11 @@ const ENG = {
       // صغير (أقل من 4% من الصورة) بعيد عن كل شخص ويد، ساكن في مكانه، وتكرر في قراءتين؛ ونعتمده مرجعاً لمكانه وحده لا للصورة كلها
       let crowd = false;
       const ez = { x: Math.max(0, z.x - 0.04), y: Math.max(0, z.y - 0.04) }; ez.w = Math.min(1 - ez.x, z.w + 0.08); ez.h = Math.min(1 - ez.y, z.h + 0.08);
-      const [frac, cnt] = DET.motion(this.prev, F, ez, 16, 14, ignRects(z));   // حركة الأماكن المعلَّمة «مو منتج» ما تنحسب
+      const mv = [], skipR = [...ignRects(z), ...CHRON.rects(z.id)];
+      const [frac, cnt] = DET.motion(this.prev, F, ez, 16, 14, skipR, mv);   // حركة الأماكن المعلَّمة «مو منتج» (أو اللي تتحرك دائماً) ما تنحسب
       // كشف الأشخاص فقط إذا تحرك شيء في العارضة أو كان فيها شخص في القراءة السابقة (توفير المعالج والبطارية)
       const ppl = (frac > 0 || cnt > 0 || zs.busy || zs.still) ? P() : [];
+      if(!ppl.some(b => ix(b, ez))) CHRON.feed(z.id, mv);
       if(this.blind.length && ppl.length) this.blindSeen(ppl);
       // اليد داخل العارضة تمنع الحكم دائماً؛ الشخص يمنعه فقط إذا غطّى جزءاً كبيراً منها
       const hands = ppl.filter(b => b.kind === 'يد' && ix(b, ez)), persons = ppl.filter(b => b.kind === 'شخص' && coverage(b, z) > 0.35);
@@ -667,7 +670,7 @@ const ENG = {
       // (ممكن يرجّعها بيده). الحكم يصير بعد ما يفضى المكان (deadlines)
       for(const e of S.events){ if(e.status !== 'pending' || e.zone !== z.id || !e.box) continue;
         const g = { x: e.box.x - e.box.w * 0.3, y: e.box.y - e.box.h * 0.3, w: e.box.w * 1.6, h: e.box.h * 1.6 };
-        if(ppl.some(b => ix(b, g)) || ((frac > 0 || cnt > 0) && DET.motion(this.prev, F, g, 16, 14, ignRects(z))[1] > 0)) e.busyAt = now(); }
+        if(ppl.some(b => ix(b, g)) || ((frac > 0 || cnt > 0) && DET.motion(this.prev, F, g, 16, 14, skipR)[1] > 0)) e.busyAt = now(); }
       if(hands.length || ppl.some(b => b.kind === 'شخص' && ix(b, ez))) CLIP.activity(z.id); // بداية وجود شخص/يد عند العارضة: مرساة المقطع
       if(z.auto && (frac > 0 || cnt > 0)) VID.seen(now());
       if(!hands.length && persons.length && frac < 0.01 && cnt < 3){ zs.still = (zs.still || 0) + 1; } else zs.still = 0;
@@ -832,7 +835,7 @@ const ENG = {
     return c.toDataURL('image/jpeg', 0.75);
   },
   newRemoval(z, reg, c, night, sig, why){
-    if(ignoredAt(z.id, reg) || this.unblocked(z, reg, c)) return;
+    if(ignoredAt(z.id, reg) || CHRON.at(z.id, reg) || this.unblocked(z, reg, c)) return;
     const oc = occl(this.baseCv, c, reg); if(DBG_CUR) DBG_CUR.occ = oc;
     // محجوب: المكان صار شي جديد (بعيد عن الرف حوله وعن المنتج)، والتغيّر «نقص» بلا يد تسحب القطعة. نهاراً بس: بالليل كل تغيّر إنذار
     const dc = DBG_CUR || {}, pulled = (dc.carry && (dc.carry.take > 0 || dc.carry.v === 'take')) || (dc.hand && dc.pol < -0.3);
@@ -989,7 +992,7 @@ const ENG = {
     if(kind !== 'blocked' && this.unblocked(z, reg, c)) return;
     // إصلاح: تجاهل إذا كان هناك حدث حديث (5 ثواني) يتداخل >70% (يمنع التعداد المزدوج)
     const box = { x: reg.x, y: reg.y, w: reg.w, h: reg.h };
-    if(ignoredAt(z.id, box)) return;
+    if(ignoredAt(z.id, box) || CHRON.at(z.id, box)) return;
     if(kind !== 'moved' && S.events.some(e => e.t_start > now() - 5 && e.kind === kind && DET.overlap(e.box, box) > 0.70)) return;
     // تشابه المكان قبل/بعد (MobileNet) لكل الأحداث، لا للشيل فقط: يدخل أرقام القرار ويتعلّم منه النموذج القادم
     if(DBG_CUR){ const b0 = embCrop(this.baseCv, box), a1 = b0 && embCrop(c, box); if(a1) DBG_CUR.emb = +embSim(b0, a1).toFixed(3); }
@@ -1583,6 +1586,17 @@ function occl(bcv, acv, r){
   const toBg = Math.min(...ring.map(b => dist(A, patchStats(bcv, b)))), toBefore = dist(A, B);
   return { bg: +toBg.toFixed(1), prev: +toBefore.toFixed(1) };
 }
+// (مراجعة المحرك 2026-12-08) شاشة أو موبايل عرض يشغّل فيديو داخل مربع مرسوم: المربع «يتحرك» كل قراءة فما ينفحص أبداً، وما يطلع
+// إنذار حتى تعلّمه «مو منتج» — يعني عمى صامت. الخانة اللي تتحرك بنص القراءات أو أكثر دقيقتين (20 ث بالاختبار) بلا شخص ولا يد = «تتحرك دائماً»:
+// حركتها ما تنحسب وحالة أغلبها داخلها ما تنفتح، لحد ما توگف دقيقة
+const CHRON = { m: {}, sec: () => isTest() ? 20 : 120,
+  feed(zid, mv){ const t = now(), M = this.m[zid] = this.m[zid] || new Map(), hit = new Set();
+    for(const r of mv){ const k = r.x.toFixed(4) + ',' + r.y.toFixed(4); hit.add(k); const e = M.get(k); if(e){ e.hits++; e.miss = 0; } else if(M.size < 400) M.set(k, { r, since: t, hits: 1, miss: 0, n: 0 }); }
+    const still = Math.max(3, Math.round(this.sec() / 2 / pollSec()));   // ساكنة دقيقة من القراءات (10 ث بالاختبار) = رجعت عادية
+    for(const [k, e] of M){ e.n++; if(!hit.has(k) && ++e.miss >= still) M.delete(k); } },
+  rects(zid){ const M = this.m[zid]; if(!M) return []; const t = now(), out = [];
+    for(const e of M.values()) if(t - e.since >= this.sec() && e.hits >= 0.5 * e.n) out.push(e.r); return out; },
+  at(zid, b){ const R = this.rects(zid); if(!R.length || !b) return false; let a = 0; for(const g of R) a += inShare(b, g); return a > 0.6; } };
 // أماكن «مو منتج» (مروحة، إعلان يتحرك…): تغيّر داخلها ما يفتح حالة. تُعلَّم من «✗ خطأ ← مو منتج» مرتين بنفس المكان
 // (مراجعة المحرك 2026-12-08) مكان كبير (أكثر من ربع العارضة) ما يتعلَّم «مو منتج»: جواب على إنذار كبير (الصورة كلها) كان يعمي الكاميرا للأبد
 const ignOk = (z, g) => g.n >= 2 && g.w * g.h <= 0.25 * z.w * z.h + 1e-9;

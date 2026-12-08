@@ -68,4 +68,19 @@ for(const fine of [false, true]) for(const [nm, f, nz] of [['wood', wood, 5], ['
   for(const c of C){ let z = M.b; c.e.forEach((v, i) => { z += M.w[i] * v; }); pd = Math.max(pd, Math.abs(1 / (1 + Math.exp(-z)) - c.p)); }
   t(`hand-hiding model: probability = sklearn (max diff ${pd.toExponential(1)})`, pd < 0.02);
 }
+// (مراجعة المحرك 2026-12-08) عارضة لاصگة بحافة الصورة + الكاميرا تنزاح 6 بكسل صوب الحافة بنفس لحظة الشيل: كل الإزاحات «تطلع برّا»
+// فكانت المقارنة ترجع «ماكو تغيّر» والمحرك يعتمد الصورة مرجعاً = السرقة تضيع. هسه الخانات اللي تطلع برّا بس تنترك
+{
+  let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const W = 640, H = 360, tex = (x, y) => { const v = 120 + 50 * Math.sin(x / 23 + Math.sin(y / 37) * 3) + 30 * Math.sin(y / 17 - x / 51); return [v, v * .9, v * .8]; };
+  const scene = (fn, dx) => { const N = W * H, raw = new Float32Array(N), ca = new Float32Array(N), cb = new Float32Array(N);
+    for(let y = 0; y < H; y++) for(let x = 0; x < W; x++){ let [R, G, B] = fn(x - dx, y); const n = (rnd() - .5) * 8; R += n; G += n; B += n; const i = y * W + x; raw[i] = .299 * R + .587 * G + .114 * B; ca[i] = R - G; cb[i] = (R + G) / 2 - B; }
+    return D.build(raw, ca, cb, W, H); };
+  const item = (x, y) => (x >= 40 && x < 95 && y >= 130 && y < 185) ? ((Math.floor(x / 6) + Math.floor(y / 6)) % 2 ? [230, 60, 60] : [40, 20, 20]) : tex(x, y);
+  const A = scene(item, 0), zone = { x: 0, y: 0.2, w: 0.25, h: 0.5 };
+  for(const dx of [-6, -8]){ const B = scene(tex, dx), r = D.compareZone(A, B, zone, D.estimateShift(A, B), { fine: false });
+    t(`stand at the picture edge, camera nudged ${dx}px while an item is taken: removal still seen (changed ${r.changed.toFixed(2)})`, r.regions.some(g => g.type === 'rem')); }
+  const B0 = scene(item, -6), r0 = D.compareZone(A, B0, zone, D.estimateShift(A, B0), { fine: false });
+  t('same nudge with nothing taken: no change', !r0.regions.length);
+}
 process.exit(fails ? 1 : 0);

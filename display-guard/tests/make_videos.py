@@ -513,6 +513,13 @@ def review8():
         for _ in range(2): seq.append(g(sc, k, pt, col)); k += 1
     seq += [g(nored, k + i) for i in range(220)]
     write_y4m('adscreen.y4m', seq)
+    # adscreen2 (مراجعة المحرك 2026-12-08): نفس الشاشة بس محد علّمها، وتشتغل 40 ث قبل ما اليد تاخذ العلبة — يُفترض: شيل وتنبيه
+    #   (المربع كان «يتحرك» كل قراءة فما ينفحص أبداً، وما يطلع إنذار حتى تعلّمه)
+    seq = [g(shelf, k) for k in range(160)]; k = 160
+    for pt, col, sc in path:
+        for _ in range(2): seq.append(g(sc, k, pt, col)); k += 1
+    seq += [g(nored, k + i) for i in range(300)]
+    write_y4m('adscreen2.y4m', seq)
     # repeatfalse (شكوى: «أدرّبه 3 أيام وما أحس بفرق»): نفس الانعكاس (لمعة بيضاء على العلبة الحمراء) يطلع مرتين بنفس المكان، والمستخدم علّم الأولى
     #   «✗ ظل أو ضوء»؛ بعدين العلبة تنشال فعلاً — يُفترض: الثانية «غير مؤكد» بلا تنبيه، والشيل الحقيقي ينبّه
     rng = np.random.default_rng(90)

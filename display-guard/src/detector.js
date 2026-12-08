@@ -212,14 +212,18 @@ const DET = (() => {
       rsg[k] = sg; rsgg[k] = sgg; rsG[k] = sG; rsGG[k] = sGG; rm[k] = sg / N; tr[k] = sG / N; ra[k] = sa / N; rb[k] = sb / N;
     }
     const best = new Float32Array(C).fill(-2), tmin = new Float32Array(C).fill(1e9), tmax = new Float32Array(C), tb = new Float32Array(C), cmb = new Float32Array(C), cab = new Float32Array(C), cbb2 = new Float32Array(C);
-    const step = Math.max(1, Math.floor(cs / 6)); let any = false;
+    const step = Math.max(1, Math.floor(cs / 6)), seen = new Uint8Array(C); let any = false;
     const ncc = (sa, saa, sb, sbb, sab) => { const va = saa - sa * sa / N, vb = sbb - sb * sb / N, den = Math.sqrt(Math.max(0, va) * Math.max(0, vb));
       if(va < 1e-3 && vb < 1e-3) return 1; return den > 1e-3 ? (sab - sa * sb / N) / den : 0; };
     for(const dy of [-step, 0, step]) for(const dx of [-step, 0, step]){
       const ox = dx + shift[0], oy = dy + shift[1];
-      if(x0 + ox < 0 || y0 + oy < 0 || x0 + nx * cs + ox > W || y0 + ny * cs + oy > H) continue;
-      any = true; const off = oy * W + ox;
+      // (مراجعة المحرك 2026-12-08) عارضة لاصگة بالحافة: الخانة اللي تطلع برّا الصورة بهاي الإزاحة بس تنترك (كانت الإزاحة كلها تنترك
+      // فترجع «ماكو تغيّر» والشيل يضيع)
+      if(x0 + nx * cs + ox <= 0 || y0 + ny * cs + oy <= 0 || x0 + ox >= W || y0 + oy >= H) continue;
+      const off = oy * W + ox;
       for(let j = 0; j < ny; j++) for(let i = 0; i < nx; i++){
+        const cx = x0 + i * cs + ox, cy = y0 + j * cs + oy; if(cx < 0 || cy < 0 || cx + cs > W || cy + cs > H) continue;
+        any = true; seen[j * nx + i] = 1;
         const k = j * nx + i; let sb = 0, sbb = 0, sab = 0, SB = 0, SBB = 0, SAB = 0, ca = 0, cbb = 0;
         for(let yy = 0; yy < cs; yy++){ const row = (y0 + j * cs + yy) * W + x0 + i * cs;
           for(let xx = 0; xx < cs; xx++){ const p = row + xx, q = p + off, a = ref.g[p], b = cur.g[q], A = ref.G[p], B = cur.G[q];
@@ -230,6 +234,8 @@ const DET = (() => {
       }
     }
     if(!any) return { st: new Array(C).fill('same'), regions: [], changed: 0, nx, ny };
+    // خانة طلعت برّا الصورة بكل الإزاحات: ما نگدر نحكم عليها، تنحسب «نفسها»
+    for(let k = 0; k < C; k++) if(!seen[k]){ best[k] = 1; tb[k] = tmin[k] = tmax[k] = tr[k]; cmb[k] = rm[k]; cab[k] = ra[k]; cbb2[k] = rb[k]; }
     // تعويض تغيّر التعريض التلقائي وتوازن الأبيض في كاميرات الموبايل: نقارن بعد إزالة التغيّر العام في المنطقة
     const med = arr => { const a = Array.from(arr).sort((p, q) => p - q); return a.length ? a[a.length >> 1] : 0; };
     // نقدّر التغيّر العام من الخلايا التي لم تتغيّر بنيتها فقط (تشابه عالٍ)، حتى لا يؤثر الشيل نفسه على التقدير
@@ -287,7 +293,7 @@ const DET = (() => {
   }
   // فحص سريع للحركة بين لقطتين (مربعات 16×16، مع تسامح ±2 بكسل وتجاهل تغيّر الإضاءة العام)
   // skip: مستطيلات (نسبة من الصورة) ما تنحسب حركتها: أماكن علّمها المستخدم «مو منتج» (شاشة إعلان، انعكاس، مروحة)، حتى ما تخلي العارضة كلها «تتحرك» للأبد
-  function motion(prev, cur, z, block = 16, thr = 14, skip){
+  function motion(prev, cur, z, block = 16, thr = 14, skip, out){
     const W = prev.w, H = prev.h, W1 = W + 1;
     let x0 = Math.max(2, Math.floor(z.x * W)), y0 = Math.max(2, Math.floor(z.y * H));
     let nx = Math.floor(Math.min(W - 2 - x0, Math.floor(z.w * W)) / block), ny = Math.floor(Math.min(H - 2 - y0, Math.floor(z.h * H)) / block);
@@ -306,6 +312,8 @@ const DET = (() => {
     }
     let c = 0, m = n;
     for(let k = 0; k < n; k++){
+      // out = كل الخانات المتحركة (حتى المستثناة)، حتى «تتحرك دائماً» يعرف إنها بعدها تتحرك
+      if(out && bestd[k] > thr) out.push({ x: (x0 + (k % nx) * block) / W, y: (y0 + Math.floor(k / nx) * block) / H, w: block / W, h: block / H });
       if(skip && skip.length){ const cx = (x0 + (k % nx) * block + block / 2) / W, cy = (y0 + Math.floor(k / nx) * block + block / 2) / H;
         if(skip.some(g => cx >= g.x && cx <= g.x + g.w && cy >= g.y && cy <= g.y + g.h)){ m--; continue; } }
       if(bestd[k] > thr) c++; }

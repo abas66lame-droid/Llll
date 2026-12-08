@@ -156,6 +156,7 @@ SCENARIOS = {
     # (مراجعة المحرك 2026-12-08) علبة مثلها ترجع لمكان سرقة قديمة (40 ث بالاختبار، نص ساعة عادي): الإنذار يبقى
     'restock': ('restock.y4m', [ZALL], 75, lambda ev: [s for _, k, s in ev if k == 'removal'] == ['incident'], MOCK_HAND),
     'clockback': ('adscreen.y4m', [dict(ZALL, ign=[{'x': .8, 'y': .17, 'w': .15, 'h': .2, 'n': 2}])], 32, lambda ev: [s for _, k, s in ev if k == 'removal'] == ['incident'], MOCK_HAND + "setTimeout(()=>{const o=Date.now.bind(Date);Date.now=()=>o()-3600e3;},3000);"),
+    'adscreen_unmarked': ('adscreen2.y4m', [ZALL], 72, lambda ev: [s for _, k, s in ev if k == 'removal'] == ['incident'] and not [1 for _, k, _ in ev if k in ('added', 'swap', 'weak', 'night')], MOCK_HAND),
     'adscreen_big': ('adscreen.y4m', [dict(ZALL, ign=[{'x': .8, 'y': .17, 'w': .15, 'h': .2, 'n': 2}, {'x': .05, 'y': .15, 'w': .9, 'h': .75, 'n': 2}])], 32, lambda ev: [s for _, k, s in ev if k == 'removal'] == ['incident'], MOCK_HAND),
     'adscreen_inbox': ('adscreen.y4m', [dict(ZALL, ign=[{'x': .8, 'y': .17, 'w': .15, 'h': .2, 'n': 2}, {'x': .34, 'y': .48, 'w': .06, 'h': .1, 'n': 2}])], 32, lambda ev: [s for _, k, s in ev if k == 'removal'] == ['incident'], MOCK_HAND),
     # ذاكرة الأغلاط: الانعكاس الأول ينعلّم «✗ ظل أو ضوء» (تلقائياً بالاختبار)، الثاني بنفس الشكل = «غير مؤكد» مو تنبيه، والشيل الحقيقي بعده ينبّه
