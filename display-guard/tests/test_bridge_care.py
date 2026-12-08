@@ -106,7 +106,7 @@ def ai_recover():
 
 def health():
     h = B.health()
-    assert set(h) >= {'cams', 'ok', 'down', 'drops', 'up_h', 'disk_gb', 'ai'} and h['cams'] == 0 and h['disk_gb'] is not None, h
+    assert set(h) >= {'cams', 'ok', 'down', 'drops', 'up_h', 'disk_gb', 'ai', 'tz'} and h['cams'] == 0 and h['disk_gb'] is not None, h
     print('✓ صحة النظام للتقرير اليومي')
 
 def autostart():

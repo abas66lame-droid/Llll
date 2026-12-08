@@ -1785,7 +1785,8 @@ async function healthLines(){
   return '\n\n🩺 صحة النظام:\n• الكاميرات الشغّالة هسة: ' + h.ok + ' من ' + h.cams + (h.down && h.down.length ? ' (طافية: ' + h.down.join('، ') + ')' : '') +
     '\n• انقطاعات البث من تشغيل البرنامج قبل ' + h.up_h + ' ساعة: ' + h.drops +
     (h.disk_gb != null ? '\n• القرص: باقي ' + h.disk_gb + ' جيجا' + (h.disk_gb < 8 ? ' ⚠️ (الأيام القديمة تنمسح وحدها، السرقات المؤكدة تبقى)' : '') : '') +
-    '\n• الذكاء المحلي: ' + ai;
+    '\n• الذكاء المحلي: ' + ai +
+    (h.tz != null && h.tz !== 3 ? '\n• ⚠️ ساعة الحاسبة مو على توقيت بغداد (UTC' + (h.tz >= 0 ? '+' : '') + h.tz + '): «بعد الدوام» ينحسب غلط. صلّحوها من إعدادات الوقت بويندوز.' : '');
 }
 setInterval(() => dailyReport(false), 60000);
 function notifyAll(text, img, evId){

@@ -720,7 +720,8 @@ def health():
     except OSError: free = None
     return {'cams': len(cams), 'ok': sum(1 for st in cams if st.get('ok')), 'down': [st.get('name') or st.get('id') for st in cams if not st.get('ok')][:9],
             'drops': sum(c.restarts for c in list(CAMS.values())), 'up_h': round((time.time() - T_START) / 3600, 1), 'disk_gb': free,
-            'ai': AUTO.get('state') or '', 'lag': LAG['n']}
+            'ai': AUTO.get('state') or '', 'lag': LAG['n'],
+            'tz': round(time.localtime().tm_gmtoff / 3600, 2)}   # توقيت الحاسبة: «بعد الدوام» ينحسب منه (بغداد = 3)
 def diag_text():
     L = ['تشخيص مِرصاد — %s — شغّال من %d دقيقة' % (time.strftime('%Y-%m-%d %H:%M:%S'), (time.time() - T_START) / 60), '']
     for c in list(CAMS.values()):

@@ -110,6 +110,7 @@ async def main():
             # (2026-12-08) التقرير اليومي بيه صحة النظام: كم كاميرا شغّالة، الانقطاعات، القرص، الذكاء المحلي
             hl = await fr(0).evaluate("healthLines()"); res['_health'] = hl
             res['daily_report_health'] = 'الكاميرات الشغّالة هسة: 2 من 2' in hl and 'القرص: باقي' in hl and 'الذكاء المحلي' in hl
+            res['report_warns_wrong_timezone'] = ('توقيت بغداد' in hl) == (time.localtime().tm_gmtoff != 10800)   # هالحاسبة على UTC = لازم يحذّر
             res['no_js_errors'] = not errs; res['_errs'] = errs[:3]
             await b.close()
     finally:
