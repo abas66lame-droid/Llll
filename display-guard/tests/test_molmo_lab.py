@@ -23,7 +23,7 @@ class Fake(BaseHTTPRequestHandler):
             self.wfile.write(b'{"status":"success"}\n'); ST['pulled'].append(req['model']); ST['tags'].append(req['model']); return
         if 'think' in req: return self.send({'error': 'model does not support thinking'}, 400)
         u = req['messages'][-1]; ims = [Image.open(io.BytesIO(base64.b64decode(i))) for i in u.get('images', [])]
-        ST['seen'].append({'model': req['model'], 'sizes': [i.size for i in ims], 'txt': u['content'][:60], 'sys': req['messages'][0]['role'] == 'system'})
+        ST['seen'].append({'model': req['model'], 'sizes': [i.size for i in ims], 'txt': u['content'][:60], 'sys': req['messages'][0]['role'] == 'system', 'np': (req.get('options') or {}).get('num_predict')})
         if 'white squares' in u['content']:
             g = ims[0].convert('L'); real = round(sum(1 for p in g.getdata() if p > 200) / 4900)
             return self.send({'message': {'content': json.dumps({'count': 3 if ST['blind'] else real})}})
@@ -86,6 +86,7 @@ async def main():
             await pg.fill('#q', 'شكد سماعة بيضة؟'); await pg.click('#ask')
             res['free_question'] = bool(await until(lambda: pg.evaluate("/4 سماعات/.test(document.getElementById('res').textContent)"), 20))
             res['think_dropped'] = all(x['model'] == MOLMO for x in ST['seen'])
+            res['answer_length_capped'] = bool(ST['seen']) and all(x['np'] for x in ST['seen'])   # «يعلّگ»: نموذج يكتب بلا نهاية
             ST['blind'] = True; await pg.click('#rt')
             res['blind_warning'] = bool(await until(lambda: pg.evaluate("/فشل بامتحان العيون/.test(document.getElementById('stt').textContent)"), 20))
             res['saved_results'] = len(json.load(open(os.path.join(d, 'molmo_lab', 'results.json'), encoding='utf-8'))) == 3

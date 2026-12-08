@@ -41,12 +41,12 @@ input{font:inherit;background:#081633;color:#fff;border:1px solid var(--ln);bord
 </div>
 <div class="card"><h2>٤) النتائج</h2><div class="big"><div><span class="mut">«كم علبة بالصورة؟»</span><b id="ac">—</b></div><div><span class="mut">«قبل/بعد: كم نقصت؟»</span><b id="ad">—</b></div></div>
  <p class="mut">بعد كل جواب اضغط الرقم الصحيح اللي إنت تعرفه، حتى نعرف Molmo2 صح كم مرة.</p><div id="res"></div></div>
-</main><div id="busy" hidden>⏳ Molmo2 دا يفكر… <span id="bs"></span></div><div id="toast"></div>
+</main><div id="busy" hidden><div style="text-align:center">⏳ Molmo2 دا يفكر… <span id="bs"></span><br><button class="b b2" id="stop" style="margin-top:12px">✖ إلغاء</button><p class="mut" id="slow" hidden>إذا طوّل أكثر من دقيقتين: الأغلب هالنسخة ما تشتغل زين على هالحاسبة.</p></div></div><div id="toast"></div>
 <script>
 const $=s=>document.querySelector(s),E=x=>String(x==null?'':x).replace(/[<>&"]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c]));
 let ST=null,CAM=localStorage.getItem('lab_cam')||'',BOX=null,DRAG=null,CAMS_H='';
 function toast(t){const e=$('#toast');e.textContent=t;e.style.display='block';clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',3500)}
-async function post(u,j){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(j||{})});let o={};try{o=await r.json()}catch(e){}if(!r.ok)throw new Error(o.error||('خطأ '+r.status));return o}
+let AB=null;async function post(u,j){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(j||{}),signal:AB?AB.signal:undefined});let o={};try{o=await r.json()}catch(e){}if(!r.ok)throw new Error(o.error||('خطأ '+r.status));return o}
 const tm=t=>new Date(t*1000).toLocaleTimeString('ar-IQ',{hour:'2-digit',minute:'2-digit'});
 function stLine(s){const l=s.lab,st=l.state;
  if(st==='ready')return l.eyes_ok?'<span class="good">✅ Molmo2 جاهز، ونجح بامتحان العيون</span> <span class="mut">('+E(l.eyes)+')</span>'
@@ -75,9 +75,10 @@ $('#cv').onpointerdown=e=>{$('#cv').setPointerCapture(e.pointerId);const p=pos(e
 $('#cv').onpointermove=e=>{if(!DRAG)return;const p=pos(e),o=DRAG.o;DRAG=[Math.min(o[0],p[0]),Math.min(o[1],p[1]),Math.abs(p[0]-o[0]),Math.abs(p[1]-o[1])];DRAG.o=o;draw()};
 $('#cv').onpointerup=()=>{if(DRAG&&DRAG[2]>0.02&&DRAG[3]>0.02){BOX=DRAG.slice(0,4);$('#clr').hidden=false}DRAG=null;draw()};
 addEventListener('resize',draw);
-async function run(mode,extra){const b=$('#busy');b.hidden=false;const t0=Date.now(),iv=setInterval(()=>$('#bs').textContent=Math.round((Date.now()-t0)/1000)+' ث',500);
+async function run(mode,extra){const b=$('#busy');b.hidden=false;AB=new AbortController();$('#slow').hidden=true;const t0=Date.now(),iv=setInterval(()=>{const k=Math.round((Date.now()-t0)/1000);$('#bs').textContent=k+' ث';$('#slow').hidden=k<120},500);
  try{const r=await post('/lab/ask',Object.assign({id:CAM,mode,box:BOX},extra||{}));if(mode==='before')toast('✓ تصوّرت «قبل». هسة طلّع العلب وسد الواجهة، واضغط «بعد»');else toast('✓ جاوب');snap()}
- catch(e){toast('❌ '+e.message)}finally{clearInterval(iv);b.hidden=true;load()}}
+ catch(e){toast(e.name==='AbortError'?'انلغى':'❌ '+e.message)}finally{AB=null;clearInterval(iv);b.hidden=true;load()}}
+$('#stop').onclick=()=>{if(AB)AB.abort()};
 $('#cnt').onclick=()=>run('count');$('#bef').onclick=()=>run('before');$('#aft').onclick=()=>run('diff');
 $('#ask').onclick=()=>{const q=$('#q').value.trim();if(!q)return toast('اكتب سؤالك أول');run('free',{q})};$('#q').onkeydown=e=>{if(e.key==='Enter')$('#ask').click()};
 $('#res').onclick=async e=>{const b=e.target.closest('[data-r]');if(!b)return;try{await post('/lab/truth',{rid:b.dataset.r,n:+b.dataset.n});load()}catch(x){toast('❌ '+x.message)}};

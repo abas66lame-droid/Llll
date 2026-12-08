@@ -601,7 +601,7 @@ def local_judge(body):
     if seq: txt += ('\nRead the strip as a time sequence. Answer concealed only if you see an item going into a pocket, bag or clothing; '
                     'for ordinary movement (holding, examining, putting back, walking) answer no_change.')
     schema = {'type': 'object', 'required': ['verdict', 'item', 'summary', 'confidence', 'risk'], 'properties': {'verdict': {'type': 'string', 'enum': LOCAL_VERDICTS}, 'item': {'type': 'string'}, 'summary': {'type': 'string'}, 'confidence': {'type': 'number'}, 'risk': {'type': 'string', 'enum': ['low', 'medium', 'high']}}}
-    req = {'model': model, 'stream': False, 'think': False, 'format': schema, 'options': {'temperature': 0},   # بدون «تفكير»: أسرع بكثير
+    req = {'model': model, 'stream': False, 'think': False, 'format': schema, 'options': {'temperature': 0, 'num_predict': 400},   # بدون «تفكير»: أسرع بكثير
            'messages': [{'role': 'system', 'content': LOCAL_SYSTEM}, {'role': 'user', 'content': txt, 'images': [im.get('data', '') for im in ims]}]}
     r = urllib.request.Request(ollama_url() + '/api/chat', data=json.dumps(req).encode(), headers={'Content-Type': 'application/json'})
     out = json.load(urllib.request.urlopen(r, timeout=180)); c = (out.get('message') or {}).get('content') or '{}'
@@ -837,7 +837,7 @@ def rule_ask(q, jpg):
     model, _ = local_model()
     if not model: return None
     schema = {'type': 'object', 'required': ['answer', 'confidence', 'reason'], 'properties': {'answer': {'type': 'string', 'enum': ['yes', 'no', 'unclear']}, 'confidence': {'type': 'number'}, 'reason': {'type': 'string'}}}
-    req = {'model': model, 'stream': False, 'think': False, 'format': schema, 'options': {'temperature': 0},
+    req = {'model': model, 'stream': False, 'think': False, 'format': schema, 'options': {'temperature': 0, 'num_predict': 200},
            'messages': [{'role': 'system', 'content': RULE_SYSTEM}, {'role': 'user', 'content': 'Question: ' + q, 'images': [base64.b64encode(jpg).decode()]}]}
     t0 = time.time(); r = urllib.request.Request(ollama_url() + '/api/chat', data=json.dumps(req).encode(), headers={'Content-Type': 'application/json'})
     out = json.load(urllib.request.urlopen(r, timeout=300)); c = (out.get('message') or {}).get('content') or '{}'
@@ -910,8 +910,8 @@ def eye_test(model):
         im = eye_img(n)
         if not im: return None, 'ffmpeg ما سوّى صورة الامتحان'
         try:
-            out = ollama_chat({'model': model, 'stream': False, 'think': False, 'options': {'temperature': 0}, 'format': {'type': 'object', 'required': ['count'], 'properties': {'count': {'type': 'integer'}}},
-                               'messages': [{'role': 'user', 'content': 'How many white squares are in this image? Reply ONLY with JSON {"count": integer}.', 'images': [base64.b64encode(im).decode()]}]}, timeout=300)
+            out = ollama_chat({'model': model, 'stream': False, 'think': False, 'options': {'temperature': 0, 'num_predict': 30}, 'format': {'type': 'object', 'required': ['count'], 'properties': {'count': {'type': 'integer'}}},
+                               'messages': [{'role': 'user', 'content': 'How many white squares are in this image? Reply ONLY with JSON {"count": integer}.', 'images': [base64.b64encode(im).decode()]}]}, timeout=180)
             m = re.search(r'-?\d+', (out.get('message') or {}).get('content') or ''); got.append(int(m.group(0)) if m else -1)
         except Exception as e: return False, str(e)[:160]
     return got == [2, 5], 'شاف %s والصحيح 2 و 5' % got
@@ -997,7 +997,7 @@ def shelf_ai_ask(fp, model=None):
     AI_BUSY['t'] = time.time()
     txt = 'Image 1: BEFORE (this spot before the showcase was opened). Image 2: AFTER (the same spot after it was closed).' + (' Image 3: the moment a hand was at the showcase.' if hand else ' There is no hand image, so in_hand = -1.')
     schema = {'type': 'object', 'required': ['missing', 'in_hand', 'unsure', 'confidence'], 'properties': {'missing': {'type': 'integer'}, 'in_hand': {'type': 'integer'}, 'unsure': {'type': 'boolean'}, 'confidence': {'type': 'number'}}}
-    req = {'model': model, 'stream': False, 'think': False, 'format': schema, 'options': {'temperature': 0},
+    req = {'model': model, 'stream': False, 'think': False, 'format': schema, 'options': {'temperature': 0, 'num_predict': 150},
            'messages': [{'role': 'system', 'content': SHELF_SYSTEM}, {'role': 'user', 'content': txt, 'images': [base64.b64encode(b).decode() for b in ims]}]}
     t0 = time.time(); out = ollama_chat(req); m = re.search(r'\{.*\}', (out.get('message') or {}).get('content') or '{}', re.S); v = json.loads(m.group(0)) if m else {}
     num = lambda k, lo, d: max(lo, min(9, int(v.get(k)))) if isinstance(v.get(k), (int, float)) else d

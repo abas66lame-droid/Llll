@@ -81,12 +81,12 @@ def cut(jpg, box, h=None):
     if not out: raise ValueError('ما گدرت أقص الصورة')
     return out
 
-def ask(images, text, system=None, schema=None):
+def ask(images, text, system=None, schema=None, most=150):
     msgs = ([{'role': 'system', 'content': system}] if system else []) + [{'role': 'user', 'content': text, 'images': [base64.b64encode(i).decode() for i in images]}]
-    req = {'model': MODEL, 'stream': False, 'think': False, 'options': {'temperature': 0}, 'messages': msgs}
+    req = {'model': MODEL, 'stream': False, 'think': False, 'options': {'temperature': 0, 'num_predict': most}, 'messages': msgs}   # «يعلّگ» (المستخدم 2026-12-07): نموذج يكتب بلا نهاية = حد للجواب
     if schema: req['format'] = schema
     t0 = time.time()
-    with ASK_LOCK: out = B.ollama_chat(req, timeout=300)
+    with ASK_LOCK: out = B.ollama_chat(req, timeout=150)
     return ((out.get('message') or {}).get('content') or '').strip(), round(time.time() - t0, 1)
 
 def results():
@@ -129,7 +129,7 @@ def run(j):
         return save_result(r | {'q': 'قبل/بعد: كم علبة نقصت؟', 'n': num(txt, 'missing'), 'raw': txt[:400], 'sec': sec}, [a, b])
     q = str(j.get('q') or '').strip()[:300]
     if not q: raise ValueError('اكتب سؤالك')
-    im = cut(jpg, box); txt, sec = ask([im], q + '\nAnswer in Arabic if you can, short.')
+    im = cut(jpg, box); txt, sec = ask([im], q + '\nAnswer in Arabic if you can, short.', most=500)
     return save_result(r | {'q': q, 'n': None, 'raw': txt[:1500], 'sec': sec}, [im])
 
 def truth(j):
