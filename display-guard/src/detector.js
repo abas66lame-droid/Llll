@@ -97,6 +97,20 @@ const DET = (() => {
     const N = 6, cs = new Float32Array(N * N), cn = new Float32Array(N * N);
     for(let y = 0; y < F.h; y += 3) for(let x = 0; x < F.w; x += 3){ const k = Math.min(N - 1, (y * N / F.h) | 0) * N + Math.min(N - 1, (x * N / F.w) | 0); cs[k] += F.G[y * F.w + x]; cn[k]++; }
     return { mu: s / n, tex: t / n, cells: Array.from(cs, (v, i) => v / Math.max(1, cn[i])) }; }
+  // (مراجعة 2026-12-08) تغيّر الإضاءة كله (انطفت أضوية المحل والكاميرا تحولت للرؤية الليلية، أو بالعكس): الصورة كلها أظلم/أضوى أو
+  // راح لونها، بس الحواف (رفوف، علب، خطوط) بنفس مكانها. نقيس: نسبة الإضاءة واللون للصورة كلها + تشابه الحواف (NCC) بالصورة وبالعارضة.
+  // عارضة انفرغت كلها ما تغيّر إضاءة الصورة كلها ولا لونها، فما تنحسب إضاءة.
+  function lightChange(ref, cur, z){
+    const W = ref.w, H = ref.h; let a = 0, b = 0, ca = 0, cb = 0, n = 0;
+    for(let i = 0; i < W * H; i += 5){ a += ref.g[i]; b += cur.g[i]; ca += Math.abs(ref.ca[i]) + Math.abs(ref.cb[i]); cb += Math.abs(cur.ca[i]) + Math.abs(cur.cb[i]); n++; }
+    const ncc = (x0, y0, x1, y1, st) => { let sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0, m = 0;
+      for(let y = Math.max(1, y0); y < Math.min(H - 1, y1); y += st) for(let x = Math.max(1, x0); x < Math.min(W - 1, x1); x += st){ const p = y * W + x, A = ref.G[p], B = cur.G[p];
+        sa += A; sb += B; saa += A * A; sbb += B * B; sab += A * B; m++; }
+      if(m < 20) return 0; const va = saa - sa * sa / m, vb = sbb - sb * sb / m; return va > 1e-6 && vb > 1e-6 ? (sab - sa * sb / m) / Math.sqrt(va * vb) : 0; };
+    const zx0 = Math.round(z.x * W), zy0 = Math.round(z.y * H), zx1 = Math.round((z.x + z.w) * W), zy1 = Math.round((z.y + z.h) * H);
+    return { ratio: b / Math.max(1e-6, a), chroma: cb / Math.max(1e-6, ca), sf: ncc(0, 0, W, H, 4), sz: ncc(zx0, zy0, zx1, zy1, 2) };
+  }
+  function isLighting(L){ return !!L && (L.ratio < 0.7 || L.ratio > 1.43 || L.chroma < 0.45) && L.sf >= 0.5 && L.sz >= 0.45; }
   // العدسة المغطاة: الملمس صار متساوياً تقريباً في كل الخانات (ضجيج الحساس فقط) وأقل بوضوح من المرجع.
   // شيل قطعة يغيّر خانة أو اثنتين فيبقى التفاوت بين الخانات كبيراً
   function coverLike(base, cur){ if(!base || !base.cells || !cur || !cur.cells) return false;
@@ -410,7 +424,7 @@ const DET = (() => {
     return [...M.cols.map(i => f[i]), d, ...pcaProj(M.pcaA, ea), ...pcaProj(M.pcaB, df)]; }
   function visProb(M, f, eb, ea){ return treeProb(M, visFeats(M, f, eb, ea)); }
   function treeProb(M, x){ let s = M.base; for(const t of M.trees){ let i = 0; while(!t[i][4]){ const v = x[t[i][0]]; i = (v !== v ? t[i][6] : v <= t[i][1]) ? t[i][2] : t[i][3]; } s += t[i][5]; } return 1 / (1 + Math.exp(-s)); }
-  return { coverLike, poseNorm, poseWindowFeats, treeProb, visFeats, visProb, regionFeats, frameFromCanvas, build, clone, estimateShift, estimateAffine, health, itemSig, sigSim, ringHist, histSim, recess, compareZone, motion, rebase, overlap, coarseSim, resize, alignThumb, mapZone };
+  return { lightChange, isLighting, coverLike, poseNorm, poseWindowFeats, treeProb, visFeats, visProb, regionFeats, frameFromCanvas, build, clone, estimateShift, estimateAffine, health, itemSig, sigSim, ringHist, histSim, recess, compareZone, motion, rebase, overlap, coarseSim, resize, alignThumb, mapZone };
 })();
 /* DETECTOR_END */
 if(typeof module !== 'undefined') module.exports = DET;

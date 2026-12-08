@@ -517,5 +517,30 @@ def review8():
     seq += [gl(nored, 0) for _ in range(200)]
     write_y4m('repeatfalse.y4m', seq)
 
+def daynight():
+    """(مراجعة 2026-12-08) وكت السكر تنطفي أضوية المحل والكاميرا (هيكفيجن) تتحول وحدها للرؤية الليلية: الصورة تظلم ثانية وبعدين ترجع
+    أبيض وأسود بتباين ثاني ووسط أضوى (ضوء الأشعة) ونويز أكثر. الصبح بالعكس. المنتجات نفسها بمكانها.
+    lightsoff: يُفترض لا شيل ولا «عبث» (ماكو شي انشال، بس الإضاءة)؛ irsteal: بعد التحول بالليل تنشال علبة — يُفترض تنبيه.
+    lightson: الصبح من الأشعة للألوان — يُفترض لا شيل ولا عبث."""
+    rng = np.random.default_rng(141)
+    items = [('phone', 180, 240), ('box', 330, 250), ('book', 480, 250)]
+    yy, xx = np.mgrid[0:SH, 0:SW].astype(np.float32)
+    glow = 0.75 + 0.45 * np.exp(-(((xx - SW / 2) / 260) ** 2 + ((yy - SH / 2) / 210) ** 2))   # ضوء الأشعة أقوى بالوسط
+    def ir(it):
+        g = np.asarray(hand_scene(it).convert('L')).astype(np.float32)
+        g = (g - 128) * 0.65 + 118   # تباين أقل
+        g = np.clip(g * glow + rng.normal(0, 7, g.shape), 0, 255).astype(np.uint8)
+        return Image.fromarray(np.stack([g, g, g], 2))
+    day = lambda it, gain=1.0: noisy(rng, hand_scene(it), 4, gain)
+    off = [day(items, gn) for gn in (0.7, 0.4, 0.2)] + [day(items, 0.06) for _ in range(3)]   # الضوء ينطفي، ثانية ظلام قبل ما تشتغل الأشعة
+    write_y4m('lightsoff.y4m', [day(items) for _ in range(24)] + off + [ir(items) for _ in range(170)])
+    write_y4m('irsteal.y4m', [day(items) for _ in range(24)] + off + [ir(items) for _ in range(60)] + [ir(items[:1] + items[2:]) for _ in range(110)])
+    on = [day(items, 0.06) for _ in range(2)] + [day(items, gn) for gn in (0.4, 0.8)]   # الأشعة تنطفي والضوء يشتغل
+    write_y4m('lightson.y4m', [ir(items) for _ in range(24)] + on + [day(items) for _ in range(170)])
+    # ضابط عكسي: العارضة كلها تنفرغ بالليل (نفس الإضاءة) — يُفترض تنبيه فوري، مو «إضاءة»
+    write_y4m('nightempty.y4m', [day(items) for _ in range(24)] + [day([]) for _ in range(170)])
+    write_y4m('irempty.y4m', [ir(items) for _ in range(24)] + [ir([]) for _ in range(170)])
+
+
 if __name__ == '__main__':
-    live(); gum(); user(); focus(); steal(); tamper(); relocate(); stock(); conceal(); hands(); carry(); field7(); review8()
+    live(); gum(); user(); focus(); steal(); tamper(); relocate(); stock(); conceal(); hands(); carry(); field7(); review8(); daynight()

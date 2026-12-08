@@ -48,6 +48,7 @@ MOCK_HAND = r"""(()=>{MP.state='ready';MP.obj={detect:()=>({detections:[]})};
   if(n<4)return {landmarks:[]};const cx=sx/n/W,cy=sy/n/H;return {landmarks:[[[-.05,-.05],[.05,-.05],[.05,.05],[-.05,.05],[0,0]].map(([a,b])=>({x:cx+a,y:cy+b}))]};}};})();"""
 
 # لا حالة نقص مفتوحة أو منبَّه عليها (النقل أو التدوير ليس شيلاً)
+NIGHT = {'test': False, 'night': True, 'open': '00:00', 'close': '00:01'}
 NO_ALARM = lambda ev: not [1 for _, k, st in ev if k in ('removal', 'night') and st in ('pending', 'incident')]
 
 # لا حدث إطلاقاً على القطع (لا شيل ولا إضافة ولا نقل)
@@ -168,6 +169,13 @@ SCENARIOS = {
     'personstart_take': ('persontake.y4m', [], 67, lambda ev: len([1 for _, k, s in ev if k == 'removal' and s in ('pending', 'incident')]) == 1, MOCK_PERSON),
     # (طلب ميداني) العارضة عليها ناس دائماً: قطعة بعيدة عن الشخص تختفي وهو ما زال واقفاً يتحرك — يُفترض شيل واحد؛ وبلا اختفاء لا حدث
     'crowdtake': ('crowdtake.y4m', [], 40, lambda ev: len([1 for _, k, s in ev if k == 'removal' and s in ('pending', 'incident')]) == 1 and len(ev) == 1, MOCK_PERSON),
+    # (مراجعة 2026-12-08) وكت السكر الضوء ينطفي والكاميرا تتحول للرؤية الليلية (أبيض وأسود)، والصبح بالعكس: بالليل التنبيه فوري، فلازم
+    # التحوّل نفسه ما يطلع شيل ولا «عبث»، والشيل الحقيقي بعد التحوّل يطلع. NIGHT = ليل طول اليوم (بلا وضع الاختبار)
+    'lightsoff': ('lightsoff.y4m', [ZALL], 45, lambda ev: NO_ALARM(ev) and not [1 for _, k, s in ev if k == 'tamper' and s == 'incident'], None, dict(NIGHT, ai=False)),
+    'irsteal': ('irsteal.y4m', [ZALL], 45, lambda ev: [s for _, k, s in ev if k in ('removal', 'night') and s == 'incident'] == ['incident'], None, dict(NIGHT, ai=False)),
+    'nightempty': ('nightempty.y4m', [ZALL], 40, lambda ev: [s for _, k, s in ev if k == 'night'][:1] == ['incident'], None, dict(NIGHT, ai=False)),
+    'irempty': ('irempty.y4m', [ZALL], 40, lambda ev: [s for _, k, s in ev if k == 'night'][:1] == ['incident'], None, dict(NIGHT, ai=False)),
+    'lightson': ('lightson.y4m', [ZALL], 45, lambda ev: NO_ALARM(ev) and not [1 for _, k, s in ev if k == 'tamper' and s == 'incident'], None, {'ai': False}),
     'crowdstill': ('crowdstill.y4m', [], 40, NO_EVENT, MOCK_PERSON),
 }
 

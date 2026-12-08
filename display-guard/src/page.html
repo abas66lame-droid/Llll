@@ -674,7 +674,11 @@ const ENG = {
         if(++zs.big < 3){ S.diag[z.id] = { state: 'confirm', changed: r.changed, r }; continue; }
         if(!r.regions.some(g => g.type === 'rem' || g.type === 'add')){
           const full = { x: z.x, y: z.y, w: z.w, h: z.h };
-          if(night) this.newRemoval(z, full, c, true); else this.newInfo(z, full, 'major', c);
+          // بالليل: إذا الصورة كلها تغيّرت إضاءتها (انطفت الأضوية، الرؤية الليلية) والحواف نفسها = مو شيل، معلومة بس
+          const L = night ? DET.lightChange(this.base, F, z) : null, lit = DET.isLighting(L);
+          if(L) DBG_CUR = { type: 'light', r: +L.ratio.toFixed(2), c: +L.chroma.toFixed(2), sf: +L.sf.toFixed(2), sz: +L.sz.toFixed(2) };
+          if(night && !lit) this.newRemoval(z, full, c, true); else this.newInfo(z, full, 'major', c, lit ? 'تغيّرت إضاءة المحل (انطفت الأضوية أو اشتغلت الرؤية الليلية)' : '');
+          DBG_CUR = null;
           zs.big = 0; this.rebase(z, F, c); continue;
         }
       }
