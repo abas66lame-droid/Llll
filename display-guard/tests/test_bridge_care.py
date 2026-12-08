@@ -2,7 +2,8 @@
 - «نسخة مرصاد» تنمسح أيامها القديمة (أو إذا القرص امتلى) والسرقات المؤكدة تنحفظ بمجلد «مؤكدة».
 - cameras.json و store.json: كتابة آمنة مع نسخة احتياطية، والملف التالف ما يوگف البرنامج.
 - حفظ store الفاشل يرجع يحاول بدل ما يضيع.
-- الذكاء المحلي: بعد ما يجهز يبقى يراقب، وإذا Ollama طفى يرجّعه؛ و«أعد المحاولة» تشغّله إذا وقف."""
+- الذكاء المحلي: بعد ما يجهز يبقى يراقب، وإذا Ollama طفى يرجّعه؛ و«أعد المحاولة» تشغّله إذا وقف.
+- مواقع غريبة يفتحها المتصفح ما تگدر تسكّت إنذار الجدار ولا تاخذ تعليمات العدّاد، ورقم غريب أو طول سالب ما يعلّگ البرنامج."""
 import sys, os, json, time, tempfile, threading
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'bridge'))
 import mirsad_bridge as B
@@ -158,5 +159,42 @@ def one_copy():
     finally: p2.kill(); p2.wait()
     print('✓ نسخة ثانية من مِرصاد تطلع وحدها والأولى تبقى شغّالة، والمنفذ المحجوز شوية ينتظره')
 
+def foreign_sites():
+    """(مراجعة 2026-12-08) GET اللي يغيّر شي لازم من صفحات مِرصاد: صورة <img> من موقع ثاني كانت ترسل نبضة «أخضر» برقم كبير وتسكّت الجدار."""
+    import subprocess, socket as so, urllib.request, urllib.error, http.client
+    s = so.socket(); s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]; s.close()
+    d = tempfile.mkdtemp(); cfg = os.path.join(d, 'cameras.json'); vid = os.path.join(d, 'x.y4m'); open(vid, 'wb').close()
+    json.dump({'cameras': [{'id': 'c0', 'name': 'ك', 'file': vid}], 'port': port, 'wall': ['c0']}, open(cfg, 'w'))
+    br = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'bridge', 'mirsad_bridge.py')
+    p = subprocess.Popen([sys.executable, br, cfg], cwd=d, env=dict(os.environ, MIRSAD_AUTO_AI=''), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    U = 'http://127.0.0.1:%d' % port
+    def get(path, **h):
+        try:
+            r = urllib.request.urlopen(urllib.request.Request(U + path, headers=h), timeout=10); return r.status, r.read()
+        except urllib.error.HTTPError as e: return e.code, b''
+    try:
+        for _ in range(50):
+            if B.running_already(port): break
+            time.sleep(0.2)
+        ms = int(time.time() * 1000)
+        assert get('/hb?cam=c0&st=green&seq=99999999999999', **{'Sec-Fetch-Site': 'cross-site'})[0] == 403   # <img> من موقع غريب
+        assert get('/hb?cam=c0&st=green&seq=%d' % ms, Origin='https://evil.example')[0] == 403
+        assert get('/hb?wall=1', **{'Sec-Fetch-Site': 'cross-site'})[0] == 403   # ما يرجّع جدار وقّفه المستخدم
+        assert get('/cases?teach=1', **{'Sec-Fetch-Site': 'cross-site'})[0] == 403
+        assert get('/discover', **{'Sec-Fetch-Site': 'cross-site'})[0] == 403 and get('/thumb?ch=1', **{'Sec-Fetch-Site': 'cross-site'})[0] == 403
+        st, b = get('/hb?cam=c0&st=red&seq=%d' % ms, Origin='http://kabc.localhost:%d' % port); assert st == 200 and json.loads(b)['ok'], b   # البلاطة نفسها
+        st, b = get('/hb?cam=c0&st=green&seq=%d' % (ms + 3600000), **{'Sec-Fetch-Site': 'same-origin'}); assert st == 200 and not json.loads(b)['ok'], b   # نبضة «من المستقبل»
+        st, b = get('/hb?cam=c0&st=red&seq=%d' % (ms + 1000)); assert st == 200 and json.loads(b)['ok'], 'real heartbeat after a future one was refused'
+        assert get('/cases?teach=1', **{'Sec-Fetch-Site': 'same-origin'})[0] == 200 and get('/cases?days=%C2%B2')[0] == 200   # «²» رقم بس int ما يقبله
+        assert get('/hb?cam=c0&st=red&inc=%C2%B2&seq=%C2%B2')[0] == 200
+        c = http.client.HTTPConnection('127.0.0.1', port, timeout=10); c.putrequest('POST', '/hb'); c.putheader('Content-Length', '-1'); c.endheaders()
+        assert c.getresponse().status == 413; c.close()
+        for path in ('/store', '/scale/set', '/count/shelf_n'):   # جسم مو كائن («[]») = 400، مو طلب يطيح بلا جواب
+            try: st = urllib.request.urlopen(urllib.request.Request(U + path, b'[]', {'Content-Type': 'application/json'}, method='POST'), timeout=10).status
+            except urllib.error.HTTPError as e: st = e.code
+            assert st in (400, 503), (path, st)
+    finally: p.kill(); p.wait()
+    print('✓ مواقع غريبة ما تگدر تسكّت الجدار ولا تاخذ تعليمات العدّاد ولا تشغّل فحص الشبكة، والأرقام الغريبة والطول السالب ما تعلّگ البرنامج')
+
 if __name__ == '__main__':
-    archive(); safe_json(); ai_recover(); health(); autostart(); one_copy(); print('كل فحوص صيانة الجسر نجحت')
+    foreign_sites(); archive(); safe_json(); ai_recover(); health(); autostart(); one_copy(); print('كل فحوص صيانة الجسر نجحت')

@@ -1922,13 +1922,16 @@ class H(BaseHTTPRequestHandler):
         o = self.headers.get('Origin', '')
         if o and not LOCAL_ORIGIN.fullmatch(o):   # لا تقبل حفظ الإعدادات من مواقع أخرى (عناوين الكاميرات k….localhost هي نفس الحاسبة)
             self.head(403, 'text/plain'); return
+        cl = (self.headers.get('Content-Length') or '0').strip()
+        if not cl.isdecimal() or int(cl) > 260 * 2 ** 20:   # (مراجعة 2026-12-08) طول سالب = يقرا لحد ما ينقطع الاتصال (خيط معلّك)، وجسم ضخم يملّي الذاكرة
+            self.head(413, 'text/plain'); return
         route = urllib.parse.urlsplit(self.path).path.strip('/')
         if route == 'vid/judge':   # نموذج الفيديو المدرَّب: 8 لقطات خام من الصفحة -> احتمال السرقة
             raw = self.rfile.read(int(self.headers.get('Content-Length', 0) or 0))
             if not vid_load(): return self.jsend({'ok': False, 'error': VID['err']})
             try:
                 p = float(vid_judge(raw)); q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query); cam = (q.get('cam') or [''])[0]
-                num = lambda k: int((q.get(k) or ['0'])[0]) if (q.get(k) or ['0'])[0].isdigit() else 0
+                num = lambda k: int((q.get(k) or ['0'])[0][:9]) if (q.get(k) or ['0'])[0][:9].isdecimal() else 0
                 return self.jsend({'ok': True, 'p': round(p, 4), 'id': vid_log(cam, p, min(120, num('w')), 1 if num('cut') else 0)})
             except Exception as e: return self.jsend({'ok': False, 'error': str(e)[:120]})
         if route == 'g2r/set':   # تشغيل/إطفاء العرض بلا إعادة ترميز
@@ -1943,6 +1946,7 @@ class H(BaseHTTPRequestHandler):
             if n > 16 * 1024 or not self.local_host(): self.rfile.read(n); return self.plain(403)
             try: j = json.loads(self.rfile.read(n).decode('utf-8') or '{}')
             except Exception: return self.plain(400)
+            if not isinstance(j, dict): return self.plain(400)   # (مراجعة 2026-12-08) جسم «[]» كان يطيّح الطلب
             if not SCALES: return self.plain(503, {'error': 'الميزان ما اشتغل'})
             try: return self.plain(200, {'ok': True, 'r': SCALES.set(j) if route == 'scale/set' else SCALES.fix(j)})
             except (ValueError, TypeError) as e: return self.plain(400, {'error': str(e)})
@@ -1951,6 +1955,7 @@ class H(BaseHTTPRequestHandler):
             if n > 64 * 1024 or not self.local_host(): self.rfile.read(n); return self.plain(403)
             try: j = json.loads(self.rfile.read(n).decode('utf-8') or '{}')
             except Exception: return self.plain(400)
+            if not isinstance(j, dict): return self.plain(400)   # (مراجعة 2026-12-08) جسم «[]» كان يطيّح الطلب
             if not COUNTER: return self.plain(503, {'error': 'العدّاد ما اشتغل'})
             try:
                 C, r = COUNTER, route[6:]
@@ -1977,6 +1982,7 @@ class H(BaseHTTPRequestHandler):
             if n > 64 * 1024 or not self.local_host(): self.rfile.read(n); return self.plain(403)
             try: j = json.loads(self.rfile.read(n).decode('utf-8'))
             except Exception: return self.plain(400)
+            if not isinstance(j, dict): return self.plain(400)   # (مراجعة 2026-12-08) جسم «[]» كان يطيّح الطلب
             if route == 'rules/try':   # «جرّب هسة»: السؤال على لقطة الكاميرا الحالية، بدون حفظ ولا تنبيه (بيئة التجربة قبل الاعتماد)
                 c = CAMS.get(str(j.get('cam') or '')); q = ar_clean(j.get('q'), 300)
                 if not c or not c.frame or not q: return self.jsend({'ok': False, 'error': 'الكاميرا ما بيها صورة هسة' if q else 'اكتب السؤال'})
@@ -2074,7 +2080,7 @@ class H(BaseHTTPRequestHandler):
             if not CLIP_ID.fullmatch(cid): return self.jsend({'ok': False})
             try: box = [float(v) for v in (q.get('box') or [''])[0].split(',')]; box = box if len(box) == 4 else None
             except Exception: box = None
-            num = lambda k, d: int((q.get(k) or [str(d)])[0]) if (q.get(k) or [str(d)])[0].isdigit() else d
+            num = lambda k, d: int((q.get(k) or [str(d)])[0][:9]) if (q.get(k) or [str(d)])[0][:9].isdecimal() else d
             old = [r['_fp'] for r in cases_scan() if r['id'] == cid]
             f = clip_job(cid, body, num('fps', 10), box, num('cut', 0), os.path.basename(os.path.dirname(old[0])) if old else None)
             return self.jsend({'ok': bool(f), 'kb': round(os.path.getsize(f) / 1024) if f else 0, 'url': '/clip/%s.mp4' % cid})
@@ -2115,6 +2121,7 @@ class H(BaseHTTPRequestHandler):
             if n > 40 * 1024 * 1024 or not self.local_host(): self.rfile.read(n); return self.plain(403)
             try: j = json.loads(self.rfile.read(n).decode('utf-8'))
             except Exception: return self.plain(400)
+            if not isinstance(j, dict): return self.plain(400)   # (مراجعة 2026-12-08) جسم «[]» كان يطيّح الطلب
             if isinstance(j.get('seed'), dict): return self.plain(200, {'ok': store_seed(j['seed']), 'v': STORE['v']})
             return self.plain(200, {'ok': True, 'v': store_put(str(j.get('src') or '')[:40], j.get('set') if isinstance(j.get('set'), dict) else {})})
         if route == 'pick':   # اختيار كاميرات الجدار: ينحفظ ويشتغل فوراً (المختارة فقط تسحب بث)
@@ -2173,7 +2180,7 @@ class H(BaseHTTPRequestHandler):
         k = nvr_key(cfg['nvr']['host'], cfg['nvr']['http_port']); cfg.setdefault('nvrs', {})[k] = cfg['nvr']
         keep = [c for c in old.get('cameras', []) if c.get('nvr') != k]   # كاميرات الأجهزة الثانية تبقى مثل ما هي
         base = dict(cfg, cameras=old.get('cameras', []))
-        cams = [{'id': cam_id(base, k, int(ch)), 'name': nm.strip() or 'كاميرا %d' % int(ch), 'channel': int(ch), 'nvr': k} for nm, ch in zip(q.get('name', []), q.get('ch', [])) if ch.strip().isdigit()]
+        cams = [{'id': cam_id(base, k, int(ch)), 'name': nm.strip() or 'كاميرا %d' % int(ch), 'channel': int(ch), 'nvr': k} for nm, ch in zip(q.get('name', []), q.get('ch', [])) if ch.strip().isdecimal() and len(ch.strip()) < 5]
         cfg['cameras'] = keep + cams
         was, had = set(wall_ids(old)), {c['id'] for c in old.get('cameras', [])}
         cfg['wall'] = [c['id'] for c in cfg['cameras'] if c['id'] in was or c['id'] not in had]
@@ -2264,6 +2271,12 @@ class H(BaseHTTPRequestHandler):
         o = self.headers.get('Origin', '')
         return bool(LOCAL_HOST.fullmatch((self.headers.get('Host') or '').lower())) and (not o or bool(LOCAL_ORIGIN.fullmatch(o)))
 
+    def own_page(self):   # (مراجعة 2026-12-08) طلب GET يغيّر شي: لازم من صفحات مِرصاد نفسها. local_host() ما يكفي لأن <img> من موقع غريب
+        # ما يرسل Origin، بس المتصفح يگول Sec-Fetch-Site: cross-site (برامج بايثون والفحوص ما ترسله = مسموح)
+        o = self.headers.get('Origin', '')
+        if o: return bool(LOCAL_ORIGIN.fullmatch(o))
+        return (self.headers.get('Sec-Fetch-Site') or 'none') in ('none', 'same-origin', 'same-site')
+
     def plain(self, code, obj=None):   # رد بلا ترويسات CORS: يقراه نفس العنوان فقط (التخزين المشترك بيه رموز تليكرام والجلسة)
         body = json.dumps(obj, ensure_ascii=False).encode() if obj is not None else b''
         self.send_response(code); self.send_header('Content-Type', 'application/json; charset=utf-8'); self.send_header('Content-Length', str(len(body)))
@@ -2312,16 +2325,20 @@ class H(BaseHTTPRequestHandler):
             return self.plain(404)
         if path == 'store/wait':   # انتظار طويل: يرجع فوراً أول ما إطار ثاني يغيّر شي
             if not self.local_host(): return self.plain(403)
-            v = (qs.get('v') or ['0'])[0]; v = int(v) if v.isdigit() else 0; src = (qs.get('src') or [''])[0][:40]
+            v = (qs.get('v') or ['0'])[0]; v = int(v[:16]) if v[:16].isdecimal() else 0; src = (qs.get('src') or [''])[0][:40]
             with STORE_CV:
                 STORE_CV.wait_for(lambda: STORE['v'] > v, timeout=25)
                 return self.plain(200, {'v': STORE['v'], 'ch': store_changes(v, src)})
+        if path in ('hb', 'discover', 'thumb') or (path == 'cases' and (qs.get('teach') or [''])[0] == '1'):
+            # (مراجعة 2026-12-08) أي موقع يفتحه المتصفح كان يگدر يرسل نبضة «أخضر» برقم كبير ويسكّت إنذار الجدار لحد ما البرنامج ينعاد،
+            # أو ياخذ تعليمات صفحة العدّاد قبل الجدار، أو يشغّل فحص الشبكة ويدخل على المسجّل بلا توقف
+            if not self.own_page(): return self.plain(403)
         if path == 'hb' and qs.get('wall'):   # نبضة جدار الكاميرات: طول ما هو مفتوح الحارس مرتاح
             WALLHB['t'] = time.time(); WALLHB['stop'] = False; return self.jsend({'ok': True})
         if path == 'hb':   # نبضة كاميرا (الإيقاف بطلب POST من نفس الحاسبة بس)
-            n = lambda k: int(((qs.get(k) or ['0'])[0] or '0')[:4]) if ((qs.get(k) or ['0'])[0] or '0').isdigit() else 0
+            n = lambda k: int(((qs.get(k) or ['0'])[0] or '0')[:4]) if ((qs.get(k) or ['0'])[0] or '0')[:4].isdecimal() else 0
             sq = (qs.get('seq') or ['0'])[0]
-            return self.jsend({'ok': hb((qs.get('cam') or [''])[0], st=(qs.get('st') or [''])[0], inc=n('inc'), pend=n('pend'), seq=int(sq) if sq.isdigit() else 0, nag=n('nag'))})
+            return self.jsend({'ok': hb((qs.get('cam') or [''])[0], st=(qs.get('st') or [''])[0], inc=n('inc'), pend=n('pend'), seq=int(sq[:16]) if sq[:16].isdecimal() else 0, nag=n('nag'))})
         if path == 'discover':
             d = discover()
             if not d: d = scan_subnet()   # خطة ب
@@ -2389,7 +2406,7 @@ class H(BaseHTTPRequestHandler):
             m, tags = local_model(); g = gpu_info()
             return self.jsend({'ok': bool(m), 'model': m or '', 'installed': tags[:20], 'ollama': ollama_up(), 'gpu': g, 'suggest': pick_model(g['vram_gb']), 'pull': PULL, 'inst': INST, 'win': os.name == 'nt', 'auto': AUTO['state'], 'auto_on': AUTO['on'], 'err': AUTO['err']})
         if path == 'cases':   # كل حالات كل الكاميرات (من النسخة المحلية): للجدار والتقرير اليومي
-            days = max(1, min(31, int((qs.get('days') or ['1'])[0] or 1) if (qs.get('days') or ['1'])[0].isdigit() else 1))
+            days = max(1, min(31, int((qs.get('days') or ['1'])[0][:4] or 1) if (qs.get('days') or ['1'])[0][:4].isdecimal() else 1))
             rows = cases_scan(); teach = []
             if (qs.get('teach') or [''])[0] == '1':   # الجدار ياخذ تعليمات صفحة العدّاد ويوصلها للكاميرات
                 with TEACH_LOCK: teach = [x for x in TEACH_Q if time.time() - x['t'] < 86400]; TEACH_Q.clear()
@@ -2617,6 +2634,7 @@ def store_saver():
             with STORE_CV: STORE['dirty'] = True
 def hb(cam, stop=False, st=None, inc=0, pend=0, seq=0, nag=0):
     if cam not in CAMS: return False
+    if seq > (time.time() + 60) * 1000: return False   # (مراجعة 2026-12-08) نبضة «من المستقبل» كانت تخلّي كل النبضات الحقيقية «قديمة»
     old = ALERT.get(cam)   # نبضة قديمة توصل متأخرة ما تمسح لون أحدث منها
     if st in ('green', 'yellow', 'red') and not stop and not (seq and old and old.get('seq', 0) > seq): ALERT[cam] = {'st': st, 'inc': inc, 'pend': pend, 't': time.time(), 'seq': seq, 'nag': 1 if nag else 0}
     if stop: ALERT.pop(cam, None)
