@@ -84,9 +84,12 @@ try:
     it = lambda: next((x for x in get('/count/state.json')['shelf']['items'] if x['id'] == 'c99' and x.get('ai')), None)
     x = until(it, 30); res['new_cases_use_new_model'] = bool(x) and x['ai']['model'] == 'local:' + MOLMO and x['ai']['n'] == 2
     post('/count/trial', {'undo': 1}); res['undo_back_to_current'] = not trial().get('using') and not os.path.exists(os.path.join(d, 'count', 'shelf_model.json'))
-    ST['mode'] = 'worse'; post('/count/trial', {})
-    res['worse_rejected_and_deleted'] = bool(until(lambda: trial().get('state') == 'lost', 90)) and ST['deleted'].count(MOLMO) == 2 and not trial().get('using') and trial().get('new') == [0, 10]
-    res['_lost'] = trial().get('msg')
+    ST['mode'] = 'worse'; t0 = trial().get('t'); post('/count/trial', {})   # «رجّع للحالي» خلّاها lost، فننتظر نتيجة جديدة
+    res['worse_rejected_and_deleted'] = bool(until(lambda: trial().get('state') == 'lost' and trial().get('t') != t0, 90)) and ST['deleted'].count(MOLMO) == 2 and not trial().get('using') and trial().get('new') == [0, 10]
+    res['_lost'] = [trial().get('msg'), trial().get('state'), ST['deleted'], ST['tags'], trial().get('new')]
+    # (مراجعة 2026-12-08) نموذج إنت منزّله من قبل: التجربة الفاشلة ما تمسحه (كانت تمسح أي نموذج تجرّبه)
+    ST['tags'].append(MOLMO); t0 = trial().get('t'); post('/count/trial', {})
+    res['user_model_never_deleted'] = bool(until(lambda: trial().get('state') == 'lost' and trial().get('t') != t0, 90)) and ST['deleted'].count(MOLMO) == 2 and MOLMO in ST['tags']
     page = open(os.path.join(d, 'count.html'), encoding='utf-8').read(); res['page_has_trial_line'] = 'function trialLine' in page and "/count/trial" in page
 finally:
     br.terminate(); br.wait(5); shutil.rmtree(d, ignore_errors=True); srv.shutdown()

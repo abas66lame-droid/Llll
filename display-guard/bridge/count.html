@@ -197,6 +197,7 @@ function loadHome(){const c=ST.configured;$('#pick').hidden=c;$('#main').hidden=
    '</td><td>'+(e.clip?'<button class="b b2" data-clip="'+e.id+'">▶ المقطع</button>':'')+'</td></tr>').join('')||'<tr><td class="mut">بعد ماكو عدّات اليوم.</td></tr>';
   document.querySelectorAll('#hev [data-clip]').forEach(b=>b.onclick=()=>{const v=document.createElement('video');v.controls=v.autoplay=true;v.src='/count/clip?id='+b.dataset.clip;b.replaceWith(v)})})}
 // ---------- طريقة «نقص الرف + الإيد»: العدد من محرك مرصاد بالجدار، والمستخدم يصحّح ✓/✗ ----------
+// (مراجعة 2026-12-08) السؤال ما يتبدّل تحت إصبعك: يبقى نفسه لحد ما تجاوبه
 function loadShelf(){const r=ST.shelf||{items:[]},k=ST.cams.find(c=>c.id===ST.settings.cam)||{},cam=k.name||ST.settings.cam;
  if(LV.s!=null&&r.out>LV.s){const e=$('#sbig');e.classList.remove('flash');void e.offsetWidth;e.classList.add('flash');const p=$('#spop');p.textContent='+'+(r.out-LV.s)+' علبة طلعت';p.className='pop on';clearTimeout(LV.sp);LV.sp=setTimeout(()=>p.className='pop',2200)}
  LV.s=r.out;$('#sout').textContent=r.out;$('#sls').textContent=r.cam_today?'':'مرصاد بعده ما سجّل ولا حركة على هالكاميرا اليوم';
@@ -205,17 +206,17 @@ function loadShelf(){const r=ST.shelf||{items:[]},k=ST.cams.find(c=>c.id===ST.se
  $('#swarn').hidden=!!k.wall;$('#swt').textContent='⚠ هالكاميرا مو بالجدار، فمرصاد ما يراقبها وما ينحسب شي.';
  const st=x=>!x.out?'<span class="mut">↩ رجعت / مو صحيحة</span>':x.truth?'<span class="good">✓ مؤكدة</span>':x.wait?'<span class="flag">⏳ تنتظر</span>':'طلعت';
  const h=r.items.map(x=>'<tr><td>'+(x.img?'<img src="'+x.img+'" alt="" style="width:120px;border-radius:6px">':'')+'</td><td>'+tm(x.t)+(x.zone?'<br><span class="mut">'+x.zone+'</span>':'')+'</td><td>'+st(x)+
-  (x.out?'<br><button class="b b2" data-n="'+(x.n-1)+'" data-id="'+x.id+'">−</button> <b>'+x.n+'</b> علبة'+(x.est?' <span class="mut">(تقدير)</span>':'')+' <button class="b b2" data-n="'+(x.n+1)+'" data-id="'+x.id+'">+</button>':'')+
+  (x.out||x.fixed?'<br><button class="b b2" data-n="'+(x.n-1)+'" data-id="'+x.id+'">−</button> <b>'+x.n+'</b> علبة'+(x.est?' <span class="mut">(تقدير)</span>':'')+' <button class="b b2" data-n="'+(x.n+1)+'" data-id="'+x.id+'">+</button>':'')+
   (x.ask?'<br><span class="flag">❓ ينتظر جوابك</span>':'')+(x.ai?'<br><span class="mut">🧠 الذكاء: '+x.ai.n+(x.ai.hand>=0?' (بالإيد '+x.ai.hand+')':'')+(x.ai.sure?'':' · مو متأكد')+'</span>':x.out&&!x.fixed&&r.ai_state==='on'?'<br><span class="mut">🧠 يحسب…</span>':'')+'</td><td>'+
   (x.truth?'':'<button class="b ok" data-j="1" data-id="'+x.id+'">✓ صح</button> <button class="b no" data-j="0" data-id="'+x.id+'">✗ ماكو شي طلع</button>')+'</td></tr>').join('')||'<tr><td class="mut">بعد ماكو علب طلعت اليوم.</td></tr>';
  const tb=$('#stab');if(tb._h!==h){tb._h=h;tb.innerHTML=h}
- const q=r.items.find(x=>x.ask);$('#sask').hidden=!q;if(q&&LV.qid!==q.id){LV.qid=q.id;$('#saskimg').src=q.img||'';
+ const q=r.items.find(x=>x.ask&&x.id===LV.qid)||r.items.find(x=>x.ask);$('#sask').hidden=!q;if(q&&LV.qid!==q.id){LV.qid=q.id;$('#saskimg').src=q.img||'';
   $('#saskn').textContent=tm(q.t)+(q.zone?' · '+q.zone:'')+(r.ask>1?' · '+r.ask+' أسئلة تنتظر':'');
   $('#saskai').innerHTML=q.ai?'🧠 الذكاء يكول <b>'+q.ai.n+'</b>'+(q.ai.hand>=0?' (شاف بالإيد '+q.ai.hand+')':'')+(q.ai.sure?'':' بس مو متأكد')+'، وحجم المكان يكول <b>'+q.area+'</b>. إنت شنو شفت؟':'';
   document.querySelectorAll('#saskb button').forEach(b=>{b.disabled=false;b.classList.toggle('hint',!!q.ai&&+b.dataset.a===q.ai.n)})}}
 function aiLine(r){if(r.ai_state==='off')return '🧠 الذكاء المحلي مو شغّال، فالعدّ من حجم المكان بس (شوف زر «🧠» بالجدار)';
  if(r.ai_state==='err')return '<span class="flag">🧠 العدّ الذكي وگف: '+String(r.ai_err||'').replace(/[<>&]/g,'')+'</span>';
- const a=(r.acc||{}).ai||[0,0],b=(r.acc||{}).area||[0,0];return '🧠 العدّ الذكي شغّال'+(r.ai_wait?' · '+r.ai_wait+' ينحسب هسة':'')+(r.ask?' · <span class="flag">'+r.ask+' تنتظر جوابك</span>':'')+(a[1]?' · من جواباتك اليوم: الذكاء صح '+a[0]+' من '+a[1]+'، وحجم المكان صح '+b[0]+' من '+b[1]:'')+trialLine(r.trial)}
+ const a=(r.acc||{}).ai||[0,0],b=(r.acc||{}).area||[0,0];return '🧠 العدّ الذكي شغّال'+(r.ai_wait?' · '+r.ai_wait+' ينحسب هسة':'')+(r.ai_failed?' · '+r.ai_failed+' ما گدر يحسبهن، يعيد بعدين':'')+(r.ask?' · <span class="flag">'+r.ask+' تنتظر جوابك</span>':'')+(a[1]?' · من جواباتك اليوم: الذكاء صح '+a[0]+' من '+a[1]+'، وحجم المكان صح '+b[0]+' من '+b[1]:'')+trialLine(r.trial)}
 // تجربة Molmo2 المضغوط: ينزل وحده، يمتحن عيونه، ويقارن بجواباتك؛ ينعتمد بس إذا طلع أشطر من الحالي
 function trialLine(t){if(!t)return '';const e=x=>String(x||'').replace(/[<>&]/g,''),go='<button class="b b2" id="trgo">🧪 جرّب هسة</button>',m=e(t.msg),st=t.state||'';
  if(t.using)return '<br>✅ Molmo2 هو اللي يعدّ هسة'+(m?' · '+m:'')+' <button class="b b2" id="trun">↩ رجّع للحالي</button>';
@@ -227,7 +228,7 @@ $('#ssub').addEventListener('click',async e=>{const b=e.target.closest('#trgo,#t
  await post('/count/trial',b.id==='trun'?{undo:1}:{});toast(b.id==='trun'?'↩ رجعنا للحالي':'🧪 بدت التجربة بالخلفية');loadState()});
 $('#saskb').onclick=async e=>{const b=e.target.closest('[data-a]');if(!b||!LV.qid)return;const id=LV.qid,n=+b.dataset.a,x=((ST.shelf||{}).items||[]).find(i=>i.id===id)||{};
  document.querySelectorAll('#saskb button').forEach(k=>k.disabled=true);await post('/count/shelf_n',{id,n});
- if(n===0||!x.truth)await post('/cases/judge',{id,ok:n>0,why:n>0?'':'none'});   // مرصاد يتعلّم من جوابك هم
+ if(n===0||!x.truth)await post('/cases/judge',{id,ok:n>0,why:n>0?'':'none',relay:1});   // مرصاد يتعلّم من جوابك هم
  toast(n?'✓ انحسبت '+n:'✗ ما انحسبت');LV.qid=null;loadState()};
 $('#saddw').onclick=async()=>{const ids=ST.cams.filter(c=>c.wall).map(c=>c.id).concat([ST.settings.cam]);const r=await post('/pick',{ids});toast(r&&r.ok!==false?'✓ انضافت للجدار، وافتح الجدار حتى يراقبها':'ما انضافت');loadState()};
 function shelfLive(){if(TAB!=='home'||!ST||!ST.settings||ST.settings.mode!=='shelf'||!ST.configured||document.hidden||LV.sb)return;LV.sb=1;const img=$('#simg');
@@ -236,8 +237,11 @@ function shelfLive(){if(TAB!=='home'||!ST||!ST.settings||ST.settings.mode!=='she
    const lab=x.n+(x.n>1?' علب':' علبة');cx.direction='rtl';cx.textAlign='right';const w=cx.measureText(lab).width+10,X=Math.min(W-w,Math.max(0,b[2]*W-w)),Y=Math.max(20,b[1]*H);cx.fillStyle=col;cx.fillRect(X,Y-20,w,20);cx.fillStyle='#06142e';cx.fillText(lab,X+w-5,Y-3)})};
  img.src='/cam/'+encodeURIComponent(ST.settings.cam)+'.jpg?t='+Date.now()}
 setInterval(shelfLive,500);setInterval(()=>{if(TAB==='home'&&!MODE&&ST&&ST.settings&&ST.settings.mode==='shelf')loadState()},1500);
-$('#stab').onclick=async e=>{const nb=e.target.closest('[data-n]');if(nb){if(+nb.dataset.n<0)return;nb.disabled=true;await post('/count/shelf_n',{id:nb.dataset.id,n:+nb.dataset.n});loadState();return}
- const b=e.target.closest('[data-j]');if(!b)return;b.disabled=true;await post('/cases/judge',{id:b.dataset.id,ok:b.dataset.j==='1',why:b.dataset.j==='1'?'':'none'});toast(b.dataset.j==='1'?'✓ انحسبت':'✗ انشالت من العدد');loadState()};
+$('#stab').onclick=async e=>{const nb=e.target.closest('[data-n]');if(nb){const n=+nb.dataset.n;if(n<0)return;nb.disabled=true;await post('/count/shelf_n',{id:nb.dataset.id,n});
+  if(n===0)await post('/cases/judge',{id:nb.dataset.id,ok:false,why:'none',relay:1});loadState();return}   // «−» لحد صفر = نفس «ماكو شي طلع»
+ const b=e.target.closest('[data-j]');if(!b)return;b.disabled=true;const ok=b.dataset.j==='1',it=((ST.shelf||{}).items||[]).find(i=>i.id===b.dataset.id)||{};
+ if(ok&&it.fixed&&!it.n)await post('/count/shelf_n',{id:b.dataset.id,n:1});   // ✓ على حالة كنت نزّلتها صفر = علبة وحدة
+ await post('/cases/judge',{id:b.dataset.id,ok,why:ok?'':'none',relay:1});toast(b.dataset.j==='1'?'✓ انحسبت':'✗ انشالت من العدد');loadState()};
 // ---------- المباشر بالرئيسية (طلب المستخدم: «يعد مباشر ويحدد عليهن»): الصورة 3-4 مرات بالثانية ومربع على كل كرتونة ويّا رقمها،
 // ولحظة ما تعبر الخط يطلع «+1 طلع» فوگ الصورة (العدّة الرسمية تتثبت بعدها بثواني بالأرقام الكبيرة)
 const LV={busy:false,seen:new Set(),n:null,H:{},ti:0,u:null};

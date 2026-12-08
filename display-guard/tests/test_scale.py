@@ -53,6 +53,54 @@ def core():
     finally: fs.http.shutdown(); shutil.rmtree(d, ignore_errors=True)
     return res
 
+def sim():
+    """(مراجعة 2026-12-08) نفس نموذج القطعة الوهمية، بس نغذّي الكاشف مباشرة: علبة = -41000، تذبذب 80، إيد ترجّ ±0.6 علبة"""
+    import random, math
+    res = {}; U = -41000.0
+    def run(rate, steps, noise=80, unit=U, seed=1):
+        R = random.Random(seed); det = mirsad_scale.Det(unit); t = 0.0; lvl = 10 * -unit; evs = []
+        for kind, sec, k in steps:
+            for i in range(int(sec * rate)):
+                t += 1.0 / rate; v = lvl + R.gauss(0, noise)
+                if kind == 'hand': v += 0.6 * -unit * math.sin(2 * math.pi * 1.7 * t + R.random()) + R.gauss(0, 0.2 * -unit)
+                e = det.feed(t, v)
+                if e: evs.append(round(e['d'] / unit, 2))
+            if kind == 'take': lvl += k * unit
+            if kind == 'put': lvl -= k * unit
+        return evs
+    long = lambda h: [('still', 20, 0), ('hand', h, 0), ('take', 0, 1), ('still', 6, 0)]
+    res['hand_25s_then_take_counted'] = all(run(10, long(25), seed=s) == [1.0] for s in range(3))
+    res['hand_40s_then_take_counted'] = all(run(10, long(40), seed=s) == [1.0] for s in range(3))
+    rush = [('still', 10, 0)] + [x for _ in range(6) for x in (('hand', 2.5, 0), ('take', 0, 1), ('still', 0.5, 0))] + [('still', 6, 0)]
+    r = run(10, rush); res['rush_hour_total_right'] = abs(sum(r) - 6) < 0.3; res['_rush'] = r
+    res['fast_board_80hz'] = all(run(80, [('still', 15, 0), ('hand', h, 0), ('take', 0, 1), ('still', 6, 0)], noise=200, seed=h) == [1.0] for h in (2, 4, 6, 10))
+    # المدير: تعبئة، معايرة، عنوان جديد، دوران millis، 3 تصحيحات
+    d = tempfile.mkdtemp()
+    try:
+        S = mirsad_scale.Scales(d, hosts=lambda: [], tick=99); sid = 'ms-TEST'
+        S.cfg[sid] = {'name': 'ت', 'cam': '', 'unit_d': U, 'empty': None, 'samples': [U]}; S.det[sid] = mirsad_scale.Det(U); S.live[sid] = mirsad_scale.collections.deque(maxlen=150)
+        for i in range(30): S.det[sid].sds.append(80)
+        e = S.event(sid, {'t': 1000.0, 'd': -10.3 * U, 't0': 998.0})
+        res['restock_not_a_return'] = e['kind'] == 'restock' and e['n'] == -10
+        st = S.state(time.strftime('%Y-%m-%d', time.localtime(1000)))['scales'][0]
+        res['restock_keeps_day_number'] = st['out'] == 0 and st['back'] == 0 and st['fill'] == 10
+        res['restock_answer'] = S.fix({'eid': e['id'], 'restock': 1}) == -10 and S.fix({'eid': e['id'], 'n': -30}) == -30
+        S.cfg[sid]['unit_d'] = None; S.det[sid].unit_d = None; S.calib[sid] = 2000.0
+        e1 = S.event(sid, {'t': 2001.0, 'd': 10 * -U, 't0': 1999.0})   # تحميل بدا قبل الضغطة
+        res['calib_ignores_change_before_click'] = S.cfg[sid]['unit_d'] is None and not e1.get('calib') and sid in S.calib
+        e2 = S.event(sid, {'t': 2010.0, 'd': U, 't0': 2008.0})
+        res['calib_takes_next_real_take'] = e2.get('calib') and S.cfg[sid]['unit_d'] == U and sid not in S.calib
+        S.cfg[sid]['unit_d'] = S.det[sid].unit_d = 10 * -U; S.cfg[sid]['samples'] = [10 * -U]   # معايرة خربانة: إشارة غلط و10 أضعاف
+        ids = [S.event(sid, {'t': 3000.0 + 30 * i, 'd': U, 't0': 2999.0 + 30 * i})['id'] for i in range(3)]
+        for i in ids: S.fix({'eid': i, 'n': 1})
+        res['three_corrections_heal_bad_unit'] = abs(S.cfg[sid]['unit_d'] - U) < 1
+        n0 = len(S.ev); S.dev[sid] = {'addr': 'a:80', 'seq': 500, 'ok': 0.0, 'new': 0.0, 'err': '', 'fw': 1, 'sat': 0.0}
+        S.add(sid, 'b:80'); res['new_address_keeps_reading_place'] = S.dev[sid]['seq'] == 500 and S.dev[sid]['addr'] == 'b:80'
+        det = S.det[sid]; det.last_t = 5000.0
+        res['old_readings_replay_ignored'] = det.feed(4900.0, 1) is None and det.last_t == 5000.0
+    finally: shutil.rmtree(d, ignore_errors=True)
+    return res
+
 async def page():
     from playwright.async_api import async_playwright
     res = {}; d = tempfile.mkdtemp(); fs = FakeScale(8963, 47913); PORT = 8962; U = 'http://127.0.0.1:%d' % PORT
@@ -96,7 +144,7 @@ async def page():
         br.terminate(); br.wait(5); fs.http.shutdown(); shutil.rmtree(d, ignore_errors=True)
     return res
 
-res = core()
+res = sim(); print(json.dumps(res, ensure_ascii=False)); res.update(core())
 if os.environ.get('CHROME'): res.update(asyncio.run(page()))
 print(json.dumps(res, ensure_ascii=False, indent=1))
 bad = [k for k, v in res.items() if not k.startswith('_') and not v]

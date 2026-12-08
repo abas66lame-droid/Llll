@@ -589,10 +589,11 @@ def local_model():
         hit = [t for t in v if t.lower() == p or t.lower().startswith(p + ':') or (':' not in p and p in t.lower())]
         if hit: return hit[0], tags
     return (v[0] if v else None), tags
+JUDGE_T = {'t': 0.0}   # آخر حكم سرقة بالذكاء المحلي: العدّ الذكي ينتظره
 def local_judge(body):
     model, _ = local_model()
     if not model: return None
-    AI_BUSY['t'] = time.time()
+    AI_BUSY['t'] = JUDGE_T['t'] = time.time()
     ctx = body.get('ctx') or {}; ims = (body.get('images') or [])[:4]
     labels = {'before': 'scene before the change (box marks the place)', 'after': 'scene after', 'compare': 'close-up: right = before, left = after', 'hand': 'moment a hand/person was at the display', 'dest': 'where the item may have moved'}
     seq = bool(ctx.get('seq'))   # اشتباه إخفاء: صورة «hand» شريط لقطات متتالية (التعليمات تُبنى هنا كما في خادم Claude)
@@ -893,7 +894,7 @@ def trial_view():
     return v
 def trial_set(**kw):
     TRIAL.update(kw, t=time.time())
-    try: json.dump({k: TRIAL[k] for k in ('state', 'model', 'msg', 'new', 'cur', 'eyes', 'n', 'of', 't')}, open(count_dir('shelf_trial.json'), 'w', encoding='utf-8'), ensure_ascii=False)
+    try: json.dump({k: TRIAL.get(k) for k in ('state', 'model', 'msg', 'new', 'cur', 'eyes', 'n', 'of', 't', 'ours')}, open(count_dir('shelf_trial.json'), 'w', encoding='utf-8'), ensure_ascii=False)
     except Exception: pass
     if kw.get('msg'): cam_log('[عدّاد] تجربة %s: %s' % (TRIAL.get('model'), kw['msg']))
 def eye_img(n):
@@ -926,6 +927,8 @@ def shelf_trial(force=False, model=None):
         if not COUNTER: return False
         cur, tags = local_model()
         if not cur: trial_set(state='wait', msg='الذكاء المحلي لازم يشتغل أول (زر 🧠 بالجدار)'); return False
+        if model == cur: trial_set(state='err', msg='هذا نفس النموذج الحالي'); return False
+        ours = list(TRIAL.get('ours') or []); mine = model not in tags or model in ours   # (مراجعة 2026-12-08) نمسح بس اللي نزّلته التجربة، مو نموذج كان منصّب قبل
         F = jread_safe(count_dir('shelf_fix.json'))
         kinds = getattr(COUNTER, 'SHELF_KINDS', ('removal', 'night', 'weak')); cam = COUNTER.S.get('cam')
         rows = sorted((r for r in cases_scan(40) if r.get('id') in F and r.get('kind') in kinds and (not cam or r.get('cam') == cam) and r.get('_fp') and os.path.exists(r['_fp'])), key=lambda r: -(r.get('t_start') or 0))[:30]
@@ -936,10 +939,11 @@ def shelf_trial(force=False, model=None):
             if free < float(os.environ.get('MIRSAD_TRIAL_DISK') or 6): trial_set(state='disk', msg='القرص بيه %.1f غيغا بس، والنموذج يحتاج ~4' % free); return False
             trial_set(state='pull', msg='دا ينزل (~3.6 غيغا)…'); pull_model(model)
             if PULL['error'] or model not in local_model()[1]: trial_set(state='err', msg='ما نزل: ' + (PULL['error'] or 'ما معروف')); return False
+            trial_set(ours=sorted(set(ours + [model])))   # نتذكر إنه إحنا نزّلناه
         trial_set(state='eyes', msg='امتحان العيون…')
         ok, why = eye_test(model)
         if not ok:
-            ollama_delete(model)
+            if mine: ollama_delete(model); TRIAL['ours'] = [x for x in ours if x != model]
             trial_set(state='blind', eyes=why, msg='ما يشوف الصور زين (%s)، فمسحناه وبقينا على %s' % (why, cur)); return False
         A = jread_safe(count_dir('shelf_ai.json')); new, old = [0, 0], [0, 0]
         trial_set(state='score', of=len(rows), n=0, eyes=why, msg='يعدّ حالاتك…')
@@ -957,7 +961,8 @@ def shelf_trial(force=False, model=None):
         if new[0] > old[0]:
             json.dump({'model': model, 'over': cur, 't': time.time(), 'new': new, 'cur': old}, open(count_dir('shelf_model.json'), 'w', encoding='utf-8'))
             trial_set(state='won', new=new, cur=old, msg=res + ': اعتمدناه للعدّ'); return True
-        ollama_delete(model); trial_set(state='lost', new=new, cur=old, msg=res + ': بقينا على الحالي ومسحناه'); return False
+        if mine: ollama_delete(model); TRIAL['ours'] = [x for x in ours if x != model]
+        trial_set(state='lost', new=new, cur=old, msg=res + ': بقينا على الحالي ومسحناه'); return False
     except Exception as e: trial_set(state='err', msg='خطأ: %s' % str(e)[:120]); return False
     finally: TRIAL_LOCK.release()
 def trial_undo():
@@ -1250,7 +1255,7 @@ def auto_ai(delay=int(os.environ.get('MIRSAD_AUTO_AI_DELAY', 25)), retry=int(os.
 
 
 CASEF, CASES_LOCK, DAY_RE, SCAN_T, IDX = {}, threading.Lock(), re.compile(r'\d{4}-\d{2}-\d{2}$'), {}, {'ready': False}
-CASE_KEYS = ('id', 'cam', 'cam_name', 'zone_name', 'kind', 'status', 'truth', 'resolution', 'resolved_by', 't_start', 'note', 'sig', 'rule', 'rule_name', 'trial', 't_end', 'vidId', 'box')
+CASE_KEYS = ('id', 'cam', 'cam_name', 'zone_name', 'kind', 'status', 'truth', 'resolution', 'resolved_by', 't_start', 'note', 'sig', 'rule', 'rule_name', 'trial', 't_end', 'vidId', 'box', 'fmem', 'p')
 # فهرس الحالات بالذاكرة. (خلل ميداني 2026-12) القائمة كانت تقرا «أحدث مجلد» بالاسم ومجلد vid يجي قبل الأيام فتفرغ، وكانت تعيد قراءة
 # كل الملفات بصورها كل 5 ثواني. و(خلل ميداني ثاني، نفس اليوم) قراءة ملفات الحالات الكبيرة داخل الجسر تاخذ وقت المعالجة من خيوط البث
 # فالكاميرات تتأخر وتنعاد. لذلك: الطلبات ما تلمس القرص أبداً (تقرا الذاكرة فقط)؛ كل حالة ينكتب يمّها ملف صغير «‎.idx» (ملخص بلا صور)
@@ -1299,7 +1304,7 @@ def cases_refresh(days=31, old_every=300, pause=0.03):
             if f in CASEF and CASEF[f]['_mt'] == mt: continue
             try:
                 r = json.load(open(f[:-5] + '.idx', encoding='utf-8'))
-                if r.get('mt') == mt and r.get('id'):
+                if r.get('mt') == mt and r.get('id') and 'fmem' in r:   # ملخص قديم بلا «fmem» (قبل 2026-12-08) = نعيد قراءته مرة
                     r.pop('mt', None)
                     with CASES_LOCK: CASEF[f] = r | {'_fp': f, '_mt': mt}
                     continue
@@ -1366,6 +1371,7 @@ def clip_make(cid, frames, fps=10, box=None, cut=0, day=None):
 # الجدار يدگ «hold» كل كم ثانية وهو بالقائمة أو بنافذة تنبيه؛ المقاطع اللي توصل بهالوقت تنحفظ صورها على القرص وتنتظر، وتنصنع أول ما يطلع.
 # الحالة المفتوحة نفسها تنصنع فوراً (وإلا المستخدم يفتح تنبيه حتى يشوف مقطعه والمقطع واگف بسببه).
 CLIP_HOLD = {'t': 0.0, 'now': '', 'wait': 0}
+TEACH_Q, TEACH_LOCK = [], threading.Lock()
 def clip_held(cid): return time.time() - CLIP_HOLD['t'] < 12 and CLIP_HOLD['now'] != cid
 def clip_job(cid, body, fps, box, cut, day):
     """يصنع المقطع، وإذا المستخدم بالقائمة ينتظر (لحد 20 دقيقة) والصور على القرص مو بالذاكرة"""
@@ -1620,7 +1626,8 @@ const btns=c=>(!c.truth&&(c.kind==='rule'||T[c.cam])?(WHYQ===c.id&&c.kind!=='rul
 function askWhy(b){ if(b.dataset.ok!=='0'||b.dataset.why!==undefined||(CASES.find(x=>x.id===b.dataset.id)||{}).kind==='rule') return false; WHYQ=b.dataset.id; ACT=Date.now(); cases(); if(VIEW) view(VIEW); return true; }
 let SHOW=150, ST=null;
 // القائمة: كل حالة مفتوحة من أي يوم + كل حالات آخر 24 ساعة (الصور تنطلب وحدها وقت ما تبين)، والأقدم بزر «عرض الأقدم»
-async function cases(){ if(STOP) return; let L=[], j; try{ j=await (await fetch('/cases?days=1',{cache:'no-store'})).json(); L=j.cases||[]; }catch(e){ return; }
+async function cases(){ if(STOP) return; let L=[], j; try{ j=await (await fetch('/cases?days=1&teach=1',{cache:'no-store'})).json(); L=j.cases||[]; }catch(e){ return; }
+  (j.teach||[]).forEach(x=>{ if(T[x.cam]) post(x.cam,{mirsad:'teach',id:x.id,ok:!!x.ok,why:x.why||''}); });   // جواب من صفحة العدّاد يوصل للكاميرا
   ST=j.stats||null; CWAIT=j.clips_wait||0; accShow();
   const o={incident:0,pending:1}; L.sort((a,b)=>((o[a.status]??2)-(o[b.status]??2))||b.t_start-a.t_start); CASES=L;
   // (شكوى ميدانية: «أضغط على الإشعارات ويبقى يرسل إشعارات وتنبيهات»): والمستخدم بالقائمة أو بتفاصيل تنبيه، القائمة تبقى مثل ما فتحها
@@ -1839,6 +1846,12 @@ class H(BaseHTTPRequestHandler):
                 except Exception as e: return self.jsend({'ok': False, 'error': 'الفحص فشل: %s' % type(e).__name__})
                 return self.jsend({'ok': True, 'img': 'data:image/jpeg;base64,' + base64.b64encode(jpg).decode()} | v) if v else self.jsend({'ok': False, 'error': 'الذكاء المحلي ما جاهز بعد (شوف زر 🧠)'})
             if route == 'cases/judge':
+                # (مراجعة 2026-12-08) جواب من صفحة العدّاد كان يغيّر الحالة بالبرنامج بس، والكاميرا بالجدار ما تدري: حالة «تنتظر» تتحول تنبيه أحمر
+                # بعد المهلة. هسة الجواب ينحط بطابور والجدار يوصله للكاميرا (نفس «تعليم» زر ✓/✗ بالجدار)
+                if j.get('relay'):
+                    row = next((r for r in cases_scan() if r['id'] == str(j.get('id') or '')), None)
+                    if row and row.get('kind') != 'rule':
+                        with TEACH_LOCK: TEACH_Q.append({'id': row['id'], 'cam': row.get('cam'), 'ok': bool(j.get('ok')), 'why': str(j.get('why') or '')[:20], 't': time.time()})
                 # حكم ✓/✗ من الجدار ينحفظ هنا بالبرنامج نفسه، مو بس داخل الكاميرا. (خلل ميداني 2026-12-07: «أكمّلهن وأرجعلهن يطلعن نفسهن القديمات»):
                 # الكاميرا كانت تتجاهل الحكم إذا التنبيه مو بذاكرتها (ذاكرة المتصفح انمسحت أو تبدّل عنوانها)، فالحكم يضيع والتنبيه يرجع
                 with RULES_LOCK:
@@ -2233,7 +2246,10 @@ class H(BaseHTTPRequestHandler):
             return self.jsend({'ok': bool(m), 'model': m or '', 'installed': tags[:20], 'ollama': ollama_up(), 'gpu': g, 'suggest': pick_model(g['vram_gb']), 'pull': PULL, 'inst': INST, 'win': os.name == 'nt', 'auto': AUTO['state'], 'auto_on': AUTO['on'], 'err': AUTO['err']})
         if path == 'cases':   # كل حالات كل الكاميرات (من النسخة المحلية): للجدار والتقرير اليومي
             days = max(1, min(31, int((qs.get('days') or ['1'])[0] or 1) if (qs.get('days') or ['1'])[0].isdigit() else 1))
-            rows = cases_scan(); return self.jsend({'cases': cases_summary(days, rows=rows), 'stats': case_stats(rows, days), 'total': len(rows), 'clips_wait': CLIP_HOLD['wait']})
+            rows = cases_scan(); teach = []
+            if (qs.get('teach') or [''])[0] == '1':   # الجدار ياخذ تعليمات صفحة العدّاد ويوصلها للكاميرات
+                with TEACH_LOCK: teach = [x for x in TEACH_Q if time.time() - x['t'] < 86400]; TEACH_Q.clear()
+            return self.jsend({'cases': cases_summary(days, rows=rows), 'stats': case_stats(rows, days), 'total': len(rows), 'clips_wait': CLIP_HOLD['wait'], 'teach': teach})
         if path == 'cases/export':   # «📤 ملف التصحيحات»: تنزيل من نفس الحاسبة فقط، بلا ترويسات CORS (موقع خارجي ما يگدر يقراه)
             if not self.local_host(): return self.plain(403)
             body = json.dumps(cases_export(), ensure_ascii=False).encode('utf-8')
@@ -2567,6 +2583,7 @@ def count_start():
         COUNTER.shelf_src = lambda: cases_scan(2)   # طريقة «نقص الرف»: حالات محرك مرصاد لكاميرا العدّاد (من الذاكرة)
         COUNTER.shelf_ai = shelf_ai_ask   # العدّ الذكي: الذكاء المحلي يعدّ العلب بكل حالة
         COUNTER.trial = trial_view        # تجربة Molmo2 المضغوط (تنزيل + امتحان + مقارنة على جواباتك)
+        COUNTER.shelf_yield = lambda: time.time() - JUDGE_T['t'] < 20 or time.time() - CLIP_HOLD['t'] < 12   # حكم السرقة ومراجعتك أولى
         threading.Thread(target=trial_loop, daemon=True).start()
     except Exception as e: print('العدّاد ما اشتغل: %s' % e, flush=True)
 SCALES = None

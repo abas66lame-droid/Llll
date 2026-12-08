@@ -49,32 +49,50 @@ def fusion():
         box = lambda a: {'x': 0.1, 'y': 0.1, 'w': a, 'h': a}
         rows = [{'id': 'u%d' % i, 'cam': 'x', 'kind': 'removal', 'status': 'pending', 't_start': t - i, 'box': box(0.1), '_fp': 'f'} for i in range(5)]   # وحدة العلبة = 0.01
         rows += [{'id': 'big', 'cam': 'x', 'kind': 'removal', 'status': 'pending', 't_start': t - 9, 'box': box(0.2), '_fp': 'f'}]                        # مساحتها 4 علب
+        # (مراجعة 2026-12-08) حالات لازم ما تخرّب العدّ: «غير مؤكد»، نفس غلط قديم (fmem)، تنبيه ✗ كبير (ما يسمّم حجم العلبة)، «فات النظام: شيل»
+        rows += [{'id': 'w1', 'cam': 'x', 'kind': 'weak', 'status': 'pending', 't_start': t - 11, 'box': box(0.1)},
+                 {'id': 'w2', 'cam': 'x', 'kind': 'weak', 'status': 'pending', 't_start': t - 12, 'box': box(0.1)},
+                 {'id': 'fm', 'cam': 'x', 'kind': 'removal', 'status': 'pending', 't_start': t - 13, 'box': box(0.1), 'fmem': 1},
+                 {'id': 'no1', 'cam': 'x', 'kind': 'removal', 'status': 'resolved', 'resolution': 'false', 'truth': 'false', 't_start': t - 14, 'box': box(0.3)},
+                 {'id': 'no2', 'cam': 'x', 'kind': 'removal', 'status': 'resolved', 'resolution': 'false', 'truth': 'false', 't_start': t - 15, 'box': box(0.3)},
+                 {'id': 'no3', 'cam': 'x', 'kind': 'removal', 'status': 'resolved', 'resolution': 'false', 'truth': 'false', 't_start': t - 16, 'box': box(0.3)},
+                 {'id': 'ms', 'cam': 'x', 'kind': 'missed', 'truth': 'removal', 'status': 'resolved', 't_start': t - 17, 'box': box(0.1)}]
         A = {'u0': {'missing': 1, 'in_hand': -1, 'unsure': False, 'confidence': 0.9},   # يتفق وية المساحة (1)
              'u1': {'missing': 2, 'in_hand': 3, 'unsure': False, 'confidence': 0.9},    # يختلف: بالإيد 3
              'u2': {'missing': 2, 'in_hand': -1, 'unsure': True, 'confidence': 0.9},    # مو متأكد
              'u3': {'missing': 0, 'in_hand': -1, 'unsure': False, 'confidence': 0.9},   # يكول ماكو شي
-             'big': {'missing': 4, 'in_hand': -1, 'unsure': False, 'confidence': 0.8}}  # يتفق وية المساحة (4)
-        boom = {'n': 0}
+             'big': {'missing': 4, 'in_hand': -1, 'unsure': False, 'confidence': 0.8},  # يتفق وية المساحة (4)
+             'w1': {'missing': 0, 'in_hand': -1, 'unsure': False, 'confidence': 0.9},   # غير مؤكد + الذكاء ما شاف شي = ما ينحسب
+             'w2': {'missing': 1, 'in_hand': 1, 'unsure': False, 'confidence': 0.9},    # غير مؤكد + الذكاء متأكد طلعت وحدة = تنحسب
+             'ms': {'missing': 1, 'in_hand': -1, 'unsure': False, 'confidence': 0.9}}
+        boom = {'n': 0}; asked = []
         for r in rows: r['_fp'] = 'f_' + r['id']
         def fake2(fp_):
-            i = fp_[2:]
+            i = fp_[2:]; asked.append(i)
             if i == 'u4': boom['n'] += 1; raise RuntimeError('ollama down')
             return A[i]
         c.shelf_src = lambda: rows; c.shelf_ai = fake2
         for _ in range(100):
             time.sleep(0.5)
-            if boom['n'] >= 3 and len(mirsad_count.jread(c.p('shelf_ai.json'), {}) or {}) == 5: break
-        time.sleep(4)   # بعد 3 أخطاء ما يعيد الحالة نفسها
-        it = {x['id']: x for x in c.shelf_report(mirsad_count.DAY(t))['items']}
+            if boom['n'] >= 1 and set(A) <= set(mirsad_count.jread(c.p('shelf_ai.json'), {}) or {}): break
+        time.sleep(8)   # بعد خطأ ما يعيد نفس الحالة فوراً (يستنى دقيقة، بعدين 5، بعدين نص ساعة)
+        r = c.shelf_report(mirsad_count.DAY(t)); it = {x['id']: x for x in r['items']}
         res['agree_no_question'] = not it['u0']['ask'] and it['u0']['n'] == 1 and not it['big']['ask'] and it['big']['n'] == 4
-        res['hand_wins_and_asks'] = it['u1']['ask'] and it['u1']['n'] == 3
+        res['disagree_asks_counts_one'] = it['u1']['ask'] and it['u1']['n'] == 1 and it['u1']['ai']['n'] == 3   # ما ننفخ العدد قبل جوابك
         res['unsure_asks_keeps_area'] = it['u2']['ask'] and it['u2']['n'] == 1
         res['ai_zero_asks_keeps_count'] = it['u3']['ask'] and it['u3']['n'] == 1 and it['u3']['out']
-        res['error_retried_3_times_only'] = boom['n'] == 3 and it['u4']['ai'] is None and not it['u4']['ask']
-        c.shelf_n({'id': 'u1', 'n': 3}); c.shelf_n({'id': 'u2', 'n': 1}); r = c.shelf_report(mirsad_count.DAY(t))
-        res['answer_settles_and_scores'] = r['acc'] == {'ai': [1, 2], 'area': [1, 2]} and not {x['id']: x for x in r['items']}['u1']['ask'] and r['ask'] == 1
-        c.shelf_ai = None; r = c.shelf_report(mirsad_count.DAY(t))
-        res['no_ai_like_before'] = r['ai_state'] == 'off' and r['ask'] == 0 and {x['id']: x for x in r['items']}['u0']['n'] == 1
+        res['error_backs_off'] = boom['n'] == 1 and it['u4']['ai'] is None and it['u4']['ai_fail'] and not it['u4']['ask'] and r['ai_failed'] == 1
+        res['weak_needs_sure_ai'] = not it['w1']['out'] and it['w1']['ask'] and it['w1']['n'] == 0 and it['w2']['out'] and it['w2']['n'] == 1 and not it['w2']['ask']
+        res['same_old_mistake_never_counted'] = 'fm' not in it and 'fm' not in asked
+        res['false_alerts_not_counted_nor_asked'] = not any(it.get(k, {}).get('out') for k in ('no1', 'no2', 'no3')) and not set(asked) & {'no1', 'no2', 'no3'}
+        res['false_alerts_dont_poison_unit'] = abs(r['unit'] - 0.01) < 0.002
+        res['missed_take_counts_one'] = it['ms']['out'] and it['ms']['n'] == 1
+        res['_r'] = {k: v for k, v in r.items() if k != 'items'}
+        c.shelf_n({'id': 'u1', 'n': 3}); c.shelf_n({'id': 'u2', 'n': 1}); c.shelf_n({'id': 'w1', 'n': 0}); r = c.shelf_report(mirsad_count.DAY(t))
+        res['answer_settles_and_scores'] = r['acc'] == {'ai': [2, 3], 'area': [1, 3]} and {x['id']: x for x in r['items']}['u1']['n'] == 3 \
+            and not {x['id']: x for x in r['items']}['u1']['ask'] and r['ask'] == 1
+        c.shelf_ai = None; r = c.shelf_report(mirsad_count.DAY(t)); it = {x['id']: x for x in r['items']}
+        res['no_ai_asks_only_big'] = r['ai_state'] == 'off' and it['u0']['n'] == 1 and not it['u0']['ask'] and it['big']['ask'] and it['big']['n'] == 1 and it['w2']['ask'] and not it['w2']['out'] and r['ask'] == 2   # الكبيرة (الحجم وحده) + «غير مؤكد» بلا ذكاء
     finally: shutil.rmtree(d, ignore_errors=True)
     return res
 
@@ -123,11 +141,12 @@ async def main():
             res['_seen'] = SEEN[:1]
             it = lambda: next((x for x in get('/count/state.json')['shelf']['items'] if x.get('ai')), None)
             x = await until(lambda: asyncio.sleep(0, it()), 30, 1)
-            res['ai_count_used'] = bool(x) and x['ai']['n'] == 2 and x['n'] == 2 and x['ask']
+            res['ai_count_used'] = bool(x) and x['ai']['n'] == 2 and x['n'] == 1 and x['ask']   # الذكاء 2 والمساحة 1: نحسبها وحدة لحد ما تجاوب
             res['question_card_shows'] = bool(await until(lambda: cp.evaluate("!document.getElementById('sask').hidden && document.querySelector('#saskb button.hint').dataset.a === '2'"), 10))
             res['wall_badge_counts_question'] = get('/count/badge.json')['n'] >= 1
             await cp.click('#saskb [data-a="3"]')
             res['answer_settles_count'] = bool(await until(lambda: asyncio.sleep(0, (lambda s: s['acc']['ai'] == [0, 1] and any(i['fixed'] and i['n'] == 3 and not i['ask'] for i in s['items']))(get('/count/state.json')['shelf'])), 10))
+            res['answer_reaches_camera_tile'] = bool(await until(lambda: fr().evaluate("S.events.some(e => e.truth)"), 15))   # الجدار يوصل جوابك للكاميرا حتى تتعلّم منه
             res['card_hides_after_answer'] = bool(await until(lambda: cp.evaluate("document.getElementById('sask').hidden"), 10))
             res['ai_line_shows_accuracy'] = bool(await until(lambda: cp.evaluate("/الذكاء صح 0 من 1/.test(document.getElementById('ssub').textContent)"), 10))
             n0 = await cp.evaluate("+document.getElementById('sout').textContent")
