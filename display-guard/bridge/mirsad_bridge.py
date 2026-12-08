@@ -10,6 +10,21 @@
 # الأمان: الجسر يستمع على 127.0.0.1 فقط افتراضياً، وكلمات السر تبقى في cameras.json على هذا الكمبيوتر — لا تُرسَل ولا تُرفع أبداً.
 import json, os, sys, time, threading, subprocess, shutil, urllib.parse, urllib.request, socket, uuid, re, webbrowser, collections, hashlib, select
 import xml.etree.ElementTree as ET
+import ipaddress
+
+
+class LocalNoProxy(urllib.request.ProxyHandler):
+    """(مراجعة 2026-12-08) بروكسي الويندوز (برامج VPN وقت قطع النت) كان يمر عليه حتى 127.0.0.1 وعنوان المسجّل 192.168…: الذكاء المحلي يبين
+    «طافي» دائماً، ومعالج الإعداد والصور المصغّرة تفشل. العناوين المحلية والشبكة الداخلية تروح مباشرة؛ الإنترنت يبقى يمر بالبروكسي."""
+    def proxy_open(self, req, proxy, type):
+        h = (req.host or '').rsplit(':', 1)[0].strip('[]').lower() if not (req.host or '').startswith('[') else (req.host or '')[1:].split(']')[0]
+        if h == 'localhost' or h.endswith('.localhost'): return None
+        try:
+            a = ipaddress.ip_address(h)
+            if a.is_private or a.is_loopback or a.is_link_local: return None
+        except ValueError: pass
+        return super().proxy_open(req, proxy, type)
+urllib.request.install_opener(urllib.request.build_opener(LocalNoProxy()))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try: from winjob import own   # البرامج اللي يشغّلها مِرصاد تنسد وياه على ويندوز (فحص بناء exe يتأكد إنه موجود)
 except ImportError: own = lambda p: p
@@ -91,7 +106,7 @@ def scan_subnet(prefixes=None, port=80, workers=64):
 def isapi(host, user, pw, path, http=80, timeout=6):
     url = 'http://%s:%d%s' % (host, http, path)
     pm = urllib.request.HTTPPasswordMgrWithDefaultRealm(); pm.add_password(None, url, user, pw)
-    op = urllib.request.build_opener(urllib.request.HTTPDigestAuthHandler(pm), urllib.request.HTTPBasicAuthHandler(pm))
+    op = urllib.request.build_opener(LocalNoProxy(), urllib.request.HTTPDigestAuthHandler(pm), urllib.request.HTTPBasicAuthHandler(pm))
     with op.open(url, timeout=timeout) as r: return r.read()
 
 
@@ -1174,15 +1189,26 @@ INST, INST_LOCK = {'status': '', 'pct': 0, 'done': False, 'error': ''}, threadin
 def fetch_resume(url, dst, hook=lambda have, total: None, tries=10, pause=3):
     """تنزيل ملف كبير على نت يقطع: كل انقطاع يكمل من نفس المكان (Range) بدل ما يبدي من الأول. يرجّع True إذا وصل الحجم الكامل
     (أو الخادم ما گال الحجم: المنادي يتأكد من سلامة الملف)، و False إذا بقى ناقص."""
+    tag = dst + '.etag'
     for _ in range(tries):
         have = os.path.getsize(dst) if os.path.exists(dst) else 0
-        try: r = urllib.request.urlopen(urllib.request.Request(url, headers=dict({'User-Agent': 'Mozilla/5.0'}, **({'Range': 'bytes=%d-' % have} if have else {}))), timeout=60)
+        hd = {'User-Agent': 'Mozilla/5.0'}
+        if have:
+            hd['Range'] = 'bytes=%d-' % have
+            try: hd['If-Range'] = open(tag, encoding='utf-8').read().strip()   # (مراجعة 2026-12-08) نسخة جديدة طلعت بالنص: الخادم يرجّع الملف كامل بدل ما نلزگ نصّين
+            except OSError: pass
+            if not hd.get('If-Range'): hd.pop('If-Range', None)
+        try: r = urllib.request.urlopen(urllib.request.Request(url, headers=hd), timeout=60)
         except urllib.error.HTTPError as e:
             if e.code == 416 and have: return True   # الملف كامل أصلاً
             if 400 <= e.code < 500: return False     # الرابط نفسه مو موجود: لا فائدة من الإعادة
             time.sleep(pause); continue
         except Exception: time.sleep(pause); continue
-        if have and r.status != 206: have = 0   # الخادم ما يدعم التكملة: من الأول
+        if have and r.status != 206: have = 0   # الخادم ما يدعم التكملة (أو الملف تغيّر): من الأول
+        v = r.headers.get('ETag') or r.headers.get('Last-Modified') or ''
+        if v and r.status in (200, 206):
+            try: open(tag, 'w', encoding='utf-8').write(v)
+            except OSError: pass
         n = r.headers.get('Content-Length'); total = have + int(n) if n and n.isdigit() else 0
         try:
             with open(dst, 'ab' if have else 'wb') as f:
@@ -1225,10 +1251,12 @@ def install_ollama():
                     if not any(n.replace('\\', '/').lower().rsplit('/', 1)[-1] in ('ollama.exe', 'ollama') for n in z.namelist()): raise ValueError('no ollama')
                     z.extractall(tmp)   # كل ملف ينفحص (CRC): ملف متخرب يوگف هنا
                 ok = True; break
-            except Exception:
+            except (zipfile.BadZipFile, ValueError, EOFError):   # ملف متخرب فعلاً: ينمسح وينزل من جديد
                 shutil.rmtree(tmp, ignore_errors=True)
                 try: os.remove(zp)
                 except OSError: pass
+            except Exception:   # (مراجعة 2026-12-08) مضاد فايروسات ماسك ملف أو القرص امتلى: الملف الكامل يبقى (ما ننزّل 2 گيگا من جديد)
+                shutil.rmtree(tmp, ignore_errors=True)
         if not ok: INST['error'] = 'ملف الذكاء ما نزل كامل (النت قطع). مِرصاد يعيد المحاولة وحده، والمراقبة شغّالة طبيعي'; return
         shutil.rmtree(dst, ignore_errors=True); os.replace(tmp, dst)
         try: os.remove(zp)
@@ -1271,10 +1299,12 @@ def ai_log(msg):
 def ai_state(st, err=''):
     if AUTO['state'] != st or err: ai_log(st + (' | ' + err if err else ''))
     AUTO['state'] = st; AUTO['err'] = err
+def find_ollama():
+    c = [shutil.which('ollama')] + ([os.path.join(os.environ.get('LOCALAPPDATA', ''), 'Programs', 'Ollama', 'ollama.exe')] if os.name == 'nt' else []) + [ollama_exe()]
+    return next((x for x in c if x and os.path.exists(x)), None)
 def start_ollama():
     """Ollama منصّب بس مو شغّال (بعد إعادة تشغيل الحاسبة مثلاً): نشغّله بالخلفية بدون نافذة."""
-    c = [shutil.which('ollama')] + ([os.path.join(os.environ.get('LOCALAPPDATA', ''), 'Programs', 'Ollama', 'ollama.exe')] if os.name == 'nt' else []) + [ollama_exe()]
-    exe = next((x for x in c if x and os.path.exists(x)), None)
+    exe = find_ollama()
     if not exe: return False
     try: subprocess.Popen([exe, 'serve'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **({'creationflags': 0x08000000} if os.name == 'nt' else {}))
     except Exception: return False
@@ -1294,6 +1324,8 @@ def _ai_watch(retry):
         AUTO_WAKE.wait(retry); AUTO_WAKE.clear()
         try:
             if ollama_up() and local_model()[0]: continue
+            time.sleep(min(20, retry / 30))   # (مراجعة 2026-12-08) جواب واحد متأخر (الحاسبة مشغولة) مو «راح»: نتأكد مرة ثانية
+            if ollama_up() and local_model()[0]: continue
         except Exception: pass
         ai_log('lost: Ollama or model gone'); return
 def _auto_ai(delay, retry):
@@ -1306,8 +1338,10 @@ def _auto_ai(delay, retry):
             if not ollama_up():
                 ai_state('start')
                 if not start_ollama():
-                    if os.name != 'nt': ai_state('no_ollama'); return
-                    ai_state('install'); install_ollama(); err = INST['error']
+                    if os.name != 'nt' and not find_ollama(): ai_state('no_ollama'); return
+                    # (مراجعة 2026-12-08) منصّب بس ما يجاوب (مضاد فايروسات، المنفذ مأخوذ، الحاسبة مشغولة): قبل كان ينزّله من جديد (گيگات) كل 10 دقايق
+                    if find_ollama(): err = 'برنامج الذكاء منصّب بس ما يجاوب (ممكن مضاد الفايروسات حاجزه أو برنامج ثاني ماخذ مكانه). مِرصاد يعيد المحاولة وحده، والمراقبة شغّالة طبيعي'
+                    else: ai_state('install'); install_ollama(); err = INST['error']
             if ollama_up():
                 m, _ = local_model()
                 if not m:
@@ -2646,9 +2680,11 @@ def open_wall(port): webbrowser.open('http://127.0.0.1:%d/cameras' % port)
 def watchdog(port, grace=int(os.environ.get('MIRSAD_WD_GRACE', 200))):
     # الجدار هو اللي يشغّل كل الكاميرات: إذا انسد أو علّگ (ما ينبض) والمراقبة مو موقّفة باليد (زر ⏻)، ينفتح من جديد وترجع كل الكاميرات وياه.
     # والبلاطة اللي تعلّگ وحدها يعيد تحميلها الجدار نفسه
-    tick, start = int(os.environ.get('MIRSAD_WD_TICK', 30)), int(os.environ.get('MIRSAD_WD_START', 120))
+    tick, start = int(os.environ.get('MIRSAD_WD_TICK', 30)), int(os.environ.get('MIRSAD_WD_START', 120)); prev = time.time()
     while True:
         time.sleep(tick)
+        nw = time.time(); slept = nw - prev > 2 * tick + 5 or nw < prev; prev = nw
+        if slept: WALLHB['t'] = nw; continue   # (مراجعة 2026-12-08) الحاسبة نامت أو الساعة قفزت: الجدار الحي ما لحگ ينبض، فكان ينفتح جدار ثاني
         if time.time() - T0 < start or not CAMS or WALLHB['stop']: continue   # ماكو كاميرات مختارة = شاشة الاختيار تنتظر المستخدم
         if time.time() - WALLHB['t'] > grace:
             print('الحارس: جدار الكاميرات مسدود أو واگف، أفتحه من جديد', flush=True)
@@ -2834,12 +2870,56 @@ def autostart_set(on, exe=None, startup=None, reg=None):
     return True
 
 
+def autostart_refresh(exe=None, reg=None):
+    """(مراجعة 2026-12-08) نسخة جديدة («Mirsad (1).exe») أو البرنامج انتقل لمجلد ثاني: التشغيل التلقائي كان يبقى يشغّل القديمة (أو ولا شي إذا
+    انمسحت). كل تشغيل: إذا التشغيل التلقائي مفعّل ومسجّل على برنامج ثاني، نخليه على هذا."""
+    if reg is None:
+        import winreg as reg
+    exe = exe or sys.executable; want = '"%s"' % exe
+    try:
+        k = reg.OpenKey(reg.HKEY_CURRENT_USER, RUN_KEY, 0, reg.KEY_READ)
+        try: cur = reg.QueryValueEx(k, 'Mirsad')[0]
+        finally: reg.CloseKey(k)
+    except OSError: return False   # ما مفعّل: ما نفعّله من نفسنا
+    if cur == want: return False
+    autostart_set(True, exe=exe, reg=reg); return True
+
+
 def autostart_migrate(startup=None, reg=None):
     """نسخة قديمة سوّت Mirsad.cmd: ننقله للسجل مرة وحدة."""
     startup = startup or os.path.join(os.environ.get('APPDATA', ''), r'Microsoft\Windows\Start Menu\Programs\Startup')
     if os.path.exists(os.path.join(startup, 'Mirsad.cmd')):
         try: autostart_set(True, startup=startup, reg=reg); cam_log('[تشغيل] التشغيل التلقائي انتقل من ملف بدء التشغيل للسجل')
         except Exception as e: cam_log('[تشغيل] ما گدرت أنقل التشغيل التلقائي: %s' % e)
+
+
+def clean_mei(age=3600):
+    """(مراجعة 2026-12-08) البرنامج (ملف واحد) يفك نفسه بمجلد مؤقت _MEI… كل تشغيل (مئات الميگات)، وما ينمسح إلا إذا انسد طبيعي. كل انقطاع
+    كهرباء أو تحديث ويندوز يخلّي واحد، والقرص يمتلي فينمسح أرشيف التنبيهات بداله. المجلد المستعمل ما يقبل تغيير اسمه، فما ينمسح."""
+    me = getattr(sys, '_MEIPASS', None)
+    if not me: return 0
+    root, n = os.path.dirname(me), 0
+    try: names = os.listdir(root)
+    except OSError: return 0
+    for nm in names:
+        fp = os.path.join(root, nm)
+        if not nm.startswith('_MEI') or os.path.normcase(fp) == os.path.normcase(me) or not os.path.isdir(fp): continue
+        try:
+            if time.time() - os.path.getmtime(fp) < age: continue
+            tmp = fp + '_old'; os.rename(fp, tmp); shutil.rmtree(tmp, ignore_errors=True); n += 1
+        except OSError: pass
+    return n
+
+
+def bad_home(here):
+    """(مراجعة 2026-12-08) مكان البرنامج لازم يكون ثابت وينكتب بيه: من داخل الملف المضغوط (ويندوز يفكه بمجلد مؤقت ينمسح) كل الإعدادات
+    والتنبيهات تروح، وبمجلد Program Files ما ينحفظ شي. يرجّع السبب بالعربي، أو فارغ إذا المكان زين."""
+    low = here.replace('/', '\\').lower()
+    if '\\temp\\' in low and ('temp1_' in low or '.zip' in low): return 'شغّلت مِرصاد من داخل الملف المضغوط. طلّع Mirsad.exe لمجلد ثابت (مثلاً مجلد «مرصاد» على سطح المكتب أو القرص D) وشغّله من هناك.'
+    try:
+        fp = os.path.join(here, '.mirsad_write_test'); open(fp, 'w').close(); os.remove(fp)
+    except OSError: return 'مِرصاد ما يگدر يحفظ بهالمجلد (%s). انقله لمجلد عادي (مثلاً «مرصاد» على سطح المكتب أو القرص D) وشغّله من هناك.' % here
+    return ''
 
 
 def main():
@@ -2853,13 +2933,25 @@ def main():
     if BUNDLE:
         try: os.chdir(HERE)   # من التشغيل التلقائي المجلد الحالي يكون System32
         except OSError: pass
+        why = bad_home(HERE)
+        if why:
+            print(why, flush=True)
+            if os.name == 'nt':
+                try: import ctypes; ctypes.windll.user32.MessageBoxW(None, why, 'مِرصاد', 0x30)
+                except Exception: pass
+            return
     cfg = cfg_read() or {}
     port0 = int(cfg.get('port', 8765))
     if running_already(port0):   # مِرصاد مفتوح من قبل: نفتح جداره بس ونطلع، مو نسخة ثانية تسحب الكاميرات مرة ثانية
         print('مِرصاد شغّال من قبل — فتحت لك شاشته.', flush=True)
         if BUNDLE or '--open' in sys.argv: webbrowser.open('http://127.0.0.1:%d/cameras' % port0)
         return
-    if BUNDLE and os.name == 'nt': autostart_migrate()
+    if BUNDLE and os.name == 'nt':
+        autostart_migrate()
+        try:
+            if autostart_refresh(): cam_log('[تشغيل] التشغيل التلقائي صار على هالنسخة: %s' % sys.executable)
+        except Exception: pass
+        threading.Thread(target=clean_mei, daemon=True).start()
     if FFMPEG == 'ffmpeg' and not shutil.which('ffmpeg'):
         print('تنبيه: ffmpeg غير موجود. نزّله من ffmpeg.org وأضفه للـ PATH.', flush=True)
     load_cams(cfg); CFG.update(cfg)

@@ -103,7 +103,19 @@ def ai_recover():
     B.local_model = lambda: (_ for _ in ()).throw(SystemExit)
     B.AUTO_WAKE.set(); time.sleep(0.6)
     assert not B.AUTO['on'], B.AUTO
-    print('✓ الذكاء المحلي: يراقب بعد ما يجهز، يرجّع Ollama إذا طفى، ويقبل «أعد المحاولة» إذا وقف')
+    # (مراجعة 2026-12-08) Ollama منصّب بس ما يجاوب (مضاد فايروسات/المنفذ مأخوذ): ما ننزّله من جديد (گيگات كل 10 دقايق)
+    st.update(up=False, starts=0); calls = []; nt = B.os.name
+    B.local_model = lambda: ('', []); B.start_ollama = lambda: (calls.append('start'), False)[1]
+    B.install_ollama = lambda: calls.append('install'); B.find_ollama = lambda: r'C:\x\ollama.exe'; B.os.name = 'nt'
+    try:
+        B.AUTO.update(state='', on=False, err=''); B.AUTO_WAKE.clear()
+        threading.Thread(target=B.auto_ai, args=(0, 0.2), daemon=True).start(); time.sleep(0.9)
+        assert 'install' not in calls and calls.count('start') >= 2 and 'منصّب بس ما يجاوب' in B.AUTO['err'], (calls, B.AUTO)
+        B.find_ollama = lambda: None; time.sleep(0.5)
+        assert 'install' in calls, calls   # ما منصّب أصلاً: ينصّبه
+    finally:
+        B.os.name = nt; B.local_model = lambda: (_ for _ in ()).throw(SystemExit); B.AUTO_WAKE.set(); time.sleep(0.4)
+    print('✓ الذكاء المحلي: يراقب بعد ما يجهز، يرجّع Ollama إذا طفى، ويقبل «أعد المحاولة» إذا وقف، والمنصّب اللي ما يجاوب ما ينعاد تنزيله')
 
 def health():
     h = B.health()
@@ -127,7 +139,19 @@ def autostart():
     assert not os.path.exists(old)
     B.autostart_set(False, exe=exe, startup=st, reg=reg); assert not reg.vals
     B.autostart_set(False, exe=exe, startup=st, reg=reg)   # مرة ثانية: ما يوگع
-    print('✓ التشغيل التلقائي بالسجل (مسار عربي)، والملف القديم ينشال')
+    # (مراجعة 2026-12-08) نسخة جديدة بمكان ثاني: التشغيل التلقائي يصير عليها؛ وإذا المستخدم ما مفعّله، ما نفعّله من نفسنا
+    reg.KEY_READ = 3
+    def openk(root, path, z, acc):
+        return path
+    def query(k, n):
+        if (k, n) not in reg.vals: raise OSError('missing')
+        return reg.vals[(k, n)], 1
+    reg.OpenKey = openk; reg.QueryValueEx = query
+    assert not B.autostart_refresh(exe=exe, reg=reg) and not reg.vals
+    B.autostart_set(True, exe=exe, startup=st, reg=reg); new = r'D:\مرصاد\Mirsad (1).exe'
+    assert B.autostart_refresh(exe=new, reg=reg) and reg.vals[(B.RUN_KEY, 'Mirsad')] == '"%s"' % new
+    assert not B.autostart_refresh(exe=new, reg=reg)
+    print('✓ التشغيل التلقائي بالسجل (مسار عربي)، والملف القديم ينشال، والنسخة الجديدة تاخذ مكان القديمة')
 
 def one_copy():
     """نسخة ثانية من الجسر على نفس المنفذ ما تشتغل: تطلع وحدها والأولى تبقى."""
@@ -196,5 +220,46 @@ def foreign_sites():
     finally: p.kill(); p.wait()
     print('✓ مواقع غريبة ما تگدر تسكّت الجدار ولا تاخذ تعليمات العدّاد ولا تشغّل فحص الشبكة، والأرقام الغريبة والطول السالب ما تعلّگ البرنامج')
 
+def leftovers():
+    """(مراجعة 2026-12-08) مجلدات _MEI القديمة (كل انقطاع كهرباء يخلّي واحد بمئات الميگات) تنمسح، ومجلد البرنامج الشغّال ما ينمس؛
+    وتشغيل من داخل الملف المضغوط أو من مجلد ما ينكتب بيه يطلع رسالة واضحة."""
+    root = tempfile.mkdtemp(); me = os.path.join(root, '_MEI111'); old = os.path.join(root, '_MEI222'); new = os.path.join(root, '_MEI333'); other = os.path.join(root, 'keep')
+    for x in (me, old, new, other): os.makedirs(x); open(os.path.join(x, 'f'), 'w').write('x')
+    t = time.time() - 7200; os.utime(old, (t, t)); os.utime(me, (t, t)); os.utime(other, (t, t))
+    sys._MEIPASS = me
+    try: n = B.clean_mei()
+    finally: del sys._MEIPASS
+    assert n == 1 and not os.path.exists(old) and os.path.exists(me) and os.path.exists(new) and os.path.exists(other), (n, os.listdir(root))
+    assert 'المضغوط' in B.bad_home(r'C:\Users\a\AppData\Local\Temp\Temp1_Mirsad-windows.zip')
+    assert B.bad_home(tempfile.mkdtemp()) == ''
+    ro = tempfile.mkdtemp(); os.chmod(ro, 0o500)
+    try:
+        if os.geteuid() != 0: assert 'ما يگدر يحفظ' in B.bad_home(ro)
+    finally: os.chmod(ro, 0o700)
+    print('✓ مجلدات البرنامج المؤقتة القديمة تنمسح، والتشغيل من الملف المضغوط يطلع رسالة')
+
+def resume_new_version():
+    """(مراجعة 2026-12-08) تنزيل الذكاء انقطع، وبالنص طلعت نسخة جديدة: قبل كان يلزگ نص القديمة ويا الجديدة (الملف يخرب وينعاد كله)."""
+    import http.server
+    cur = {'body': b'A' * 300000, 'tag': '"v1"', 'cut': True}
+    class Hh(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            b, rg, ir = cur['body'], self.headers.get('Range'), self.headers.get('If-Range')
+            start = int(rg.split('=')[1].split('-')[0]) if rg and (not ir or ir == cur['tag']) else 0
+            self.send_response(206 if start else 200); self.send_header('ETag', cur['tag']); self.send_header('Content-Length', str(len(b) - start)); self.end_headers()
+            out = b[start:]
+            if cur['cut']: cur['cut'] = False; self.wfile.write(out[:100000]); self.wfile.flush(); self.close_connection = True; return
+            self.wfile.write(out)
+        def log_message(self, *a): pass
+    srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Hh); threading.Thread(target=srv.serve_forever, daemon=True).start()
+    d = tempfile.mkdtemp(); dst = os.path.join(d, 'f.part'); url = 'http://127.0.0.1:%d/x' % srv.server_address[1]
+    try:
+        B.fetch_resume(url, dst, tries=1, pause=0)   # انقطع بعد 100 ألف
+        assert 0 < os.path.getsize(dst) < 300000
+        cur.update(body=b'B' * 250000, tag='"v2"')   # نسخة جديدة
+        assert B.fetch_resume(url, dst, tries=3, pause=0) and open(dst, 'rb').read() == b'B' * 250000
+    finally: srv.shutdown()
+    print('✓ تنزيل الذكاء: نسخة جديدة طلعت بالنص = يبدي من الأول، ما يلزگ نصّين')
+
 if __name__ == '__main__':
-    foreign_sites(); archive(); safe_json(); ai_recover(); health(); autostart(); one_copy(); print('كل فحوص صيانة الجسر نجحت')
+    resume_new_version(); leftovers(); foreign_sites(); archive(); safe_json(); ai_recover(); health(); autostart(); one_copy(); print('كل فحوص صيانة الجسر نجحت')
