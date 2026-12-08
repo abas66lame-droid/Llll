@@ -125,4 +125,4 @@ exports.judge = judge;
 exports.handle = handle;
 exports.fsCount = fsCount;
 // (مراجعة 2026-12-08) العدّاد اليومي بذاكرة النسخة، فنسختين بس حتى الحد الحقيقي ما يصير 10 أضعاف GUARD_DAILY
-exports.judgeEvent = onRequest({ cors: true, timeoutSeconds: 120, memory: '256MiB', maxInstances: 2 }, (req, res) => handle(req, res, apiKey => new Anthropic({ apiKey, maxRetries: 2 }), fsCount));
+exports.judgeEvent = onRequest({ cors: true, timeoutSeconds: 120, memory: '256MiB', maxInstances: 2 }, (req, res) => handle(req, res, apiKey => new Anthropic({ apiKey, maxRetries: 1, timeout: 100000 }), fsCount));

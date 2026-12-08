@@ -610,7 +610,13 @@ const Store = {
   _enc(col, d){ if(col === 'act' && d && Array.isArray(d.e)){ d = Object.assign({}, d, { e: d.e.map(x => typeof x === 'string' ? x : JSON.stringify(x)) }); } return d; },
   _dec(col, id, d){ const o = Object.assign({ id }, d); if(col === 'act' && Array.isArray(o.e)) o.e = o.e.map(x => { if(typeof x !== 'string') return x; try{ return JSON.parse(x); }catch(e){ return null; } }).filter(Boolean); return o; },
   // الكتابة في Firebase تُحفظ محلياً فوراً وتُرسل عند توفر الاتصال؛ لا ننتظر الخادم أكثر من 8 ثوانٍ
-  _w(p){ return Promise.race([p, sleep(8000)]); },
+  // (مراجعة 2026-12-08) بلا إنترنت: كل حفظ كان ينتظر 8 ثوانٍ وعملية التنظيف 5 كتابات = ~40 ث والزر ساكت، ولو الموظف سدّ التطبيق
+  // تضيع النقاط والجولة. الكتابة أصلاً محفوظة بالجهاز لحظة إرسالها (تخزين دائم) وتنرسل وحدها؛ فإذا الخادم ما جاوب قبل شوية ما ننتظره
+  _w(p){
+    const off = navigator.onLine === false || Date.now() - (this.slowT || 0) < 60000; let t;
+    const to = new Promise(r => { t = setTimeout(() => { this.slowT = Date.now(); r(); }, off ? 400 : 8000); });
+    return Promise.race([p.then(v => { this.slowT = 0; clearTimeout(t); return v; }), to]);
+  },
   // اشتراك بمجموعة مع شرط اختياري
   listen(col, where, opt, cb){
     if(this.fb) return FB.onSnapshot(this._q(col, where, opt), s => cb(s.docs.map(d => this._dec(col, d.id, d.data())), s.metadata), e => cb(null, null, e));
@@ -755,6 +761,8 @@ const zoneById = id => S.zones.find(z => z.id === id);
 const staffById = id => S.staff.find(s => s.id === id);
 const me = () => staffById(S.me);
 const mySum = () => S.sums.find(s => s.staff === S.me) || null;
+// (مراجعة 2026-12-08) اعتماد/رفض عملية من الشهر الماضي (مثلاً يوم 1 للعمليات المعلّقة من 30 و31) ما كان يغيّر نقاط شهرها: الملخصات المحمّلة للشهر الحالي بس
+async function sumFor(staff, ym){ const s = S.sums.find(x => x.staff === staff && x.ym === ym); if(s) return s; try{ return await Store.getDoc('sum', staff + '_' + ym); }catch(e){ return null; } }
 /* ----- المواقع والعناصر والجولات ----- */
 const hm = m => pad(Math.floor((m % 1440) / 60)) + ':' + pad(m % 60);
 // الدقائق تُحسب من منتصف ليل «تاريخ يوم العمل»؛ ما قبل فاصل اليوم (مثل 01:00) يُعدّ بعد منتصف الليل (+1440)
@@ -1051,7 +1059,8 @@ async function inspSave(zid, res){
   const cl = [...new Set(zEls(z).map(e => (z.lc || {})[e.k]).filter(lc => lc && lc.t >= t0).map(lc => lc.by))];
   const item = { r: res, by: S.me || 'admin', ts, note, cl: cl.join(','), th: S.inspTh || '' };
   const cur = (S.insp && S.insp.day === day ? S.insp.it : null) || {};
-  if(!(await Store.set('insp', day, { day, it: Object.assign({}, cur, { [zid]: item }) }))) return;
+  // (مراجعة 2026-12-08) كل فحص كان يعيد كتابة كل فحوص اليوم: مدققَين بنفس اليوم يمسحون بعض، والصور تكبّر الملف لحد ما يرفضه الخادم (1 ميگا)
+  if(!(await (Store.fb ? Store.update('insp', day, { day, it: { [zid]: item } }) : Store.set('insp', day, { day, it: Object.assign({}, cur, { [zid]: item }) })))) return;
   S.inspTh = '';
   if(res === 'bad'){
     const pen = +cfg('inspPen') || 0, ym = ymOf(ts);
@@ -1657,7 +1666,7 @@ async function record(type, R, extra = {}){
   if(!(await Store.set('act', m.id + '_' + ym, { staff: m.id, ym, e: e2.slice(-1500) }))) return false;
   S.myAct = { id: m.id + '_' + ym, staff: m.id, ym, e: e2 };
   // 2) الملخص الشهري
-  const s0 = Object.assign({ staff: m.id, ym, pts: 0, n: 0, fail: 0, res: 0, perf: 0, flag: 0, chk: 0, sus: 0, redSum: 0, dp: {}, dn: {}, mis: 0 }, mySum() || {});
+  const s0 = Object.assign({ staff: m.id, ym, pts: 0, n: 0, fail: 0, res: 0, perf: 0, flag: 0, chk: 0, sus: 0, redSum: 0, dp: {}, dn: {}, mis: 0 }, (mySum() || {}).ym === ym ? mySum() : {});   // (مراجعة 2026-12-08) أول عملية بالشهر الجديد كانت تنسخ مجموع الشهر السابق
   delete s0.id;
   const add = R.pts + bonus;
   s0.pts += add; s0.dp = Object.assign({}, s0.dp); s0.dp[d] = (s0.dp[d] || 0) + add;
@@ -1679,7 +1688,7 @@ async function record(type, R, extra = {}){
   // سجل اليوم للعنصر (يحدد الجولات المنجزة) + آخر عملية لكل عنصر
   const zp = {}, ek = F.el;
   if(type === 'c' || type === 'k' || extra.resetZone){
-    if(type === 'c' || extra.resetZone) Object.assign(zp, { lastClean: ts, lastBy: m.id, lastIdx: R.a, flaggedAt: 0 });
+    if(type === 'c' || extra.resetZone) Object.assign(zp, { lastClean: ts, lastBy: m.id, lastIdx: R.a });   // (مراجعة 2026-12-08) بلا flaggedAt: 0: تنظيف محفوظ بلا إنترنت كان يمسح بلاغ أحدث منه (zoneState يقارن البلاغ بآخر تنظيف)
     if(ek){ zp.ops = { [ek]: elOps(z, ek).concat([type === 'k' && !extra.resetZone ? -ts : ts]) }; zp.lc = { [ek]: { t: ts, by: m.id, idx: R.a, ty: type } }; }
   }
   if(type === 'f') Object.assign(zp, { flaggedAt: ts, flaggedBy: m.id, lastIdx: R.b });
@@ -2083,7 +2092,7 @@ const A = {
       <button class="btn w" data-act="inspPhoto">${ic('cam')} إرفاق صورة (اختياري)</button><div id="inPh" class="sm mut"></div>
       <div class="g2" style="margin-top:10px"><button class="btn pri" data-act="inspOk" data-id="${esc(z.id)}">${ic('check')} مطابق</button><button class="btn dan" data-act="inspBad" data-id="${esc(z.id)}">${ic('x')} غير مطابق</button></div>`);
   },
-  async inspPhoto(){ const f = await pickPhoto(); if(!f) return; try{ const p = prep(await loadImg(f)); S.inspTh = thumb(p.canvas, 360); const e = $('#inPh'); if(e) e.innerHTML = `<img src="${S.inspTh}" style="width:120px;border-radius:8px;margin-top:6px">`; }catch(e){ toast('تعذّرت قراءة الصورة.'); } },
+  async inspPhoto(){ const f = await pickPhoto(); if(!f) return; try{ const p = prep(await loadImg(f)); S.inspTh = thumb(p.canvas, 240); const e = $('#inPh'); if(e) e.innerHTML = `<img src="${S.inspTh}" style="width:120px;border-radius:8px;margin-top:6px">`; }catch(e){ toast('تعذّرت قراءة الصورة.'); } },
   inspOk(d){ inspSave(d.id, 'ok'); },
   inspBad(d){ inspSave(d.id, 'bad'); },
   shiftImport(){ const ym = S.planYm || S.ym; openModal(`<h2>جدول الدوام — ${ymName(ym)}</h2><p class="sm mut" style="margin-top:0">سطر لكل قاعدة: <b>رقم الموظف، الأيام أو التواريخ، الوقت</b>.</p>
@@ -2275,7 +2284,7 @@ const A = {
     const p = (S.proofs || []).find(x => x.id === d.id); if(!p) return;
     if(!(await Store.update('proof', p.id, { status: 'ok', by: S.me || 'admin', at: Date.now(), pts: (p.pts || 0) + (p.held || 0), held: 0 }))) return;
     if(p.held > 0){ // منح النقاط المعلّقة بعد اعتماد المدقق
-      const sm = S.sums.find(s => s.staff === p.staff && s.ym === p.ym), st = staffById(p.staff);
+      const sm = await sumFor(p.staff, p.ym), st = staffById(p.staff);
       if(sm) await Store.update('sum', sm.id, { pts: (sm.pts || 0) + p.held });
       if(st) await Store.update('staff', st.id, { st: { life: ((st.st || {}).life || 0) + p.held } });
     }
@@ -2290,7 +2299,7 @@ const A = {
     if(!d.ok) return confirmBox('رفض العملية وخصم نقاطها من الموظف؟', 'rvRej', d.id);
     closeModal(); const p = (S.proofs || []).find(x => x.id === d.id); if(!p) return;
     if(await Store.update('proof', p.id, { status: 'rej', by: S.me || 'admin', at: Date.now() })){
-      const sm = S.sums.find(s => s.staff === p.staff && s.ym === p.ym);
+      const sm = p.pts > 0 ? await sumFor(p.staff, p.ym) : null;
       if(sm && p.pts > 0) await Store.update('sum', sm.id, { pts: Math.max(0, (sm.pts || 0) - p.pts), rej: (sm.rej || 0) + 1 });
       const st = staffById(p.staff); if(st && p.pts > 0) await Store.update('staff', st.id, { st: { life: Math.max(0, ((st.st || {}).life || 0) - p.pts) } });
       toast('تم الرفض وخصم ' + p.pts + ' نقطة.');
