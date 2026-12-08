@@ -15,6 +15,8 @@ import json, os, sys, time, threading, subprocess, collections, hashlib, math, r
 
 DAY = lambda t: time.strftime('%Y-%m-%d', time.localtime(t))
 NOWIN = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+try: from winjob import own   # تنسد ويّا مِرصاد على ويندوز
+except Exception: own = lambda p: p
 LOWPRI = 0x00004000 if os.name == 'nt' else 0   # BELOW_NORMAL_PRIORITY_CLASS: التحليل ما ياخذ المعالج من البث
 
 DEFAULTS = {'enabled': False, 'cam': '', 'stream': 2, 'fps': 3, 'line': None, 'in_side': 1, 'hours': '08:00-22:00', 'off_days': [],
@@ -372,7 +374,7 @@ def worker_main(argv):
         while True:
             t_run = time.time(); err = collections.deque(maxlen=8)
             try:
-                p = st['ffproc'] = subprocess.Popen(cmd(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NOWIN | LOWPRI)
+                p = st['ffproc'] = own(subprocess.Popen(cmd(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NOWIN | LOWPRI))
                 threading.Thread(target=lambda: [err.append(l[:200]) for l in iter(p.stderr.readline, b'')], daemon=True).start()
                 for b in read_bmps(p.stdout):
                     with cv:
@@ -688,7 +690,7 @@ class Counter:
             args = [sys.executable, '--count-worker', '-'] if self.bundle else [sys.executable, os.path.abspath(__file__), '--count-worker', '-']
             t0 = time.time()
             try:
-                p = self.wp = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NOWIN | LOWPRI)
+                p = self.wp = own(subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NOWIN | LOWPRI))
                 p.stdin.write(wcfg.encode()); p.stdin.close()
             except Exception as e:
                 self.hb = {'err': str(e)[:160]}; time.sleep(5); continue
@@ -753,7 +755,7 @@ class Counter:
             args = [self.FF, '-nostdin', '-loglevel', 'error', *inp, '-map', '0:v:0', '-c', 'copy', '-f', 'segment', '-segment_time', '2', '-segment_wrap', '60',
                     '-reset_timestamps', '1', '-segment_format', 'mpegts', os.path.join(rd, 's%02d.ts')]
             t0 = time.time()
-            try: p = self.rec = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, creationflags=NOWIN)
+            try: p = self.rec = own(subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, creationflags=NOWIN))
             except Exception as e: self.log('[عدّاد] المسجّل ما اشتغل: %s' % e); time.sleep(5); continue
             errs = collections.deque(maxlen=6)
             threading.Thread(target=lambda: [errs.append(l[:200]) for l in iter(p.stderr.readline, b'')], daemon=True).start()

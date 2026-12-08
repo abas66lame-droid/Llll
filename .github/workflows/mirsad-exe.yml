@@ -144,8 +144,14 @@ jobs:
           if (-not ($rv -match 'Mirsad\.exe')) { throw "autostart not in the Run key: $rv" }
           Invoke-WebRequest -Uri http://127.0.0.1:8765/autostart -Method Post -Body 'on=0' -UseBasicParsing | Out-Null
           if ((Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name Mirsad -ErrorAction SilentlyContinue)) { throw 'autostart off did not remove the Run key' }
+          $ffn = @(Get-Process -Name ffmpeg -ErrorAction SilentlyContinue).Count
+          Write-Host "ffmpeg running before the kill: $ffn"
           Get-Process -Name Mirsad -ErrorAction SilentlyContinue | Stop-Process -Force
           Stop-Process -Id $p.Id -ErrorAction SilentlyContinue
+          # (مراجعة 2026-12-08) مِرصاد انسدّ بالقوة: ffmpeg اللي شغّله (مسجّل العدّاد) لازم ينسد وياه، مو يبقى يمسك جهاز التسجيل
+          Start-Sleep -Seconds 6
+          $left = @(Get-Process -Name ffmpeg -ErrorAction SilentlyContinue)
+          if ($left.Count) { $left | Stop-Process -Force; throw "ffmpeg left running after Mirsad was killed: $($left.Count) (before: $ffn)" }
           Write-Host ('Mirsad.exe MB: ' + [math]::Round((Get-Item dist\Mirsad.exe).Length / 1MB))
       # مختبر Molmo2 (طلب المستخدم 2026-12-07): برنامج صغير لحاله بنفس ربط الكاميرات، واجهته /lab بس، يجرّب Molmo2 المضغوط (بلا جدار ولا محرك ولا عدّاد)
       - name: Build Mirsad-Molmo.exe (lab)

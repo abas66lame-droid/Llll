@@ -11,6 +11,7 @@
 import json, os, sys, time, threading, subprocess, shutil, urllib.parse, urllib.request, socket, uuid, re, webbrowser, collections, hashlib, select
 import xml.etree.ElementTree as ET
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from winjob import own   # البرامج اللي يشغّلها مِرصاد تنسد وياه على ويندوز
 try: import mirsad_count   # عدّاد الكراتين (ملف بجانب الجسر؛ داخل Mirsad.exe مع البرنامج)
 except Exception: mirsad_count = None
 try: import mirsad_scale   # ميزان العلّاگات (ESP32 + خلية وزن)
@@ -258,7 +259,7 @@ class Full:
             if self.users > 0 and not self.running() and time.time() - self.t0 > 4 and self.cam.alive:
                 self.t0 = time.time()
                 try:
-                    p = self.proc = subprocess.Popen(self.cam.cmd(full=True), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                    p = self.proc = own(subprocess.Popen(self.cam.cmd(full=True), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL))
                     threading.Thread(target=self.pump, args=(p,), daemon=True).start()
                 except Exception: pass
 
@@ -358,7 +359,7 @@ class Cam:
             if not self.alive: return
             try:
                 t_run, n_run, self.stalled = time.time(), self.n, False
-                p = self.proc = subprocess.Popen(self.cmd(), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                p = self.proc = own(subprocess.Popen(self.cmd(), stdout=subprocess.PIPE, stderr=subprocess.PIPE))
                 if not self.alive: p.kill()   # stop() وصل أثناء إنشاء العملية: لا نترك ffmpeg يتيماً
                 tail = collections.deque(maxlen=30); self.prog.clear(); self.slow = False
                 threading.Thread(target=self.drain, args=(p, tail), daemon=True).start()
@@ -2637,7 +2638,7 @@ def g2r_start(cams):
     fp = os.path.join(HERE, 'mirsad_go2rtc.yaml')
     with open(fp, 'w', encoding='utf-8') as fh: json.dump(conf, fh, ensure_ascii=False, indent=1)
     tail = collections.deque(maxlen=20)
-    p = subprocess.Popen([exe, '-config', fp], cwd=HERE, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    p = own(subprocess.Popen([exe, '-config', fp], cwd=HERE, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)))
     threading.Thread(target=lambda: [tail.append(l[:300]) for l in iter(p.stdout.readline, b'')], daemon=True).start()
     G2R.update(proc=p, names=names, tail=tail)
     for _ in range(40):
