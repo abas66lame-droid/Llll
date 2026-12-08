@@ -90,5 +90,43 @@ def health():
     assert set(h) >= {'cams', 'ok', 'down', 'drops', 'up_h', 'disk_gb', 'ai'} and h['cams'] == 0 and h['disk_gb'] is not None, h
     print('✓ صحة النظام للتقرير اليومي')
 
+def autostart():
+    """التشغيل التلقائي بسجل ويندوز (يقبل مسار عربي)، والملف القديم Mirsad.cmd ينشال؛ سجل وهمي."""
+    reg = type('R', (), {})(); reg.vals = {}
+    reg.HKEY_CURRENT_USER, reg.KEY_SET_VALUE, reg.REG_SZ = 1, 2, 1
+    reg.OpenKey = lambda root, path, z, acc: path
+    reg.SetValueEx = lambda k, n, z, t, v: reg.vals.__setitem__((k, n), v)
+    def dele(k, n):
+        if (k, n) not in reg.vals: raise OSError('missing')
+        del reg.vals[(k, n)]
+    reg.DeleteValue = dele; reg.CloseKey = lambda k: None
+    st = tempfile.mkdtemp(); old = os.path.join(st, 'Mirsad.cmd'); open(old, 'w').write('x')
+    exe = r'C:\Users\عباس\Desktop\مرصاد\Mirsad.exe'
+    B.autostart_set(True, exe=exe, startup=st, reg=reg)
+    assert reg.vals == {(B.RUN_KEY, 'Mirsad'): '"%s"' % exe}, reg.vals
+    assert not os.path.exists(old)
+    B.autostart_set(False, exe=exe, startup=st, reg=reg); assert not reg.vals
+    B.autostart_set(False, exe=exe, startup=st, reg=reg)   # مرة ثانية: ما يوگع
+    print('✓ التشغيل التلقائي بالسجل (مسار عربي)، والملف القديم ينشال')
+
+def one_copy():
+    """نسخة ثانية من الجسر على نفس المنفذ ما تشتغل: تطلع وحدها والأولى تبقى."""
+    import subprocess, socket as so
+    s = so.socket(); s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]; s.close()
+    d = tempfile.mkdtemp(); cfg = os.path.join(d, 'cameras.json'); json.dump({'cameras': [], 'port': port}, open(cfg, 'w'))
+    br = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'bridge', 'mirsad_bridge.py')
+    env = dict(os.environ, MIRSAD_AUTO_AI='')
+    p1 = subprocess.Popen([sys.executable, br, cfg], cwd=d, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(50):
+            if B.running_already(port): break
+            time.sleep(0.2)
+        assert B.running_already(port)
+        t = time.time(); r = subprocess.run([sys.executable, br, cfg], cwd=d, env=env, capture_output=True, text=True, timeout=30)
+        assert r.returncode == 0 and 'شغّال من قبل' in r.stdout and time.time() - t < 15, (r.returncode, r.stdout[-300:], r.stderr[-300:])
+        assert p1.poll() is None and B.running_already(port)
+    finally: p1.kill()
+    print('✓ نسخة ثانية من مِرصاد تطلع وحدها والأولى تبقى شغّالة')
+
 if __name__ == '__main__':
-    archive(); safe_json(); ai_recover(); health(); print('كل فحوص صيانة الجسر نجحت')
+    archive(); safe_json(); ai_recover(); health(); autostart(); one_copy(); print('كل فحوص صيانة الجسر نجحت')

@@ -582,7 +582,7 @@ async function aiPull(){ const r=await (await fetch('/ai/pull',{method:'POST',bo
 aiCheck();
 async function save(){ const b=new URLSearchParams(); document.querySelectorAll('[data-ch]').forEach(x=>{ if(x.checked){ b.append('ch',x.dataset.ch); b.append('name',document.querySelector('[data-nm="'+x.dataset.ch+'"]').value); } });
   if(!b.getAll('ch').length) return note('m3','أشّر على كاميرا وحدة على الأقل',1);
-  b.append('json','1'); const r=await (await fetch('/setup',{method:'POST',body:b})).json(); if($('auto')&&$('auto').checked) fetch('/autostart',{method:'POST',body:'on=1'});
+  b.append('json','1'); const r=await (await fetch('/setup',{method:'POST',body:b})).json(); if($('auto')) fetch('/autostart',{method:'POST',body:'on='+($('auto').checked?1:0)});
   note('m3','✅ تم: '+r.total+' كاميرا من '+r.nvrs+' جهاز تسجيل. ينفتح جدار الكاميرات وتبدي المراقبة بعد ثواني… (لجهاز ثاني: ارجع لهاي الصفحة واضغط «أضف جهاز تسجيل ثاني»)'); setTimeout(()=>location.href='/cameras',4000); }
 </script></body></html>"""
     return (html.replace('__MSG__', '<div class="msg">%s</div>' % esc(msg) if msg else '').replace('__HOST__', esc(n.get('host', '')))
@@ -2088,16 +2088,13 @@ class H(BaseHTTPRequestHandler):
                 cfg_write(cfg); load_cams(cfg); CFG.clear(); CFG.update(cfg)
             WALLHB['t'] = time.time(); WALLHB['stop'] = False
             return self.plain(200, {'ok': True, 'n': len(cfg['wall'])})
-        if route == 'autostart':   # اختصار في مجلد «بدء التشغيل» بويندوز: يفتح مِرصاد وحده كل صباح
-            self.rfile.read(int(self.headers.get('Content-Length', 0) or 0))
+        if route == 'autostart':   # يفتح مِرصاد وحده كل ما تشتغل الحاسبة (بسجل ويندوز)
+            body = self.rfile.read(int(self.headers.get('Content-Length', 0) or 0))
+            q = urllib.parse.parse_qs(body.decode('utf-8', 'replace')) if body else {}
             ok = False
             if os.name == 'nt':
-                try:
-                    st = os.path.join(os.environ.get('APPDATA', ''), r'Microsoft\Windows\Start Menu\Programs\Startup')
-                    exe = sys.executable if BUNDLE else '"%s" "%s"' % (sys.executable, os.path.abspath(__file__))
-                    open(os.path.join(st, 'Mirsad.cmd'), 'w', encoding='utf-8').write('@echo off\r\ncd /d "%s"\r\nstart "" %s\r\n' % (HERE, ('"%s"' % exe) if BUNDLE else exe))
-                    ok = True
-                except Exception: pass
+                try: ok = autostart_set((q.get('on') or ['1'])[0] != '0')
+                except Exception as e: cam_log('[تشغيل] التشغيل التلقائي ما انحفظ: %s' % e)
             return self.jsend({'ok': ok})
         if route == 'channels':   # حفظ عنوان الجهاز والمستخدم وكلمة السر، ثم جلب قائمة الكاميرات منه
             q = urllib.parse.parse_qs(self.rfile.read(int(self.headers.get('Content-Length', 0) or 0)).decode('utf-8'), keep_blank_values=True)
@@ -2733,6 +2730,58 @@ def no_quickedit():
         k = ctypes.windll.kernel32; h = k.GetStdHandle(-10); m = ctypes.c_uint32()
         if k.GetConsoleMode(h, ctypes.byref(m)): k.SetConsoleMode(h, (m.value & ~0x0040) | 0x0080)
     except Exception: pass
+class Srv(ThreadingHTTPServer):
+    """(مراجعة 2026-12-08) ويندوز: بايثون يفتح المنفذ بـ SO_REUSEADDR، وبويندوز هذا يخلّي نسختين من مِرصاد تفتحن نفس المنفذ سوا
+    (ضغطة مرتين، أو التشغيل التلقائي + فتح باليد): الكاميرات تنسحب مرتين وكل وحدة تكتب على نفس الملفات. هنا المنفذ لنسخة وحدة بس."""
+    allow_reuse_address = os.name != 'nt'
+    def server_bind(self):
+        if os.name == 'nt' and hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def running_already(port):
+    """مِرصاد ثاني شغّال على هالمنفذ؟ (يجاوب /health.json)"""
+    try:
+        op = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # بلا بروكسي الويندوز (لو مضبوط، يلزم حتى 127.0.0.1)
+        with op.open('http://127.0.0.1:%d/health.json' % port, timeout=3) as r:
+            return 'cams' in json.loads(r.read().decode('utf-8'))
+    except Exception: return False
+
+
+RUN_KEY = r'Software\Microsoft\Windows\CurrentVersion\Run'
+def autostart_set(on, exe=None, startup=None, reg=None):
+    """التشغيل التلقائي مع ويندوز. (مراجعة 2026-12-08) كان ملف Mirsad.cmd بمجلد بدء التشغيل مكتوب UTF-8، وويندوز يقرا ملفات cmd بترميز
+    قديم: إذا مسار البرنامج بيه حرف عربي (مجلد «مرصاد» أو اسم مستخدم عربي) ما يشتغل أبد وبلا أي رسالة.
+    هسة بالسجل (Run) اللي يقبل أي حرف، والملف القديم ينشال حتى ما يشتغل مرتين."""
+    if reg is None:
+        import winreg as reg
+    exe = exe or (sys.executable if BUNDLE else None)
+    startup = startup or os.path.join(os.environ.get('APPDATA', ''), r'Microsoft\Windows\Start Menu\Programs\Startup')
+    old = os.path.join(startup, 'Mirsad.cmd')
+    k = reg.OpenKey(reg.HKEY_CURRENT_USER, RUN_KEY, 0, reg.KEY_SET_VALUE)
+    try:
+        if on:
+            cmd = '"%s"' % exe if exe else '"%s" "%s" --open' % (sys.executable, os.path.abspath(__file__))
+            reg.SetValueEx(k, 'Mirsad', 0, reg.REG_SZ, cmd)
+        else:
+            try: reg.DeleteValue(k, 'Mirsad')
+            except OSError: pass
+    finally: reg.CloseKey(k)
+    try:
+        if os.path.exists(old): os.remove(old)
+    except OSError: pass
+    return True
+
+
+def autostart_migrate(startup=None, reg=None):
+    """نسخة قديمة سوّت Mirsad.cmd: ننقله للسجل مرة وحدة."""
+    startup = startup or os.path.join(os.environ.get('APPDATA', ''), r'Microsoft\Windows\Start Menu\Programs\Startup')
+    if os.path.exists(os.path.join(startup, 'Mirsad.cmd')):
+        try: autostart_set(True, startup=startup, reg=reg); cam_log('[تشغيل] التشغيل التلقائي انتقل من ملف بدء التشغيل للسجل')
+        except Exception as e: cam_log('[تشغيل] ما گدرت أنقل التشغيل التلقائي: %s' % e)
+
+
 def main():
     global CFG_PATH, HERE
     if '--count-worker' in sys.argv:   # عملية تحليل العدّاد (يشغّلها الجسر نفسه، منفصلة عن البث)
@@ -2741,7 +2790,16 @@ def main():
     if BUNDLE: HERE = os.path.dirname(os.path.abspath(sys.executable)); CFG_PATH = os.path.join(HERE, 'cameras.json')
     args = [a for a in sys.argv[1:] if not a.startswith('--')]
     if args: CFG_PATH = os.path.abspath(args[0])
+    if BUNDLE:
+        try: os.chdir(HERE)   # من التشغيل التلقائي المجلد الحالي يكون System32
+        except OSError: pass
     cfg = cfg_read() or {}
+    port0 = int(cfg.get('port', 8765))
+    if running_already(port0):   # مِرصاد مفتوح من قبل: نفتح جداره بس ونطلع، مو نسخة ثانية تسحب الكاميرات مرة ثانية
+        print('مِرصاد شغّال من قبل — فتحت لك شاشته.', flush=True)
+        if BUNDLE or '--open' in sys.argv: webbrowser.open('http://127.0.0.1:%d/cameras' % port0)
+        return
+    if BUNDLE and os.name == 'nt': autostart_migrate()
     if FFMPEG == 'ffmpeg' and not shutil.which('ffmpeg'):
         print('تنبيه: ffmpeg غير موجود. نزّله من ffmpeg.org وأضفه للـ PATH.', flush=True)
     load_cams(cfg); CFG.update(cfg)
@@ -2751,7 +2809,11 @@ def main():
     print('جسر مِرصاد يعمل: http://%s:%d — %d كاميرا. الإعداد: http://127.0.0.1:%d/setup' % (host, port, len(CAMS), port), flush=True)
     for c in CAMS.values():
         print('  %-10s %s' % (c.id, c.status()['source']), flush=True)
-    srv = ThreadingHTTPServer((host, port), H)
+    try: srv = Srv((host, port), H)
+    except OSError as e:
+        print('المنفذ %d مشغول (%s): يمكن مِرصاد ثاني شغّال. سكّره وافتح مِرصاد مرة وحدة.' % (port, e), flush=True)
+        if BUNDLE: time.sleep(15)   # حتى يلحق يقرا الرسالة قبل ما تتسكر الشاشة
+        return
     if host == '127.0.0.1':   # عناوين الكاميرات (k….localhost) المتصفح يجرّبها على ::1 أولاً: نسمع هناك هم حتى ما يتأخر الاتصال
         try:
             class S6(ThreadingHTTPServer): address_family = socket.AF_INET6

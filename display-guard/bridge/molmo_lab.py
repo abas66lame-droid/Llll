@@ -174,6 +174,8 @@ class LabH(B.H):
         return super().do_GET()
     def do_POST(self):
         path = urllib.parse.urlsplit(self.path).path.strip('/')
+        if path == 'autostart':   # (مراجعة 2026-12-08) صفحة الإعداد المشتركة كانت تسجّل المختبر بمكان مِرصاد بالتشغيل التلقائي: المختبر ما يتسجّل
+            self.rfile.read(int(self.headers.get('Content-Length', 0) or 0)); return self.jsend({'ok': False})
         if path.startswith('lab/'):
             n = int(self.headers.get('Content-Length', 0) or 0)
             if n > 64 * 1024 or not self.local_host(): self.rfile.read(n); return self.plain(403)
@@ -197,7 +199,7 @@ def main():
     if args: B.CFG_PATH = os.path.abspath(args[0]); B.HERE = os.path.dirname(B.CFG_PATH)
     cfg = cfg_now(); B.CFG.update(cfg); PORT = int(os.environ.get('MIRSAD_LAB_PORT') or cfg.get('lab_port') or PORT)
     print('مختبر Molmo2 يعمل: http://127.0.0.1:%d/lab — الإعداد: http://127.0.0.1:%d/setup' % (PORT, PORT), flush=True)
-    srv = ThreadingHTTPServer(('127.0.0.1', PORT), LabH)
+    srv = B.Srv(('127.0.0.1', PORT), LabH)   # نسخة وحدة على المنفذ (ويندوز كان يقبل نسختين)
     threading.Thread(target=lab_ai, daemon=True).start()
     B.keep_awake()
     if B.BUNDLE or '--open' in sys.argv:

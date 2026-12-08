@@ -134,6 +134,16 @@ jobs:
           $okb = $false
           foreach ($i in 1..10) { Start-Sleep -Seconds 2; if ((Test-Path dist\store.json.bak) -and ((Get-Content dist\store.json -Raw) -match 'site.{0,6}b')) { $okb = $true; break } }
           if (-not $okb) { throw 'safe save (store.json + .bak) does not work on Windows' }
+          # (مراجعة 2026-12-08) نسخة ثانية على نفس المنفذ: ويندوز كان يقبلها (SO_REUSEADDR). لازم تطلع وحدها والأولى تبقى
+          $p2 = Start-Process -FilePath dist\Mirsad.exe -ArgumentList 'smoke.json' -PassThru
+          if (-not $p2.WaitForExit(40000)) { $p2.Kill(); throw 'a second Mirsad.exe kept running next to the first' }
+          Invoke-WebRequest -Uri http://127.0.0.1:8765/health.json -UseBasicParsing | Out-Null
+          # التشغيل التلقائي بسجل ويندوز (مو ملف cmd يخرب بالمسار العربي)
+          Invoke-WebRequest -Uri http://127.0.0.1:8765/autostart -Method Post -Body 'on=1' -UseBasicParsing | Out-Null
+          $rv = (Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name Mirsad -ErrorAction SilentlyContinue).Mirsad
+          if (-not ($rv -match 'Mirsad\.exe')) { throw "autostart not in the Run key: $rv" }
+          Invoke-WebRequest -Uri http://127.0.0.1:8765/autostart -Method Post -Body 'on=0' -UseBasicParsing | Out-Null
+          if ((Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name Mirsad -ErrorAction SilentlyContinue)) { throw 'autostart off did not remove the Run key' }
           Get-Process -Name Mirsad -ErrorAction SilentlyContinue | Stop-Process -Force
           Stop-Process -Id $p.Id -ErrorAction SilentlyContinue
           Write-Host ('Mirsad.exe MB: ' + [math]::Round((Get-Item dist\Mirsad.exe).Length / 1MB))
