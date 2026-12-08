@@ -94,6 +94,9 @@ const signIn = async r => r && r.token ? idToken(r.token) : null;
   check('staff_cannot_write_approved_ref_marker', !(await put('zones/z1', { ref: { ok: true, n: 0, d0: 1e9 } }, STAFF, ['ref'])));
   check('staff_can_propose_ref', await put('zones/z1', { ref: { ok: false, n: 2, d0: 1 } }, STAFF, ['ref']) && await put('ref/z1', { ok: false, zone: 'z1' }, STAFF));
   await put('zones/z1', { ref: { ok: true, n: 2, d0: 1 } }, ADMIN, ['ref']); await put('ref/z1', { ok: true, zone: 'z1' }, ADMIN);
+  await put('zones/z1', { ref: null }, ADMIN, ['ref']);   // المشرف حذف المرجع (refDel يخزّن null)
+  check('staff_can_propose_ref_after_delete', await put('zones/z1', { ref: { ok: false, n: 2, d0: 1 } }, STAFF, ['ref']));
+  await put('zones/z1', { ref: { ok: true, n: 2, d0: 1 } }, ADMIN, ['ref']);
   check('staff_cannot_overwrite_approved_ref', !(await put('zones/z1', { ref: { ok: false, n: 1, d0: 1 } }, STAFF, ['ref'])) && !(await put('ref/z1', { ok: false, zone: 'z1' }, STAFF)));
   check('staff_still_cleans', await put('zones/z1', { lastClean: Date.now(), lastBy: 's101' }, STAFF, ['lastClean', 'lastBy']));
   check('staff_writes_own_sum', await put('sum/s101_202612', { staff: 's101', pts: 5 }, STAFF));

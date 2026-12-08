@@ -29,9 +29,10 @@ service cloud.firestore {
       allow update: if isAdmin() || (manager() && active())
         || (active() && onlyKeys(['lastClean', 'lastBy', 'lastIdx', 'flaggedAt', 'flaggedBy', 'ops', 'lc', 'ref'])
             && request.resource.data.get('lastBy', '') in [resource.data.get('lastBy', ''), sid()]
-            // المرجع من الموظف يبقى «بانتظار الاعتماد» وما يكتب فوگ مرجع معتمد (كان يكدر يطفي فحص الغبار بمرجع وهمي)
+            // المرجع من الموظف يبقى «بانتظار الاعتماد» وما يكتب فوگ مرجع معتمد (كان يكدر يطفي فحص الغبار بمرجع وهمي).
+            // (مراجعة 2026-12-08) المرجع المحذوف ينحفظ null: كان الفحص يغلط عليه فالموظف ما يگدر يصوّر مرجع جديد بعد الحذف
             && (!('ref' in request.resource.data.diff(resource.data).affectedKeys())
-                || (request.resource.data.ref.ok == false && resource.data.get('ref', {'ok': false}).get('ok', false) == false))
+                || (request.resource.data.ref.ok == false && (resource.data.get('ref', null) == null || resource.data.ref.get('ok', false) == false)))
             && request.resource.data.get('flaggedBy', '') in [resource.data.get('flaggedBy', ''), sid()]);
     }
 
