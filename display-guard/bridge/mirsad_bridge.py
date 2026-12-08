@@ -425,7 +425,12 @@ def json_read(path, default=None):
     """(مراجعة 2026-12-08) ملف تلف (الحاسبة انطفت وهو ينكتب) ما يوگف البرنامج: نقرا النسخة الاحتياطية «‎.bak»."""
     for f in (path, path + '.bak'):
         try:
-            with open(f, encoding='utf-8-sig') as h: return json.load(h)
+            for k in range(6):   # ويندوز: لحظة الاستبدال (os.replace) أو برنامج حماية ماسك الملف = PermissionError مؤقت، مو تلف
+                try:
+                    with open(f, encoding='utf-8-sig') as h: return json.load(h)
+                except PermissionError:
+                    if k == 5: raise
+                    time.sleep(0.05 * (k + 1))
         except FileNotFoundError: continue
         except Exception:
             try: cam_log('[حفظ] الملف %s تالف، استعملنا النسخة الاحتياطية' % os.path.basename(f)) if f == path else None
@@ -2814,11 +2819,22 @@ def main():
     print('جسر مِرصاد يعمل: http://%s:%d — %d كاميرا. الإعداد: http://127.0.0.1:%d/setup' % (host, port, len(CAMS), port), flush=True)
     for c in CAMS.values():
         print('  %-10s %s' % (c.id, c.status()['source']), flush=True)
-    try: srv = Srv((host, port), H)
-    except OSError as e:
-        print('المنفذ %d مشغول (%s): يمكن مِرصاد ثاني شغّال. سكّره وافتح مِرصاد مرة وحدة.' % (port, e), flush=True)
-        if BUNDLE: time.sleep(15)   # حتى يلحق يقرا الرسالة قبل ما تتسكر الشاشة
-        return
+    # (مراجعة 2026-12-08) بعد ما مِرصاد ينسد (أو يتعطّل) ويندوز يبقى ماسك المنفذ شوية (اتصالات تخلص): ننتظر لحد 4 دقايق بدل ما نطلع،
+    # وإذا بهالوقت اشتغلت نسخة ثانية نفتح شاشتها ونطلع
+    srv, t_end, told = None, time.time() + float(os.environ.get('MIRSAD_BIND_WAIT', 240)), False
+    while srv is None:
+        try: srv = Srv((host, port), H)
+        except OSError as e:
+            if running_already(port):
+                print('مِرصاد شغّال من قبل — فتحت لك شاشته.', flush=True)
+                if BUNDLE or '--open' in sys.argv: webbrowser.open('http://127.0.0.1:%d/cameras' % port)
+                return
+            if time.time() > t_end:
+                print('المنفذ %d مشغول (%s): برنامج ثاني ماسكه. سكّره (أو طفّي الحاسبة وشغّلها) وافتح مِرصاد مرة ثانية.' % (port, e), flush=True)
+                if BUNDLE: time.sleep(15)   # حتى يلحق يقرا الرسالة قبل ما تتسكر الشاشة
+                return
+            if not told: told = True; print('المنفذ %d بعده محجوز من التشغيلة السابقة، أنتظره يفضى…' % port, flush=True)
+            time.sleep(3)
     if host == '127.0.0.1':   # عناوين الكاميرات (k….localhost) المتصفح يجرّبها على ::1 أولاً: نسمع هناك هم حتى ما يتأخر الاتصال
         try:
             class S6(ThreadingHTTPServer): address_family = socket.AF_INET6

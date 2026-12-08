@@ -125,8 +125,19 @@ def one_copy():
         t = time.time(); r = subprocess.run([sys.executable, br, cfg], cwd=d, env=env, capture_output=True, text=True, timeout=30)
         assert r.returncode == 0 and 'شغّال من قبل' in r.stdout and time.time() - t < 15, (r.returncode, r.stdout[-300:], r.stderr[-300:])
         assert p1.poll() is None and B.running_already(port)
-    finally: p1.kill()
-    print('✓ نسخة ثانية من مِرصاد تطلع وحدها والأولى تبقى شغّالة')
+    finally: p1.kill(); p1.wait()
+    # المنفذ محجوز شوية بعد التشغيلة السابقة (برنامج ثاني ماسكه 5 ثواني): مِرصاد ينتظره ويشتغل، مو يطلع
+    hold = so.socket(); hold.setsockopt(so.SOL_SOCKET, so.SO_REUSEADDR, 1); hold.bind(('127.0.0.1', port)); hold.listen(1)
+    p2 = subprocess.Popen([sys.executable, br, cfg], cwd=d, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    try:
+        time.sleep(5); assert p2.poll() is None, 'exited while the port was busy'
+        hold.close()
+        for _ in range(50):
+            if B.running_already(port): break
+            time.sleep(0.2)
+        assert B.running_already(port), 'did not start after the port was free'
+    finally: p2.kill(); p2.wait()
+    print('✓ نسخة ثانية من مِرصاد تطلع وحدها والأولى تبقى شغّالة، والمنفذ المحجوز شوية ينتظره')
 
 if __name__ == '__main__':
     archive(); safe_json(); ai_recover(); health(); autostart(); one_copy(); print('كل فحوص صيانة الجسر نجحت')
