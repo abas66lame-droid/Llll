@@ -38,5 +38,11 @@ const req = (body, key = 'test-guard', method = 'POST') => ({ method, body, get:
   o = res(); await J.handle(req({}, 'test-guard', 'GET'), o, () => fake(ok({}))); t('GET -> 405', o.code === 405);
   let last; for(let i = 0; i < 6; i++){ last = res(); await J.handle(req({ images: [{ label: 'before', data: img }] }), last, () => fake(ok({ verdict: 'no_change', item: '', summary: 's', confidence: .9, risk: 'low' }))); }
   t('daily limit -> 429', last.code === 429);
+  // الحد يومي مشترك بين نسخ الخادم (مو بذاكرة النسخة): عدّاد خارجي يقول 9999 = مرفوض حتى لو نسخة جديدة
+  let calls = 0; o = res(); await J.handle(req({ images: [{ label: 'before', data: img }] }), o, () => { calls++; return fake(ok({})); }, async () => 9999);
+  t('shared counter over the limit -> 429 without calling Claude', o.code === 429 && calls === 0);
+  o = res(); await J.handle(req({ images: [{ label: 'before', data: img }] }), o, () => fake(ok({ verdict: 'no_change', item: '', summary: 's', confidence: .9, risk: 'low' })), async () => 1);
+  t('shared counter under the limit -> judged', o.code === 200);
+  t('no database -> falls back to the memory counter', typeof (await J.fsCount('2026-01-01')) === 'number');
   process.exit(fails ? 1 : 0);
 })();

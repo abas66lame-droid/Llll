@@ -55,6 +55,15 @@ const LABELS = {
 const clean = (s, n = 200) => String(s == null ? '' : s).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
 const sameKey = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 let day = '', used = 0;
+const memCount = async d => { if(d !== day){ day = d; used = 0; } return ++used; };
+// (مراجعة 2026-12-08) العدّاد بالذاكرة يرجع صفر كل ما تنطفي النسخة وتشتغل من جديد (يصير كثير)، فالحد اليومي كان ينكسر ورمز ربط مسرّب
+// يگدر يصرف رصيد Claude بلا حد. هسة العدّ بقاعدة البيانات (judgeUse/<اليوم>) بمعاملة؛ إذا القاعدة ما جاوبت نرجع لعدّاد الذاكرة.
+async function fsCount(d){
+  try{
+    const { getFirestore } = require('firebase-admin/firestore'); const db = getFirestore(), ref = db.doc('judgeUse/' + d);
+    return await db.runTransaction(async t => { const s = await t.get(ref), n = ((s.exists && s.data().n) || 0) + 1; t.set(ref, { n, at: Date.now() }); return n; });
+  }catch(e){ console.error('judge counter', e.message); return memCount(d); }
+}
 
 // يبني الطلب ويستدعي Claude ويرجع الحكم بعد التحقق منه. يُختبر محلياً بعميل وهمي (client).
 async function judge(body, client){
@@ -91,15 +100,14 @@ async function judge(body, client){
     usage: res.usage ? { in: res.usage.input_tokens, out: res.usage.output_tokens } : undefined } };
 }
 
-async function handle(req, res, makeClient){
+async function handle(req, res, makeClient, count = memCount){
   if(req.method !== 'POST') return res.status(405).json({ error: 'POST فقط' });
   const key = GUARD_KEY.value(), apiKey = ANTHROPIC_API_KEY.value();
   if(!key || !apiKey) return res.status(503).json({ error: 'الحكم الذكي غير مُعدّ على الخادم (ANTHROPIC_API_KEY و GUARD_KEY)' });
   if(!sameKey(req.get('x-guard-key') || '', key)) return res.status(401).json({ error: 'رمز الربط غير صحيح' });
   const body = req.body || {};
   if(body.ping) return res.json({ ok: true, models: MODELS });
-  const d = new Date().toISOString().slice(0, 10); if(d !== day){ day = d; used = 0; }
-  if(++used > (parseInt(GUARD_DAILY.value(), 10) || 3000)) return res.status(429).json({ error: 'تجاوز الحد اليومي للطلبات' });
+  if(await count(new Date().toISOString().slice(0, 10)) > (parseInt(GUARD_DAILY.value(), 10) || 3000)) return res.status(429).json({ error: 'تجاوز الحد اليومي للطلبات' });
   try{
     const r = await judge(body, makeClient(apiKey));
     res.status(r.status).json(r.out);
@@ -115,5 +123,6 @@ async function handle(req, res, makeClient){
 
 exports.judge = judge;
 exports.handle = handle;
+exports.fsCount = fsCount;
 // (مراجعة 2026-12-08) العدّاد اليومي بذاكرة النسخة، فنسختين بس حتى الحد الحقيقي ما يصير 10 أضعاف GUARD_DAILY
-exports.judgeEvent = onRequest({ cors: true, timeoutSeconds: 120, memory: '256MiB', maxInstances: 2 }, (req, res) => handle(req, res, apiKey => new Anthropic({ apiKey, maxRetries: 2 })));
+exports.judgeEvent = onRequest({ cors: true, timeoutSeconds: 120, memory: '256MiB', maxInstances: 2 }, (req, res) => handle(req, res, apiKey => new Anthropic({ apiKey, maxRetries: 2 }), fsCount));
