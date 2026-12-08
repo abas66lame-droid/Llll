@@ -9,6 +9,7 @@ class FakeScale:
         self.unit, self.noise, self.drift, self.dev, self.fw = unit, noise, drift, dev, (3 if hooks > 1 else 1)
         self.P, self.H = [float(packs)] * hooks, [0.0] * hooks; self.extra, self.t0, self.dz = 0.0, time.time(), 0.0
         self.ring, self.seq, self.lock, self.stopped = [], 0, threading.Lock(), False
+        self.dead = set()   # (FW 4) علّاگات سلكها مفصول: القطعة تكتب لها -2147483648 والباقيات تبقى تقرا
         me = self
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a): pass
@@ -34,6 +35,7 @@ class FakeScale:
     @property
     def hand_until(self): return self.H[0]
     def raw(self, i=0):
+        if i in self.dead: return -2147483648
         t = time.time(); v = 500000 + i * 77777 + self.P[i] * self.unit + (self.extra if i == 0 else 0) + self.dz + random.gauss(0, self.noise)
         if t < self.H[i]: v += random.uniform(-0.6, 0.6) * self.unit   # الإيد تهز العلّاگة
         return int(v)

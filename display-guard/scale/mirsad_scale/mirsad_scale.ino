@@ -22,11 +22,11 @@
 #include <WiFiUdp.h>
 #include <Preferences.h>
 
-#define FW 3
+#define FW 4
 const int PIN_SCK = 4, PIN_BOOT = 0, UDP_PORT = 47800, NMAX = 8;
 const int DT_PINS[NMAX] = {16, 17, 18, 19, 21, 22, 23, 25};
 const int RING = 256;   // آخر 25 ثانية (معدّل كل 100 ms؛ مِرصاد يسحبها كل ثلث ثانية، فما تضيع قراءة)
-const int32_t SAT_HI = 8388607, SAT_LO = -8388608;
+const int32_t SAT_HI = 8388607, SAT_LO = -8388608, NOREAD = INT32_MIN;   // NOREAD: العلّاگة هاي ما تقرا (سلكها مفصول)
 
 Preferences prefs; WebServer web(80); DNSServer dns; WiFiUDP udp;
 portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED, ringMux = portMUX_INITIALIZER_UNLOCKED;
@@ -34,11 +34,28 @@ String devId, apName, scanOpts; bool apMode = false; uint32_t apSince = 0;
 volatile uint32_t seqNo = 0, lastHx = 0, hxRate = 0; uint32_t rSeq[RING]; uint32_t rMs[RING]; int32_t rRaw[RING][NMAX];
 int nCh = 0, chPin[NMAX];   // الحسّاسات الموصولة فعلاً (نعرفها وقت التشغيل)
 
-bool allReady() { for (int c = 0; c < nCh; c++) if (digitalRead(chPin[c])) return false; return true; }
+// (FW 4، مراجعة 2026-12-08) علّاگة سلكها انفصل (رجل DT تبقى HIGH) كانت توگف كل العلّاگات بالقطعة: الانتظار «كلهم جاهزين» ما يخلص أبد.
+// هسة اللي ما تجهز 300 ms تطلع من الانتظار (وتنكتب NOREAD حتى مِرصاد يگول «ما يقرا» لهاي العلّاگة بس)، وكل 5 ثواني نشوف إذا رجعت.
+bool alive[NMAX]; uint32_t lastRecheck = 0;
+bool allReady() { for (int c = 0; c < nCh; c++) if (alive[c] && digitalRead(chPin[c])) return false; return true; }
 // كل الحسّاسات ياخذون نفس الساعة (SCK): ننتظر لحد ما كلهم جاهزين، وبعدين نقرا 24 بت من كل واحد بنفس النبضات
 bool readHX(int32_t *out) {
   uint32_t t0 = millis();
-  while (!allReady()) { if (millis() - t0 > 300) return false; vTaskDelay(1); }
+  if (millis() - lastRecheck > 5000) {   // علّاگة طالعة رجعت تشتغل؟ (DT نزل LOW = عندها قراءة جاهزة)
+    lastRecheck = millis();
+    for (int c = 0; c < nCh; c++) if (!alive[c] && !digitalRead(chPin[c])) alive[c] = true;
+  }
+  while (!allReady()) {
+    if (millis() - t0 > 300) {
+      bool any = false;
+      for (int c = 0; c < nCh; c++) { if (alive[c] && digitalRead(chPin[c])) alive[c] = false; if (alive[c]) any = true; }
+      if (!any) return false;
+      t0 = millis();
+    }
+    vTaskDelay(1);
+  }
+  bool any = false; for (int c = 0; c < nCh; c++) if (alive[c]) any = true;
+  if (!any) { vTaskDelay(10); return false; }
   uint32_t v[NMAX] = {0};
   portENTER_CRITICAL(&mux);
   for (int i = 0; i < 24; i++) {
@@ -48,7 +65,8 @@ bool readHX(int32_t *out) {
   }
   digitalWrite(PIN_SCK, HIGH); delayMicroseconds(1); digitalWrite(PIN_SCK, LOW); delayMicroseconds(1);   // القناة A بتكبير 128
   portEXIT_CRITICAL(&mux);
-  for (int c = 0; c < nCh; c++) { if (v[c] & 0x800000) v[c] |= 0xFF000000; out[c] = (int32_t)v[c]; }
+  for (int c = 0; c < nCh; c++) { if (v[c] & 0x800000) v[c] |= 0xFF000000; out[c] = alive[c] ? (int32_t)v[c] : NOREAD; }
+  vTaskDelay(1);   // رجل DT لازگة LOW (قصر) كانت تخلي هالحلقة تدور بلا راحة وتجوّع الشبكة
   return true;
 }
 void detectChannels() {   // رجل DT بيها HX711 تنزل LOW كل ~100 ms؛ رجل فارغة (مسحوبة لفوگ) تبقى HIGH
@@ -59,6 +77,7 @@ void detectChannels() {   // رجل DT بيها HX711 تنزل LOW كل ~100 ms�
   while (millis() - t0 < 700) { for (int i = 0; i < NMAX; i++) if (!digitalRead(DT_PINS[i])) seen[i] = true; delay(1); }
   for (int i = 0; i < NMAX; i++) if (seen[i]) chPin[nCh++] = DT_PINS[i];
   if (!nCh) chPin[nCh++] = DT_PINS[0];   // ماكو ولا وحدة: نبقى على الأولى حتى مِرصاد يكول «الحسّاس ما يقرا»
+  for (int c = 0; c < NMAX; c++) alive[c] = true;
 }
 
 // مهمة القراءة: تجمع كل قراءات 100 ms وتحط معدّلها بالحلقة. قراءة واصلة حدّ الحسّاس تنحط كما هي حتى مِرصاد يحذّر
@@ -69,7 +88,7 @@ void hxTask(void *) {
     int32_t v[NMAX];
     if (readHX(v)) {
       lastHx = millis(); rateCnt++;
-      for (int c = 0; c < nCh; c++) { if (v[c] == SAT_HI || v[c] == SAT_LO) { sat[c] = true; satV[c] = v[c]; } else { sum[c] += v[c]; cnt[c]++; } }
+      for (int c = 0; c < nCh; c++) { if (v[c] == NOREAD) continue; if (v[c] == SAT_HI || v[c] == SAT_LO) { sat[c] = true; satV[c] = v[c]; } else { sum[c] += v[c]; cnt[c]++; } }
     }
     uint32_t now = millis();
     if (now - win >= 100) {
@@ -77,7 +96,7 @@ void hxTask(void *) {
       if (any) {
         portENTER_CRITICAL(&ringMux);
         int k = seqNo % RING; rSeq[k] = seqNo; rMs[k] = now;
-        for (int c = 0; c < nCh; c++) rRaw[k][c] = sat[c] ? satV[c] : cnt[c] ? (int32_t)(sum[c] / cnt[c]) : SAT_HI;
+        for (int c = 0; c < nCh; c++) rRaw[k][c] = sat[c] ? satV[c] : cnt[c] ? (int32_t)(sum[c] / cnt[c]) : NOREAD;
         seqNo++;
         portEXIT_CRITICAL(&ringMux);
       }

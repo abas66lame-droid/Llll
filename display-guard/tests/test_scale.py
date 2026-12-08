@@ -100,6 +100,11 @@ def sim():
         det = S.det[sid]; det.last_t = 5000.0
         res['old_readings_replay_ignored'] = det.feed(4900.0, 1) is None and det.last_t == 5000.0
     finally: shutil.rmtree(d, ignore_errors=True)
+    # (مراجعة 2026-12-08) اهتزاز دائم جديد (مروحة/ثلاجة جنب الرف): العلّاگة لازم ترجع «ثابتة» بعد دقيقتين، مو «إيد» للأبد
+    R = random.Random(5); det = mirsad_scale.Det(None); t = 0.0
+    for i in range(300): t += 0.1; det.feed(t, 400000 + R.gauss(0, 80))
+    for i in range(1500): t += 0.1; det.feed(t, 400000 + R.gauss(0, 1500))
+    res['new_vibration_relearned'] = not det.moving and (det.noise() or 0) > 600
     return res
 
 def multi():
@@ -115,6 +120,12 @@ def multi():
         fs.take(2, hook=1); e = wait(lambda: next(x for x in S.state()['scales'] if x['id'] == h2)['taken'] == 3, 10)
         others = [x for x in S.state()['scales'] if x['id'] != h2]
         res['take_counts_on_that_hook_only'] = bool(e) and all(not x['events'] for x in others)
+        # (FW 4) سلك العلّاگة الثالثة انفصل: هي بس «ما تقرا»، والثانية تبقى تحسب
+        fs.dead.add(2); time.sleep(2.5)
+        st = {x['hook']: x for x in S.state()['scales']}
+        fs.take(1, hook=1); e2 = wait(lambda: next(x for x in S.state()['scales'] if x['id'] == h2)['taken'] == 4, 10)
+        res['one_dead_hook_only'] = not st[3]['sensor'] and st[1]['sensor'] and st[2]['sensor'] and bool(e2)
+        fs.dead.clear(); time.sleep(6.5); res['dead_hook_comes_back'] = all(x['sensor'] for x in S.state()['scales'])
     finally: fs.http.shutdown(); shutil.rmtree(d, ignore_errors=True)
     return res
 

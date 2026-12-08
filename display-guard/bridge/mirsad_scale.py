@@ -39,7 +39,12 @@ class Det:
         while len(self.win) > 4 and t - self.win[0][0] > self.WS: self.win.popleft()
         if len(self.win) < 4 or t - self.win[0][0] < self.WS * 0.6: return None
         vs = [x for _, x in self.win]; m = sum(vs) / len(vs); sd = statistics.pstdev(vs); n0 = self.noise()
-        if n0 is None or sd <= 4 * n0: self.sds.append(sd)   # الإيد (تذبذب كبير) ما تدخل بحساب تذبذب القطعة
+        if n0 is None or sd <= 4 * n0: self.sds.append(sd); self.rej = 0   # الإيد (تذبذب كبير) ما تدخل بحساب تذبذب القطعة
+        else:
+            # (مراجعة 2026-12-08) التذبذب صار أعلى للأبد (مروحة، باب، ثلاجة جنبها): ولا فترة تنقبل فالتذبذب ما يتعلّم من جديد والعلّاگة
+            # تبقى «✋ إيد» للأبد. إذا دقيقة ونص كلها مرفوضة (أطول من أي إيد) نقبل هالتذبذب الجديد
+            self.rej = getattr(self, 'rej', 0) + 1
+            if self.rej >= 900: self.sds.clear(); self.sds.extend([sd] * 10); self.rej = 0
         n = self.noise() or sd
         stable = sd <= max(4 * n, 0.04 * abs(self.unit_d) if self.unit_d else 0) + 1e-9
         if not stable:
@@ -139,6 +144,7 @@ class Scales:
                     for i, raw in enumerate(raws):   # كل خام = علّاگة (القطعة تقرا لحد 8 علّاگات)
                         sub = sid if i == 0 else '%s:h%d' % (sid, i + 1)
                         if sub not in self.det: self.ensure(sub); self.log('[ميزان] القطعة %s: علّاگة %d' % (sid, i + 1))
+                        if raw is not None and int(raw) == -2147483648: d.setdefault('dead_h', {})[sub] = now; continue   # (FW 4) هاي العلّاگة ما تقرا (سلكها مفصول)، الباقيات عادي
                         if raw is None or int(raw) in (8388607, -8388608): d.setdefault('sat_h', {})[sub] = now; d['sat'] = now; continue   # الحسّاس واصل حدّه (خلية مثقلة أو سلك مفصول): ما نحسبه وزن
                         self.feed(sub, t, raw)
                 if getattr(self, '_dirty', False): self._dirty = False; self.save()
@@ -239,7 +245,7 @@ class Scales:
             now = round((det.level - c['empty']) / -u) if det and det.level is not None and u and c.get('empty') is not None else None
             lv = list(self.live.get(sid) or [])[-120:]; base = det.base if det and det.base is not None else (lv[-1][1] if lv else 0)
             out.append({'id': sid, 'name': c['name'], 'cam': c.get('cam') or '', 'online': online, 'err': d.get('err') or '', 'fill': fill,
-                        'sensor': sensor or not online, 'sat': bool(tn - ((d.get('sat_h') or {}).get(sid) or 0) < 30), 'board': self.parent(sid), 'hook': int(sid.split(':h')[1]) if ':h' in sid else 1,
+                        'sensor': (sensor and tn - ((d.get('dead_h') or {}).get(sid) or 0) > 5) or not online, 'sat': bool(tn - ((d.get('sat_h') or {}).get(sid) or 0) < 30), 'board': self.parent(sid), 'hook': int(sid.split(':h')[1]) if ':h' in sid else 1,
                         'addr': d.get('addr') or '', 'fw': d.get('fw'), 'calibrated': bool(u), 'calibrating': sid in self.calib, 'moving': bool(det and det.moving),
                         'out': taken - back, 'taken': taken, 'back': back, 'ask': sum(1 for e in E if e['kind'] == 'unsure'), 'now': now,
                         'live': [[t, round((v - base) / -u, 2) if u else round(v - base)] for t, v in lv[::2]],
