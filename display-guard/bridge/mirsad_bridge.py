@@ -11,7 +11,8 @@
 import json, os, sys, time, threading, subprocess, shutil, urllib.parse, urllib.request, socket, uuid, re, webbrowser, collections, hashlib, select
 import xml.etree.ElementTree as ET
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from winjob import own   # البرامج اللي يشغّلها مِرصاد تنسد وياه على ويندوز
+try: from winjob import own   # البرامج اللي يشغّلها مِرصاد تنسد وياه على ويندوز (فحص بناء exe يتأكد إنه موجود)
+except ImportError: own = lambda p: p
 try: import mirsad_count   # عدّاد الكراتين (ملف بجانب الجسر؛ داخل Mirsad.exe مع البرنامج)
 except Exception: mirsad_count = None
 try: import mirsad_scale   # ميزان العلّاگات (ESP32 + خلية وزن)
