@@ -2597,7 +2597,9 @@ const teachBtns = (e, cls) => e.truth ? `<span class="xs mut">${e.truth === 'fal
   : e.status !== 'incident' ? `<button class="btn xs" style="opacity:.75" onclick="event.stopPropagation();teachWhy('${e.id}',false)">غلط؟</button>`
   : `<button class="${cls} ok" onclick="event.stopPropagation();teach('${e.id}',true)">✓ صحيح</button><button class="${cls} dan" onclick="event.stopPropagation();teachWhy('${e.id}',false)">✗ خطأ</button>`;
 function openEv(id){ const e = S.events.find(x => x.id === id);
-  if(e && e._slim) evFull(e).then(f => { if(!e._slim) return; for(const k in f) if(k.startsWith('img_')) e[k] = f[k]; delete e._slim; render(); });   // فتحها المستخدم: نرجّع صورها S.evf = e && e.status === 'incident' ? 'incident' : 'all'; go('ev');
+  // فتحها المستخدم: نرجّع صورها
+  if(e && e._slim) evFull(e).then(f => { if(!e._slim) return; for(const k in f) if(k.startsWith('img_')) e[k] = f[k]; delete e._slim; render(); });
+  S.evf = e && e.status === 'incident' ? 'incident' : 'all'; go('ev');
   setTimeout(() => { const c = document.getElementById('ev_' + id); if(c){ c.scrollIntoView({ block: 'center' }); c.classList.add('hl'); } }, 120); }
 function fullLive(){ const el = $('#live'); if(!el) return;
   if(document.fullscreenElement) return document.exitFullscreen();
