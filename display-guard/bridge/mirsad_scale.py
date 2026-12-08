@@ -8,13 +8,24 @@
 #     بنص الطريق = «❓ كم علبة طلعت؟». شيل ورجوع بنفس الثواني (لمسة) = ولا شي
 #   • ميلان بطيء (حرارة، زحف الخلية) ينبلع بهدوء، فما يصير حدث
 #   • كل حدث وياه صورة الكاميرا المربوطة لحظة ما الإيد كانت على العلّاگة
-import json, os, socket, statistics, threading, time, urllib.request, collections
+import json, os, shutil, socket, statistics, threading, time, urllib.request, collections
 
 def jread(fp, d=None):
-    try: return json.load(open(fp, encoding='utf-8'))
-    except Exception: return d
+    for f in (fp, fp + '.bak'):   # (مراجعة 2026-12-08) ملف انقطع وقت الحفظ (كهرباء) ينقرا من النسخة الاحتياطية: قبل كانت المعايرة تروح بصمت
+        try: return json.load(open(f, encoding='utf-8'))
+        except Exception: pass
+    return d
 def jwrite(fp, obj):
-    tmp = fp + '.tmp'; json.dump(obj, open(tmp, 'w', encoding='utf-8'), ensure_ascii=False); os.replace(tmp, fp)
+    tmp = fp + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f: json.dump(obj, f, ensure_ascii=False); f.flush(); os.fsync(f.fileno())
+    if os.path.exists(fp):
+        try: shutil.copyfile(fp, fp + '.bak')
+        except OSError: pass
+    for i in range(6):   # ويندوز: برنامج ثاني (مضاد فايروسات) ماسك الملف لحظة
+        try: os.replace(tmp, fp); return
+        except PermissionError:
+            if i == 5: raise
+            time.sleep(0.1 * (i + 1))
 DAY = lambda t: time.strftime('%Y-%m-%d', time.localtime(t))
 
 class Det:
@@ -33,6 +44,8 @@ class Det:
         return 0.35 * abs(self.unit_d) if self.unit_d else max(25 * n, 1.0)
     def feed(self, t, v):
         """قراءة وحدة. يرجّع حدث {'t','d','t0'} إذا الوزن انتقل لمستوى ثابت جديد، وإلا None."""
+        if self.last_t is not None and t < self.last_t - 5:   # (مراجعة 2026-12-08) ساعة الحاسبة رجعت لورا (تصحيح الوقت): كان الميزان يطرش لحد ما
+            self.last_t = None; self.win.clear(); self.cand = None   # الساعة توصل للوقت القديم (ساعة، أو سنة). المستوى (base) يبقى؛ التكرار يمنعه رقم القراءة
         if self.last_t is not None and t < self.last_t - 0.5: return None   # قراءات قديمة انعادت (القطعة غيّرت عنوانها): ما نحسبها مرتين
         self.last_t = t if self.last_t is None else max(self.last_t, t)
         self.win.append((t, float(v)))
@@ -62,6 +75,7 @@ class Det:
         return ev
 
 class Scales:
+    CALIB_S, RESTOCK_GAP = 180, 60
     def __init__(self, d, snap=None, log=lambda m: None, hosts=lambda: [], tick=0.3):
         self.D = d; os.makedirs(os.path.join(d, 'img'), exist_ok=True)
         self.snap, self.log, self.hosts, self.tick = snap, log, hosts, tick
@@ -136,11 +150,15 @@ class Scales:
             try:
                 j = json.load(urllib.request.urlopen('http://%s/w?since=%d' % (d['addr'], d['seq']), timeout=3)); now = time.time()
                 if int(j.get('seq', 0)) < d['seq']: d['seq'] = 0; continue   # القطعة انطفت ورجعت
+                # (مراجعة 2026-12-08) وقت القراءة = ساعة القطعة + فرق ثابت. قبل كان من لحظة وصول الجواب، فجواب متأخر ثانية ونص يخلّي
+                # القراءات اللي بعده «قديمة» وتنرمى. الفرق ياخذ أصغر قيمة (التأخير يزيده بس)، وينعاد إذا تغيّر أكثر من 5 ث (القطعة انعادت، ساعة الحاسبة اتصلّحت)
+                jms = int(j.get('ms') or 0); off = now - jms / 1000.0; o = d.get('off')
+                if o is None or off < o or off - o > 5: d['off'] = o = off
                 d.update(ok=now, err='', fw=j.get('fw'))
                 for row in j.get('r') or []:
                     q, ms, raws = row[0], row[1], row[2:]
                     if int(q) < d['seq']: continue
-                    d['seq'] = int(q) + 1; d['new'] = now; t = now - ((int(j['ms']) - int(ms)) & 0xFFFFFFFF) / 1000.0   # millis() يرجع صفر كل 49.7 يوم
+                    d['seq'] = int(q) + 1; d['new'] = now; t = o + jms / 1000.0 - ((jms - int(ms)) & 0xFFFFFFFF) / 1000.0   # millis() يرجع صفر كل 49.7 يوم
                     for i, raw in enumerate(raws):   # كل خام = علّاگة (القطعة تقرا لحد 8 علّاگات)
                         sub = sid if i == 0 else '%s:h%d' % (sid, i + 1)
                         if sub not in self.det: self.ensure(sub); self.log('[ميزان] القطعة %s: علّاگة %d' % (sid, i + 1))
@@ -151,6 +169,9 @@ class Scales:
             except Exception as e: d['err'] = type(e).__name__
             time.sleep(self.tick)
     def feed(self, sid, t, raw):
+        cs = self.calib.get(sid)
+        if cs and time.time() - cs > self.CALIB_S:   # (مراجعة 2026-12-08) المعايرة ما تبقى مفتوحة للأبد: بعد 3 دقايق بلا شيل نرجع لوزن العلبة القديم
+            self.calib.pop(sid, None); self.det[sid].unit_d = self.cfg[sid].get('unit_d'); self.log('[ميزان] %s: المعايرة انتهى وقتها بلا شيل' % self.cfg[sid]['name'])
         det = self.det[sid]; was = det.moving; ev = det.feed(t, raw)
         if det.level is not None: self.live[sid].append((round(t, 2), det.level if not det.moving else float(raw)))
         if det.moving and not was and self.snap:   # الإيد وصلت للعلّاگة: صورة الكاميرا هسة (مو بعد ما تروح)
@@ -164,17 +185,20 @@ class Scales:
 
     # ---------- الأحداث ----------
     def event(self, sid, ev):
+        with self.lock: return self._event(sid, ev)
+    def _event(self, sid, ev):
         c = self.cfg[sid]; u = c.get('unit_d'); eid = 'e%d' % int(ev['t'] * 1000)
-        while any(x['id'] == eid for x in self.ev[-50:]): eid += 'b'
+        while any(x['id'] == eid for x in self.ev[-50:]): eid = 'e%d' % (int(eid[1:]) + 1)   # (مراجعة 2026-12-08) «e…b» ما كانت صورته تنفتح (اسمها مو أرقام)
         e = {'id': eid, 'sid': sid, 't': ev['t'], 'd': round(ev['d'], 1), 'n': None, 'x': None, 'kind': 'unsure', 'fixed': False, 'img': ''}
         h = self.hand.pop(sid, None)
         if h and abs(h[0] - ev['t0']) < 30:
             f = '%s.jpg' % eid; open(self.p('img', f), 'wb').write(h[1]); e['img'] = f
         nz = self.det[sid].noise() or 0
-        if sid in self.calib and ev['t0'] >= self.calib[sid] - 0.5 and abs(ev['d']) >= 20 * nz:   # «شيل علبة وحدة هسة»: أول تغيير بعد الضغطة = علبة وحدة
+        # (مراجعة 2026-12-08) إذا وزن العلبة معروف من قبل، تغيير بالاتجاه المعاكس (رجّعوا علبة) ما يصير هو «علبة وحدة»: كان يقلب الحساب كله
+        if sid in self.calib and ev['t0'] >= self.calib[sid] - 0.5 and abs(ev['d']) >= 20 * nz and not (u and ev['d'] * u < 0):   # «شيل علبة وحدة هسة»: أول تغيير بعد الضغطة = علبة وحدة
             self.calib.pop(sid, None); c['unit_d'] = ev['d']; c['samples'] = [ev['d']]; c['alt'] = []; self.det[sid].unit_d = ev['d']
             e.update(n=1, x=1.0, kind='taken', calib=True); self.log('[ميزان] %s: عرفنا وزن العلبة' % c['name'])
-        elif u and sid not in self.calib:
+        elif u:   # وقت المعايرة: تغيير ما ينفع معايرة (بالاتجاه المعاكس) ينحسب بوزن العلبة القديم
             x = ev['d'] / u; n = round(x); e['x'] = round(x, 2)
             if n <= -3 or x < -2.5: e.update(n=min(n, -3), kind='restock')   # علّگوا علب جديدة (تعبئة): مو «رجعت»، وما تنقص عدد اليوم
             elif n != 0 and abs(x - n) <= 0.25: e.update(n=n, kind='taken' if n > 0 else 'returned')
@@ -185,6 +209,14 @@ class Scales:
                     and 0 <= ev['t'] - last['t'] < 20 and e['n'] == -last['n']:
                 last['kind'] = e['kind'] = 'touch'; last['undo'] = e['id']   # شالها ورجّعها بنفس الثواني: ولا شي
             self.ev.append(e)
+            if e['kind'] == 'returned':   # (مراجعة 2026-12-08) تعبئة علبة علبة (3 ث بين كل وحدة) كانت تطلع «رجعت 1» ×10 وتنقص عدد اليوم 10
+                chain, tn = [], e['t']
+                for p in reversed(self.ev):
+                    if p['sid'] != sid: continue
+                    if p['kind'] not in ('returned', 'restock') or p.get('fixed') or tn - p['t'] > self.RESTOCK_GAP: break
+                    chain.append(p); tn = p['t']
+                if -sum(p['n'] or 0 for p in chain) >= 3:
+                    for p in chain: p['kind'] = 'restock'
         self.save(); return e
     def fix(self, j):
         """المستخدم يصحّح حدث: n = كم علبة طلعت (سالب = رجعت، 0 = ولا شي)، أو restock = علّگوا علب جديدة. وزن العلبة يتعدّل من تصحيحاتك."""
@@ -207,12 +239,15 @@ class Scales:
                     self.log('[ميزان] %s: وزن العلبة انصلح من 3 تصحيحات متفقة' % c['name'])
         self.save(); return n
     def set(self, j):
+        with self.lock: return self._set(j)
+    def _set(self, j):   # (مراجعة 2026-12-08) بالقفل: حفظ من خيط ثاني وقت التعديل كان يطلع «dictionary changed size»
         sid = str(j.get('id') or '')
         if sid not in self.cfg: raise ValueError('الميزان مو موجود')
         c = self.cfg[sid]
         if 'name' in j: c['name'] = str(j['name'])[:40] or c['name']
         if 'cam' in j: c['cam'] = str(j['cam'])[:80]
-        if j.get('calib'): self.calib[sid] = time.time()
+        if j.get('calib'):   # (مراجعة 2026-12-08) معايرة جديدة تنسى وزن العلبة القديم وقتها (لو كان غلط، مثلاً 3 علب، الشيل الوحد كان ينبلع كميلان)
+            self.calib[sid] = time.time(); self.det[sid].unit_d = None
         if 'now' in j:   # «كم علبة بيها هسة؟»: منها نعرف وزن العلّاگة فارغة
             lv = self.det[sid].level; u = c.get('unit_d')
             if lv is None or not u: raise ValueError('عرّفني وزن العلبة أول')

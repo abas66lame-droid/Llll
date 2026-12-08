@@ -98,7 +98,40 @@ def sim():
         n0 = len(S.ev); S.dev[sid] = {'addr': 'a:80', 'seq': 500, 'ok': 0.0, 'new': 0.0, 'err': '', 'fw': 1, 'sat': 0.0}
         S.add(sid, 'b:80'); res['new_address_keeps_reading_place'] = S.dev[sid]['seq'] == 500 and S.dev[sid]['addr'] == 'b:80'
         det = S.det[sid]; det.last_t = 5000.0
-        res['old_readings_replay_ignored'] = det.feed(4900.0, 1) is None and det.last_t == 5000.0
+        res['old_readings_replay_ignored'] = det.feed(4998.0, 1) is None and det.last_t == 5000.0
+        # (مراجعة 2026-12-08) مراجع مستقل على الميزان:
+        # 1) معايرة خربانة (3 علب انحسبت «علبة وحدة»): الشيل الوحد ينبلع كميلان؛ معايرة جديدة لازم تنساها وتاخذ الشيل الجاي
+        S2 = mirsad_scale.Scales(tempfile.mkdtemp(), hosts=lambda: [], tick=99); h = 'ms-CAL'
+        S2.cfg[h] = {'name': 'م', 'cam': '', 'unit_d': 3 * U, 'empty': None, 'samples': [3 * U]}; S2.det[h] = mirsad_scale.Det(3 * U); S2.live[h] = mirsad_scale.collections.deque(maxlen=150)
+        R = random.Random(3); tt = [time.time() - 30]; lv = [10 * -U]
+        def feedS(sec, sc=S2, sid=h):
+            for i in range(int(sec * 10)): tt[0] += 0.1; sc.feed(sid, tt[0], lv[0] + R.gauss(0, 80))
+        feedS(8); lv[0] += U; feedS(20)
+        res['_bad_unit_swallows'] = len(S2.ev) == 0
+        S2.set({'id': h, 'calib': 1}); tt[0] = time.time(); lv[0] += U; feedS(5)
+        res['recalibration_fixes_bad_unit'] = abs(S2.cfg[h]['unit_d'] - U) < 1500 and h not in S2.calib
+        # 2) معايرة بالاتجاه المعاكس (رجّعوا علبة) ما تصير وزن العلبة
+        S2.set({'id': h, 'calib': 1}); lv[0] -= U; feedS(5)
+        res['calib_refuses_opposite_sign'] = S2.cfg[h]['unit_d'] < 0 and h in S2.calib and S2.ev[-1]['kind'] == 'returned'
+        # 3) المعايرة تنتهي وحدها بعد 3 دقايق بلا شيل
+        S2.CALIB_S = 0.5; time.sleep(0.6); feedS(1)
+        res['calib_expires'] = h not in S2.calib and S2.det[h].unit_d == S2.cfg[h]['unit_d']
+        # 4) تعبئة علبة علبة: «تعبئة» مو «رجعت»، وعدد اليوم ما ينقص
+        for i in range(2): lv[0] += U; feedS(5)
+        feedS(25); n0 = len(S2.ev)   # (شيل ورجوع خلال 20 ث = لمسة، فالتعبئة تبدي بعدها)
+        for i in range(5): lv[0] -= U; feedS(4)
+        st = S2.state()['scales'][0]
+        res['restock_one_by_one'] = [e['kind'] for e in S2.ev[n0:]] == ['restock'] * 5 and st['out'] == 2 and st['back'] == 0 and st['fill'] == 5   # (الرجعة من فحص 2 والشيل وراها = لمسة)
+        res['_restock'] = [(e['kind'], e['n']) for e in S2.ev[n0:]], st['out'], st['fill'], st['taken'], st['back']
+        # 5) ساعة الحاسبة رجعت ساعة لورا: الميزان يكمل يحسب (قبل: أطرش لحد ما الساعة توصل للوقت القديم)
+        tt[0] -= 3600; feedS(5); n1 = len(S2.ev); lv[0] += U; feedS(5)
+        res['clock_back_keeps_counting'] = len(S2.ev) == n1 + 1 and S2.ev[-1]['kind'] == 'taken'
+        # 6) أرقام الأحداث أرقام بس (صورة «e…b» ما كانت تنفتح)
+        a = S2.event(h, {'t': 7000.0, 'd': U, 't0': 6999.0}); b = S2.event(h, {'t': 7000.0, 'd': U, 't0': 6999.0})
+        res['event_ids_numeric'] = all(x['id'][1:].isdigit() for x in (a, b)) and a['id'] != b['id']
+        # 7) انقطاع الكهرباء وقت الحفظ: الملف المقطوع ينقرا من النسخة الاحتياطية (المعايرة ما تروح)
+        S2.save(); S2.save(); open(S2.p('scales.json'), 'w').close()
+        res['torn_file_from_backup'] = abs((mirsad_scale.jread(S2.p('scales.json'), {}).get(h) or {}).get('unit_d') or 0) > 0
     finally: shutil.rmtree(d, ignore_errors=True)
     # (مراجعة 2026-12-08) اهتزاز دائم جديد (مروحة/ثلاجة جنب الرف): العلّاگة لازم ترجع «ثابتة» بعد دقيقتين، مو «إيد» للأبد
     R = random.Random(5); det = mirsad_scale.Det(None); t = 0.0
