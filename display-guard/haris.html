@@ -2194,8 +2194,8 @@ async function dailyReport(force){
   let L = null; if(onBridge()) try{ L = (await (await fetch('/cases?days=1', { cache: 'no-store' })).json()).cases; }catch(_){}
   if(!L){ const t0 = new Date(); t0.setHours(0, 0, 0, 0); L = S.events.filter(e => e.t_start >= t0 / 1000 && !e.demo).map(e => ({ kind: e.kind, status: e.status, truth: e.truth, cam_name: XCAM.label() })); }
   const rem = L.filter(c => ['removal', 'night', 'weak'].includes(c.kind)), inc = rem.filter(c => c.status === 'incident' || c.status === 'resolved' || c.truth);
-  const theft = L.filter(c => c.resolution === 'theft' || c.truth === 'removal' && c.status === 'resolved').length, lab = L.filter(c => c.truth), wrong = lab.filter(c => c.truth === 'false').length;
-  const open = L.filter(c => c.status === 'incident').length, back = rem.filter(c => ['returned', 'sold', 'moved'].includes(c.status)).length;
+  const theft = L.filter(c => c.resolution === 'theft' || c.truth === 'removal' && c.status === 'resolved' && c.resolution !== 'sold').length, lab = L.filter(c => c.truth), wrong = lab.filter(c => c.truth === 'false').length;
+  const open = L.filter(c => c.status === 'incident').length, back = rem.filter(c => ['returned', 'sold', 'moved'].includes(c.status) || c.resolution === 'sold').length;
   const byCam = {}; L.filter(c => c.status === 'incident' || c.resolution === 'theft').forEach(c => byCam[c.cam_name] = (byCam[c.cam_name] || 0) + 1);
   const top = Object.entries(byCam).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([n, k]) => '• ' + n + ': ' + k).join('\n');
   const txt = '📊 تقرير مِرصاد اليومي — ' + S.cfg.site + ' — ' + key + '\n\n' +
@@ -2461,7 +2461,7 @@ if(WALL){
     else if(m.mirsad === 'zoom') setZoom(!!m.on);
     else if(m.mirsad === 'hold') setHold(!!m.on, !!m.live);
     else if(m.mirsad === 'open' && S.events.some(e => e.id === m.id)) openEv(m.id);
-    else if(m.mirsad === 'teach' && S.events.some(e => e.id === m.id)) teach(m.id, !!m.ok, !m.ok && m.why && WHY_NO[m.why] ? m.why : undefined); });   // ✓ / ✗ (وسببه) من قائمة تنبيهات الجدار   // ✓ / ✗ من قائمة تنبيهات الجدار
+    else if(m.mirsad === 'teach' && S.events.some(e => e.id === m.id)) teach(m.id, !!m.ok, !m.ok && m.why && WHY_NO[m.why] ? m.why : undefined, undefined, !!m.sold); });   // ✓ / ✗ (وسببه) من قائمة تنبيهات الجدار   // ✓ / ✗ من قائمة تنبيهات الجدار
   window.addEventListener('keydown', ev => { if(ev.key === 'Escape' && ZOOMED && !$('#modal').innerHTML) askZoom(false); });
   // (شكوى ميدانية: «لما أدخل على التفاصيل يظل يراقب ويرسل»): المستخدم داخل الكاميرا المكبّرة بقائمة حالاتها أو بنافذة تفاصيل ← نگول للجدار «يراجع»
   // فياخذ الكل استراحة. ما نگول إذا عاف الحاسبة 3 دقايق (ولا فيديو يشتغل)، حتى ما تبقى المراقبة واگفة
@@ -2617,17 +2617,18 @@ const KIND_FIX = { removal: 'سرقة / شيل', added: 'إضافة', moved: 'ن
 function teachKind(id){
   openModal(`<h3 style="margin:0 0 10px">ما النوع الصحيح؟</h3>` + Object.entries(KIND_FIX).map(([k, v]) => `<button class="btn w" style="margin-bottom:6px" onclick="closeModal();teach('${id}',true,'kind','${k}')">${v}</button>`).join(''), true);
 }
-function teach(id, ok, why, kindFix){
+function teach(id, ok, why, kindFix, sold){
   const e = S.events.find(x => x.id === id); if(!e) return;
   e.truth = ok ? (kindFix || TRUTH[e.kind] || e.kind) : 'false'; e.ack = true; if(why) e.why = why; LEARN.label(e, e.truth);
   if(kindFix && kindFix !== 'removal' && (e.status === 'pending' || e.status === 'incident')) resolveEv(id, 'false', 'النوع الصحيح: ' + KIND_FIX[kindFix], LS.get('haris_who') || '');
   if(why === 'notprod') markNotProd(e);
   if(!ok && why) FMEM.add(e);
   if(why){ e.why = why; e.note = ((e.note || '') + ' [تعليم: ' + ((ok ? WHY_OK : WHY_NO)[why] || why) + ']').trim(); }
-  if(!ok && (e.status === 'pending' || e.status === 'incident')) resolveEv(id, 'false', '', LS.get('haris_who') || '');
+  const flip = e.status === 'resolved' && ((ok && e.resolution === 'false') || (!ok && ['theft', 'sold'].includes(e.resolution)));   // رجعت بكلامك (✗ ثم «+» بالعدّاد، أو ✓ ثم ✗)
+  if(!ok && (e.status === 'pending' || e.status === 'incident' || flip)) resolveEv(id, 'false', '', LS.get('haris_who') || '');
   // (مراجعة 2026-12-08) «تنتظر» هم: الجواب من صفحة العدّاد (طلعت N) يوصل لحالة بعدها تنتظر، والجسر يسكّرها؛ الكاميرا كانت تخليها تنتظر
   // وتنبّه عليها بعد المهلة وترجّعها «تنتظر» بالجسر
-  else if(ok && !kindFix && (e.status === 'incident' || e.status === 'pending') && ['removal', 'night', 'weak'].includes(e.kind)) resolveEv(id, 'theft', '', LS.get('haris_who') || ''); // صحيح = سرقة مؤكدة: الحالة تنسكر والكاميرا ترجع خضراء
+  else if(ok && !kindFix && (e.status === 'incident' || e.status === 'pending' || flip) && ['removal', 'night', 'weak'].includes(e.kind)) resolveEv(id, sold ? 'sold' : 'theft', '', LS.get('haris_who') || ''); // صحيح = سرقة مؤكدة (أو «طلعت» من صفحة العدّاد = بيع): الحالة تنسكر والكاميرا ترجع خضراء
   else putEvent(e);
   sbSample(e).then(r => toast(r ? 'شكراً — حُفظ مثال تعليم' : 'حُفظ التعليم على الجهاز'), () => toast('حُفظ على الجهاز — تعذّر الرفع الآن'));
   render();

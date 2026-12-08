@@ -92,7 +92,7 @@ video{max-width:100%;border-radius:8px;margin-top:6px}.bar{height:14px;backgroun
 <p class="mut">كل جواب خامس ينحفظ بمجموعة ثابتة ما يتدرّب عليها أبداً. النسخة الجديدة تنعتمد بس إذا طلعت أدق عليها، وكل النسخ تنحفظ وتگدر ترجع لأي وحدة.</p></div></section>
 </main><div id="toast"></div>
 <script>
-const $=s=>document.querySelector(s), J=(u,o)=>fetch(u,o).then(r=>r.json()), post=(u,b)=>J(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
+const $=s=>document.querySelector(s), J=(u,o)=>fetch(u,o).then(r=>r.json()), post=(u,b)=>J(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}).catch(()=>null);   // (مراجعة 2026-12-08) البرنامج انعاد تشغيله أو ما جاوب: null بدل ما يوگف الزر للأبد
 const toast=m=>{const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',2600)};
 let ST=null, TAB='home';
 function tab(t){TAB=t;$('#tabs').hidden=t==='home';$('#more').hidden=t!=='home';document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('on',b.dataset.t===t));document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===t));load()}
@@ -231,8 +231,9 @@ function trialLine(t){if(!t)return '';const e=x=>String(x||'').replace(/[<>&]/g,
 $('#ssub').addEventListener('click',async e=>{const b=e.target.closest('#trgo,#trun');if(!b)return;e.preventDefault();b.disabled=true;
  await post('/count/trial',b.id==='trun'?{undo:1}:{});toast(b.id==='trun'?'↩ رجعنا للحالي':'🧪 بدت التجربة بالخلفية');loadState()});
 $('#saskb').onclick=async e=>{const b=e.target.closest('[data-a]');if(!b||!LV.qid)return;const id=LV.qid,n=+b.dataset.a,x=((ST.shelf||{}).items||[]).find(i=>i.id===id)||{};
- document.querySelectorAll('#saskb button').forEach(k=>k.disabled=true);await post('/count/shelf_n',{id,n});
- if(n===0||!x.truth)await post('/cases/judge',{id,ok:n>0,why:n>0?'':'none',relay:1});   // مرصاد يتعلّم من جوابك هم
+ document.querySelectorAll('#saskb button').forEach(k=>k.disabled=true);const r=await post('/count/shelf_n',{id,n});
+ if(!r||r.ok===false){toast('ما وصل الجواب، جرّب مرة ثانية');document.querySelectorAll('#saskb button').forEach(k=>k.disabled=false);return}
+ if(n===0||!x.truth||x.truth==='false')await post('/cases/judge',{id,ok:n>0,why:n>0?'':'none',relay:1,sold:1});   // مرصاد يتعلّم من جوابك هم («طلعت» = بيع، مو سرقة)
  toast(n?'✓ انحسبت '+n:'✗ ما انحسبت');LV.qid=null;loadState()};
 $('#saddw').onclick=async()=>{const ids=ST.cams.filter(c=>c.wall).map(c=>c.id).concat([ST.settings.cam]);const r=await post('/pick',{ids});toast(r&&r.ok!==false?'✓ انضافت للجدار، وافتح الجدار حتى يراقبها':'ما انضافت');loadState()};
 function shelfLive(){if(TAB!=='home'||!ST||!ST.settings||ST.settings.mode!=='shelf'||!ST.configured||document.hidden||LV.sb)return;LV.sb=1;const img=$('#simg');
@@ -241,11 +242,15 @@ function shelfLive(){if(TAB!=='home'||!ST||!ST.settings||ST.settings.mode!=='she
    const lab=x.n+(x.n>1?' علب':' علبة');cx.direction='rtl';cx.textAlign='right';const w=cx.measureText(lab).width+10,X=Math.min(W-w,Math.max(0,b[2]*W-w)),Y=Math.max(20,b[1]*H);cx.fillStyle=col;cx.fillRect(X,Y-20,w,20);cx.fillStyle='#06142e';cx.fillText(lab,X+w-5,Y-3)})};
  img.src='/cam/'+encodeURIComponent(ST.settings.cam)+'.jpg?t='+Date.now()}
 setInterval(shelfLive,500);setInterval(()=>{if(TAB==='home'&&!MODE&&ST&&ST.settings&&ST.settings.mode==='shelf')loadState()},1500);
-$('#stab').onclick=async e=>{const nb=e.target.closest('[data-n]');if(nb){const n=+nb.dataset.n;if(n<0)return;nb.disabled=true;await post('/count/shelf_n',{id:nb.dataset.id,n});
-  if(n===0)await post('/cases/judge',{id:nb.dataset.id,ok:false,why:'none',relay:1});loadState();return}   // «−» لحد صفر = نفس «ماكو شي طلع»
+$('#stab').onclick=async e=>{const nb=e.target.closest('[data-n]');if(nb){const n=+nb.dataset.n;if(n<0)return;nb.disabled=true;const it=((ST.shelf||{}).items||[]).find(i=>i.id===nb.dataset.id)||{};
+  const r=await post('/count/shelf_n',{id:nb.dataset.id,n});if(!r||r.ok===false){toast('ما وصل، جرّب مرة ثانية');(document.getElementById('stab')||{})._h='';loadState();return}
+  if(n===0)await post('/cases/judge',{id:nb.dataset.id,ok:false,why:'none',relay:1});   // «−» لحد صفر = نفس «ماكو شي طلع»
+  else if(it.truth==='false')await post('/cases/judge',{id:nb.dataset.id,ok:true,relay:1,sold:1});   // «+» بعد صفر بالغلط: ترجع «طلعت»
+  loadState();return}
  const b=e.target.closest('[data-j]');if(!b)return;b.disabled=true;const ok=b.dataset.j==='1',it=((ST.shelf||{}).items||[]).find(i=>i.id===b.dataset.id)||{};
- if(ok&&it.fixed&&!it.n)await post('/count/shelf_n',{id:b.dataset.id,n:1});   // ✓ على حالة كنت نزّلتها صفر = علبة وحدة
- await post('/cases/judge',{id:b.dataset.id,ok,why:ok?'':'none',relay:1});toast(b.dataset.j==='1'?'✓ انحسبت':'✗ انشالت من العدد');loadState()};
+ const r=await post('/count/shelf_n',{id:b.dataset.id,n:ok?(it.fixed&&it.n?it.n:Math.max(1,it.n||0)):0});   // ✓ = رقمها (وحدة إذا كان صفر)، ✗ = صفر: رقمك هو الأخير دائماً
+ if(!r||r.ok===false){toast('ما وصل، جرّب مرة ثانية');$('#stab')._h='';loadState();return}
+ await post('/cases/judge',{id:b.dataset.id,ok,why:ok?'':'none',relay:1,sold:1});toast(b.dataset.j==='1'?'✓ انحسبت':'✗ انشالت من العدد');loadState()};
 // ---------- المباشر بالرئيسية (طلب المستخدم: «يعد مباشر ويحدد عليهن»): الصورة 3-4 مرات بالثانية ومربع على كل كرتونة ويّا رقمها،
 // ولحظة ما تعبر الخط يطلع «+1 طلع» فوگ الصورة (العدّة الرسمية تتثبت بعدها بثواني بالأرقام الكبيرة)
 const LV={busy:false,seen:new Set(),n:null,H:{},ti:0,u:null};

@@ -11,7 +11,7 @@
   صور ثابتة ما تدرّبت عليها أبداً، وما تتبدّل إلا إذا صارت أدق. كل النسخ تنحفظ ويگدر يرجع لأي وحدة.
 - بدون تعرّف على الوجوه. الحالات المشكوك بيها «تحتاج مراجعة» ويّا الدليل؛ القرار للإنسان.
 """
-import json, os, sys, time, threading, subprocess, collections, hashlib, math, re
+import shutil, json, os, sys, time, threading, subprocess, collections, hashlib, math, re
 
 DAY = lambda t: time.strftime('%Y-%m-%d', time.localtime(t))
 NOWIN = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
@@ -192,13 +192,25 @@ def acc(m, rows):
 def jread(fp, d=None):
     try:
         with open(fp, encoding='utf-8') as f: return json.load(f)
-    except Exception: return d
+    except Exception:
+        try:   # (مراجعة 2026-12-08) ملف انقطع وسط الحفظ (الكهرباء): نقرا النسخة الاحتياطية بدل ما نرجع فارغ ونمسح كل الأجوبة
+            with open(fp + '.bak', encoding='utf-8') as f: return json.load(f)
+        except Exception: return d
 
 
-def jwrite(fp, obj):
+def jwrite(fp, obj, safe=False):
     tmp = fp + '.tmp'
-    with open(tmp, 'w', encoding='utf-8') as f: json.dump(obj, f, ensure_ascii=False)
-    os.replace(tmp, fp)
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(obj, f, ensure_ascii=False)
+        if safe: f.flush(); os.fsync(f.fileno())
+    if safe and os.path.exists(fp):   # أجوبة المستخدم: نسخة احتياطية قبل الاستبدال
+        try: shutil.copyfile(fp, fp + '.bak')
+        except OSError: pass
+    for i in range(6):   # ويندوز: قارئ ثاني ماسك الملف لحظة = PermissionError، نعيد
+        try: os.replace(tmp, fp); return
+        except PermissionError:
+            if i == 5: raise
+            time.sleep(0.05)
 
 
 def jl_read(fp):
@@ -510,6 +522,7 @@ class Counter:
         self.clipq = collections.deque(); self.ru = Usage(); self.wu = Usage()
         self.soak = jread(self.p('soak.json'), None)
         self.ai_err, self.ai_fail = '', {}
+        self.fix_lock = threading.Lock()
         for fn in (self.supervise, self.recorder, self.clipper, self.housekeep, self.soak_loop, self.shelf_ai_loop): threading.Thread(target=fn, daemon=True).start()
 
     def p(self, *a): return os.path.join(self.D, *a)
@@ -582,6 +595,7 @@ class Counter:
                 if not (self.shelf_ai and self.shelf_src and self.S.get('enabled') and self.S.get('mode') == 'shelf' and self.S.get('cam')): continue
                 if self.shelf_yield and self.shelf_yield(): continue
                 A = jread(self.p('shelf_ai.json'), {}) or {}
+                for k in [k for k, (_, t) in self.ai_fail.items() if time.time() - t > 2 * 86400]: self.ai_fail.pop(k, None)
                 todo = self.shelf_todo(A, DAY(time.time()))
                 if not todo: continue
                 r = todo[0]
@@ -611,7 +625,11 @@ class Counter:
         """المستخدم يصحّح عدد العلب بحالة وحدة (مثلاً شال 3 سوا). 0 = ماكو علبة."""
         cid = str(j.get('id') or '')[:80]; n = int(j.get('n'))
         if not cid or not 0 <= n <= 50: raise ValueError('العدد غير صالح')
-        F = jread(self.p('shelf_fix.json'), {}) or {}; F[cid] = n; jwrite(self.p('shelf_fix.json'), F); return n
+        with self.fix_lock:   # جوابين بنفس اللحظة (تبويبين، أو «−» وجواب) ما يمسح واحد الثاني
+            F = jread(self.p('shelf_fix.json'), {}) or {}; F.pop(cid, None); F[cid] = n
+            while len(F) > 5000: F.pop(next(iter(F)))   # الأقدم أول (الترتيب محفوظ)
+            jwrite(self.p('shelf_fix.json'), F, safe=True)
+        return n
 
     @staticmethod
     def shelf_back(r):
@@ -622,12 +640,14 @@ class Counter:
         وحالة جديدة تغيّر أرقام حالات قديمة). هسة: آخر 14 يوم، بس «شيل» حقيقي (مو غير مؤكد، مو راجع، مو ✗)، بنفس المكان إذا عنده 5،
         وإلا كل الكاميرا، ونشيل الشاذ (IQR). تصحيحك «1» يغلب. أقل من 5 = ما نعرف (كل حالة علبة وحدة)."""
         t0 = time.time() - 14 * 86400; ok = lambda r: isinstance(r.get('box'), dict) and float(r.get('t_start') or 0) >= t0 and not self.shelf_back(r)
-        ones = sorted(self._area(r.get('box')) for r in mine if ok(r) and F.get(r['id']) == 1 and r.get('kind') != 'missed')
-        if len(ones) >= 3: return ones[len(ones) // 2]
+        one = [r for r in mine if ok(r) and F.get(r['id']) == 1 and r.get('kind') != 'missed']
         base = [r for r in mine if ok(r) and r.get('kind') == 'removal' and r['id'] not in F]
-        for L in ([r for r in base if r.get('zone_name') == zone] if zone else [], base):
+        inz = lambda L: [r for r in L if r.get('zone_name') == zone] if zone else []
+        # (مراجعة 2026-12-08) جواباتك «1» بنفس المكان أول، بعدين شيل المكان، بعدين الكاميرا كلها (كانت «1» من مكان ثاني بعلب أكبر تغلب)
+        for L, need, answered in ((inz(one), 3, True), (inz(base), 5, False), (one, 3, True), (base, 5, False)):
             a = sorted(x for x in (self._area(r.get('box')) for r in L) if x > 0)
-            if len(a) < 5: continue
+            if len(a) < need: continue
+            if answered: return a[len(a) // 2]
             q1, q3 = a[len(a) // 4], a[(3 * len(a)) // 4]; k = [x for x in a if q1 - 1.5 * (q3 - q1) <= x <= q3 + 1.5 * (q3 - q1)] or a
             return k[len(k) // 2]
         return 0
@@ -638,7 +658,7 @@ class Counter:
         except Exception: rows = []
         mine = [r for r in rows if r.get('cam') == cam]; F = jread(self.p('shelf_fix.json'), {}) or {}
         items, A, acc = [], (jread(self.p('shelf_ai.json'), {}) or {}) if self.shelf_ai else {}, {'ai': [0, 0], 'area': [0, 0]}
-        units = {}; now = time.time()
+        units = {}; now = time.time(); EST = jread(self.p('shelf_est.json'), {}) or {}; est_new = False
         for r in mine:
             missed = r.get('kind') == 'missed' and r.get('truth') == 'removal'   # «فات النظام: شيل» من المستخدم = علبة طلعت
             if (r.get('kind') not in self.SHELF_KINDS and not missed) or DAY(float(r.get('t_start') or 0)) != day: continue
@@ -648,6 +668,9 @@ class Counter:
             if z not in units: units[z] = self.shelf_unit(mine, F, z)
             unit = units[z]; a = self._area(r.get('box'))
             est = 1 if missed else (max(1, min(9, round(a / unit))) if unit and a > 1.7 * unit else 1)
+            # (مراجعة 2026-12-08) حجم العلبة يتعلّم مع كل حالة جديدة، فتقدير حالة قديمة كان يتغيّر (العدد ينزل وسؤال يرجع): أول تقدير ينثبت
+            if r['id'] in EST: est = EST[r['id']][0]
+            else: EST[r['id']] = [est, now]; est_new = True
             v = A.get(r['id']); nai = self.ai_n(v) if v else None; sure = bool(v) and not v.get('unsure') and float(v.get('confidence') or 0) >= 0.6
             if r['id'] in F:
                 n, ask = F[r['id']], False
@@ -658,13 +681,16 @@ class Counter:
             elif v and sure and nai == est: n, ask = est, False   # دليلين مستقلين اتفقوا = ينحسب وحده
             elif v or est > 1: n, ask = 1, True   # اختلفوا، أو الحجم وحده يگول أكثر من علبة: نحسبها وحدة مؤقتاً ونسألك (ما ننفخ العدد)
             else: n, ask = 1, False
-            back = self.shelf_back(r) or (r['id'] in F and F[r['id']] == 0)
+            back = (F[r['id']] == 0) if r['id'] in F else self.shelf_back(r)   # (مراجعة 2026-12-08) رقمك الأخير يغلب: «−» لصفر بالغلط ثم «+» يرجّعها
             items.append({'id': r['id'], 't': r.get('t_start'), 'zone': z, 'status': r.get('status'), 'resolution': r.get('resolution'), 'kind': r.get('kind'),
                           'truth': r.get('truth') or '', 'img': r.get('img') or '', 'box': r.get('box') if isinstance(r.get('box'), dict) else None, 'weak': weak,
                           'n': n if not back else 0, 'est': r['id'] not in F and est > 1, 'out': not back and n > 0, 'wait': r.get('status') == 'pending' and not back,
                           'ask': ask and not back, 'fixed': r['id'] in F, 'area': est,
                           'ai_fail': bool(self.ai_fail.get(r['id'])) and not v,
                           'ai': {'n': nai, 'sure': sure, 'hand': v.get('in_hand'), 'conf': v.get('confidence'), 'model': v.get('model'), 'sec': v.get('sec')} if v else None})
+        if est_new:
+            try: jwrite(self.p('shelf_est.json'), {k: v for k, v in EST.items() if now - (v[1] or 0) < 3 * 86400})
+            except Exception: pass
         items.sort(key=lambda x: -(x['t'] or 0)); out = [x for x in items if x['out']]
         try: sc = list(self.shelf_scales(cam, day) or []) if self.shelf_scales else []
         except Exception: sc = []

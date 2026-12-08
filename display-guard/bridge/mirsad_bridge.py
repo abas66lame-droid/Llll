@@ -1420,7 +1420,7 @@ def archive_prune(now=None):
                     try: r = json.load(open(os.path.join(d, fn), encoding='utf-8'))
                     except Exception: continue
                 gone_ids()[fn[5:-5]] = [day, str(r.get('cam') or '')]
-                if r.get('truth') and r.get('truth') != 'false':
+                if r.get('truth') and r.get('truth') != 'false' and r.get('resolution') != 'sold':   # علبة طلعت (بيع) مو دليل سرقة
                     dst = os.path.join(root, 'مؤكدة', day); os.makedirs(dst, exist_ok=True); cid = fn[5:-5]
                     for g in os.listdir(d):
                         if g.split('.', 1)[0] in ('case_' + cid, 'clip_' + cid): shutil.move(os.path.join(d, g), os.path.join(dst, g))
@@ -1755,7 +1755,7 @@ function askWhy(b){ if(b.dataset.ok!=='0'||b.dataset.why!==undefined||(CASES.fin
 let SHOW=150, ST=null;
 // القائمة: كل حالة مفتوحة من أي يوم + كل حالات آخر 24 ساعة (الصور تنطلب وحدها وقت ما تبين)، والأقدم بزر «عرض الأقدم»
 async function cases(){ if(STOP) return; let L=[], j; try{ j=await (await fetch('/cases?days=1&teach=1',{cache:'no-store'})).json(); L=j.cases||[]; }catch(e){ return; }
-  (j.teach||[]).forEach(x=>{ if(T[x.cam]) post(x.cam,{mirsad:'teach',id:x.id,ok:!!x.ok,why:x.why||''}); });   // جواب من صفحة العدّاد يوصل للكاميرا
+  (j.teach||[]).forEach(x=>{ if(T[x.cam]) post(x.cam,{mirsad:'teach',id:x.id,ok:!!x.ok,why:x.why||'',sold:!!x.sold}); });   // جواب من صفحة العدّاد يوصل للكاميرا
   ST=j.stats||null; CWAIT=j.clips_wait||0; accShow();
   const o={incident:0,pending:1}; L.sort((a,b)=>((o[a.status]??2)-(o[b.status]??2))||b.t_start-a.t_start); CASES=L;
   // (شكوى ميدانية: «أضغط على الإشعارات ويبقى يرسل إشعارات وتنبيهات»): والمستخدم بالقائمة أو بتفاصيل تنبيه، القائمة تبقى مثل ما فتحها
@@ -1958,7 +1958,8 @@ class H(BaseHTTPRequestHandler):
                 if r == 'rollback': return self.plain(200, {'ok': True, 'models': C.rollback(j.get('v', 0))})
                 if r == 'train': return self.plain(200, {'ok': True, 'r': C.maybe_train(force=True)})
                 if r == 'soak': return self.plain(200, {'ok': True, 'soak': C.soak_start(float(j.get('hours', 24)), COUNTER.wall)})
-            except ValueError as e: return self.plain(400, {'error': str(e)})
+            except (ValueError, TypeError) as e: return self.plain(400, {'error': str(e)})
+            except Exception as e: return self.plain(500, {'error': str(e)[:200]})   # الصفحة لازم تاخذ جواب دائماً (كانت تعلّگ)
             return self.plain(404)
         if route == 'vid/train':   # «درّب هسة» من الجدار
             self.rfile.read(int(self.headers.get('Content-Length', 0) or 0))
@@ -1982,7 +1983,7 @@ class H(BaseHTTPRequestHandler):
                 if j.get('relay'):
                     row = next((r for r in cases_scan() if r['id'] == str(j.get('id') or '')), None)
                     if row and row.get('kind') != 'rule':
-                        with TEACH_LOCK: TEACH_Q.append({'id': row['id'], 'cam': row.get('cam'), 'ok': bool(j.get('ok')), 'why': str(j.get('why') or '')[:20], 't': time.time()}); del TEACH_Q[:-500]
+                        with TEACH_LOCK: TEACH_Q.append({'id': row['id'], 'cam': row.get('cam'), 'ok': bool(j.get('ok')), 'why': str(j.get('why') or '')[:20], 'sold': bool(j.get('sold')), 't': time.time()}); del TEACH_Q[:-500]
                 # حكم ✓/✗ من الجدار ينحفظ هنا بالبرنامج نفسه، مو بس داخل الكاميرا. (خلل ميداني 2026-12-07: «أكمّلهن وأرجعلهن يطلعن نفسهن القديمات»):
                 # الكاميرا كانت تتجاهل الحكم إذا التنبيه مو بذاكرتها (ذاكرة المتصفح انمسحت أو تبدّل عنوانها)، فالحكم يضيع والتنبيه يرجع
                 with RULES_LOCK:
@@ -1995,7 +1996,10 @@ class H(BaseHTTPRequestHandler):
                     else:
                         e['truth'] = (e.get('kind') or 'removal') if ok else 'false'; e['wall_judged'] = time.time()
                         if why: e['why'] = why
-                        if e.get('status') in ('incident', 'pending'): e['status'] = 'resolved'; e['resolution'] = 'theft' if ok else 'false'; e['t_end'] = e.get('t_end') or time.time()
+                        # (مراجعة 2026-12-08) «طلعت» من صفحة العدّاد (sold) = علبة طلعت من الرف (بيع عادةً)، مو «سرقة مؤكدة»: كان كل شيل محسوب
+                        # ينعد سرقة بالتقرير اليومي وينحفظ للأبد بمجلد «مؤكدة»
+                        flip = e.get('status') == 'resolved' and ((ok and e.get('resolution') == 'false') or (not ok and e.get('resolution') in ('theft', 'sold')))   # رجعت بكلامك (✗ ثم «+»، أو ✓ ثم ✗)
+                        if e.get('status') in ('incident', 'pending') or flip: e['status'] = 'resolved'; e['resolution'] = ('sold' if j.get('sold') else 'theft') if ok else 'false'; e['t_end'] = e.get('t_end') or time.time()
                     case_write(e, row['_fp'])
                 return self.jsend({'ok': True})
             with RULES_LOCK:

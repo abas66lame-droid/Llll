@@ -99,6 +99,21 @@ def fusion():
         c.shelf_scales = None
         c.shelf_ai = None; r = c.shelf_report(mirsad_count.DAY(t)); it = {x['id']: x for x in r['items']}
         res['no_ai_asks_only_big'] = r['ai_state'] == 'off' and it['u0']['n'] == 1 and not it['u0']['ask'] and it['big']['ask'] and it['big']['n'] == 1 and it['w2']['ask'] and not it['w2']['out'] and r['ask'] == 2   # الكبيرة (الحجم وحده) + «غير مؤكد» بلا ذكاء
+        # (مراجعة 2026-12-08) رقمك الأخير يغلب: ✗ (حكم «غلط») ثم «+» = ترجع تنحسب
+        c.shelf_n({'id': 'no1', 'n': 1}); it = {x['id']: x for x in c.shelf_report(mirsad_count.DAY(t))['items']}
+        res['plus_after_wrong_x_counts'] = it['no1']['out'] and it['no1']['n'] == 1
+        # التقدير الأول ينثبت: حالات جديدة أكبر تغيّر حجم العلبة، بس «big» تبقى 4 (ما ينزل العدد ولا يرجع سؤال)
+        rows += [{'id': 'L%d' % i, 'cam': 'x', 'kind': 'removal', 'status': 'pending', 't_start': t - 20 - i, 'box': box(0.2), '_fp': 'f'} for i in range(9)]
+        it = {x['id']: x for x in c.shelf_report(mirsad_count.DAY(t))['items']}
+        res['first_estimate_stays'] = it['big']['area'] == 4 and it['L0']['area'] == 1
+        # ملف الأجوبة انقطع وسط الحفظ (الكهرباء): ينقرا من الاحتياط، وما تضيع الأجوبة
+        open(c.p('shelf_fix.json'), 'w').write('{"u1": 3, "u2"')
+        F = mirsad_count.jread(c.p('shelf_fix.json'), {}); res['torn_answers_from_backup'] = F.get('u1') == 3
+        c.shelf_n({'id': 'u3', 'n': 2}); F = mirsad_count.jread(c.p('shelf_fix.json'), {})
+        res['answers_survive_torn_file'] = F.get('u1') == 3 and F.get('u3') == 2
+        # 20 جواب بنفس اللحظة ما يمسح واحد الثاني
+        th = [threading.Thread(target=c.shelf_n, args=({'id': 'p%d' % i, 'n': 1},)) for i in range(20)]; [x.start() for x in th]; [x.join() for x in th]
+        F = mirsad_count.jread(c.p('shelf_fix.json'), {}); res['parallel_answers_kept'] = all(F.get('p%d' % i) == 1 for i in range(20)) and F.get('u1') == 3
     finally: shutil.rmtree(d, ignore_errors=True)
     return res
 
@@ -153,6 +168,8 @@ async def main():
             await cp.click('#saskb [data-a="3"]')
             res['answer_settles_count'] = bool(await until(lambda: asyncio.sleep(0, (lambda s: s['acc']['ai'] == [0, 1] and any(i['fixed'] and i['n'] == 3 and not i['ask'] for i in s['items']))(get('/count/state.json')['shelf'])), 10))
             res['answer_reaches_camera_tile'] = bool(await until(lambda: fr().evaluate("S.events.some(e => e.truth && e.status === 'resolved')"), 15))   # الجدار يوصل جوابك للكاميرا حتى تتعلّم منه
+            # (مراجعة 2026-12-08) «طلعت» من صفحة العدّاد = بيع، مو «سرقة مؤكدة» بالتقرير اليومي
+            res['counted_is_sold_not_theft'] = await fr().evaluate("S.events.filter(e => e.truth && e.status === 'resolved').every(e => e.resolution === 'sold')")
             res['card_hides_after_answer'] = bool(await until(lambda: cp.evaluate("document.getElementById('sask').hidden"), 10))
             res['ai_line_shows_accuracy'] = bool(await until(lambda: cp.evaluate("/الذكاء صح 0 من 1/.test(document.getElementById('ssub').textContent)"), 10))
             n0 = await cp.evaluate("+document.getElementById('sout').textContent")
