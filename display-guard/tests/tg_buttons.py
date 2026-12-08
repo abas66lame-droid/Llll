@@ -6,11 +6,12 @@ from playwright.async_api import async_playwright
 HTML = 'file://' + os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'haris.html'))
 
 async def main():
-    sent, ups = [], []
+    sent, ups, down = [], [], [False]
     async with async_playwright() as p:
         b = await (p.chromium.launch(executable_path=os.environ['CHROME']) if os.environ.get('CHROME') else p.chromium.launch())
         pg = await b.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
         async def tg(route):
+            if down[0]: return await route.abort('internetdisconnected')
             m = route.request.url.rsplit('/', 1)[1]; body = route.request.post_data or ''
             sent.append((m, body))
             res = {'ok': True, 'result': ups[:] if m == 'getUpdates' else True}
@@ -30,7 +31,18 @@ async def main():
         res['edited'] = any(m == 'editMessageReplyMarkup' for m, _ in sent)
         await pg.evaluate("dailyReport(true)"); await pg.wait_for_timeout(1500)
         rep = [bd for m, bd in sent if m == 'sendMessage' and 'تقرير' in bd]; res['report'] = bool(rep) and 'سرقة مؤكدة: 1' in rep[0]
+        # (مراجعة 2026-12-08) الإنترنت مگطوع لحظة الرسالة: تنحفظ بالصندوق وتنرسل بعدين بوقتها الأصلي وبالترتيب، مو تضيع
+        down[0] = True; n0 = len(sent)
+        r1 = await pg.evaluate("tgSend('📵 رسالة وقت الانقطاع')")
+        r2 = await pg.evaluate("tgSend('رسالة ثانية بعدها')")
+        q1 = await pg.evaluate("TGQ.all().map(x => x.text)")
+        down[0] = False; await pg.evaluate("TGQ.flush()"); await pg.wait_for_timeout(500)
+        late = [bd for m, bd in sent[n0:] if m == 'sendMessage']
+        q2 = await pg.evaluate("TGQ.all().length")
+        res['outbox'] = [r1, r2, q1, len(late), q2]
+        res['outbox_ok'] = (q1 == ['📵 رسالة وقت الانقطاع', 'رسالة ثانية بعدها'] and len(late) == 2 and q2 == 0
+          and all('متأخرة' in x for x in late) and late[0].find('وقت الانقطاع') > 0 and 'بعدها' in late[1])
         await b.close()
-    ok = res['buttons'] and res['a1'][1:] == ['resolved', 'theft', 'تليكرام: المدير', 'removal'] and res['a2'][1] == 'incident' and res['edited'] and res['report'] and not errs
+    ok = res['outbox_ok'] and res['buttons'] and res['a1'][1:] == ['resolved', 'theft', 'تليكرام: المدير', 'removal'] and res['a2'][1] == 'incident' and res['edited'] and res['report'] and not errs
     print('PASS' if ok else 'FAIL', 'telegram buttons', res, errs); sys.exit(0 if ok else 1)
 asyncio.run(main())

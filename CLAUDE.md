@@ -46,7 +46,7 @@ Read `display-guard/PROJECT_SUMMARY.md` first (history, algorithms, thresholds, 
   - `CHROME=/usr/bin/google-chrome python3 tests/test_rules.py` («🧩 اسأل الكاميرا»: one box only, the user types a yes/no question in Arabic and gets the answer with the snapshot per camera, then one button keeps asking it every 10 minutes; the local model checks one snapshot per camera every few minutes; new rules start as trial, approved ones alert, no repeats, cleared cases get a duration, ✓/✗ gives accuracy per rule; fake Ollama)
   - `CHROME=/usr/bin/google-chrome python3 tests/test_offline.py` (no internet: every request outside 127.0.0.1 is cut; the on-device AI must load from the bridge's `/mp/`; first run downloads `bridge/mp` via `bridge/get_ai.py`)
   - `CHROME=/usr/bin/google-chrome python3 tests/test_video_file.py` («🎞 تجربة بفيديو»: an mp4 plays as a live camera and a take is detected)
-  - `CHROME=/usr/bin/google-chrome python3 tests/tg_buttons.py` (two-way Telegram buttons vs a fake Telegram)
+  - `CHROME=/usr/bin/google-chrome python3 tests/tg_buttons.py` (two-way Telegram buttons vs a fake Telegram; offline outbox `TGQ`: a message sent while the internet is cut waits per camera (30 max, 12 h) and goes later in order marked «⏰ متأخرة», a queued daily report is not repeated)
   - `CHROME=/usr/bin/google-chrome python3 tests/xcam_alerts.py` (alerts from other camera tabs show in every tab)
   - `CHROME=/usr/bin/google-chrome python3 tests/web_gate.py` (login gate on the company-app link, fake Supabase)
   - `node tests/judge_server.js` (server judge with a fake Claude client) and `node tests/judge_client.js` (page reaction to verdicts, mocked endpoint) — no API cost

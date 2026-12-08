@@ -2184,7 +2184,9 @@ async function dailyReport(force){
     '🔴 تنبيهات (ما رجعت): ' + inc.length + '\n🚨 سرقة مؤكدة: ' + theft + '\n🟢 شيل ورجع أو انباع (انسكر وحده): ' + back + '\n' +
     (lab.length ? '📉 نسبة الخطأ: ' + Math.round(100 * wrong / lab.length) + '% (' + wrong + ' من ' + lab.length + ' مصنّف)\n' : '📉 نسبة الخطأ: ما أكو تصنيفات اليوم\n') +
     (open ? '⚠️ بعدها مفتوحة بدون قرار: ' + open + '\n' : '') + (top ? '\nأكثر الكاميرات تنبيهات:\n' + top : '') + await healthLines();
-  const ok = await tgSend(txt); if(ok && !force) LS.set('mirsad_report_day', key); return ok;
+  const ok = await tgSend(txt);
+  // ما وصل لأن النت مگطوع بس انحفظ بالصندوق: نعتبره انبعث حتى ما يتكرر التقرير كل دقيقة
+  if(!force && (ok || TGQ.all().some(x => x.text === txt))) LS.set('mirsad_report_day', key); return ok;
 }
 // (2026-12-08) صحة النظام بنفس التقرير: حتى صاحب المحل يعرف إذا شي وگف بالليل (كاميرا طافية، قرص يتعبّى، الذكاء المحلي طافي)
 async function healthLines(){
@@ -2209,8 +2211,23 @@ async function tgClip(e){
     fd.append('supports_streaming', 'true'); fd.append('video', b, 'mirsad-' + e.id + (b.type.includes('mp4') ? '.mp4' : '.webm'));
     await fetch(`https://api.telegram.org/bot${t}/sendVideo`, { method: 'POST', body: fd, mode: 'no-cors' }); e.tgClip = 1; DB.put('events', e); return true; }catch(_){ return false; }
 }
-async function tgSend(text, dataUrl, evId){
+// (مراجعة 2026-12-08) الإنترنت مگطوع لحظة الرسالة (وهذا غالباً نفس وقت انقطاع الكاميرات أو الراوتر) كانت الرسالة تضيع للأبد.
+// هسة تنحفظ بصندوق صغير لهالكاميرا بس (مو بالتخزين المشترك، حتى ما تنعاد من كل الكاميرات) وتنرسل أول ما يرجع النت، ويّاها وقتها الأصلي.
+const TGQ = { key: () => 'tgq_' + (CAM_ID || 'web'), max: 30, ttl: 12 * 3600,
+  all(){ try{ const a = JSON.parse(localStorage.getItem(this.key()) || '[]'); return Array.isArray(a) ? a : []; }catch(e){ return []; } },
+  save(a){ for(let k = a.length; k >= 0; k--){ try{ localStorage.setItem(this.key(), JSON.stringify(a.slice(-k))); return; }catch(e){ a.forEach(x => { x.img = ''; }); } } },
+  add(text, img, evId){ const a = this.all().filter(x => now() - x.t < this.ttl); a.push({ text, img: img || '', evId: evId || '', t: now() });
+    a.slice(0, -5).forEach(x => { x.img = ''; }); this.save(a.slice(-this.max)); },
+  busy: false,
+  async flush(){ if(this.busy || !S.cfg.tgToken || !S.cfg.tgChat) return; let a = this.all().filter(x => now() - x.t < this.ttl); if(!a.length) return; this.busy = true;
+    try{ while(a.length){ const x = a[0], hm = new Date(x.t * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+        if(!await tgSend('⏰ (متأخرة، صارت الساعة ' + hm + ' وما وصلت لأن الإنترنت كان مگطوع)\n' + x.text, x.img, x.evId, true)) break;
+        a.shift(); this.save(a); } }
+    finally{ this.busy = false; } } };
+setInterval(() => TGQ.flush(), window.TGQ_EVERY || 60000);
+async function tgSend(text, dataUrl, evId, retry){
   const t = S.cfg.tgToken, c = S.cfg.tgChat; if(!t || !c) return false;
+  if(!retry && TGQ.all().length){ TGQ.add(text, dataUrl, evId); TGQ.flush(); return true; }   // بالدور، حتى ما تسبق رسالة جديدة القديمة المنتظرة
   try{
     const fd = new FormData(); fd.append('chat_id', c);
     // أزرار للمدير على موبايله: يقرر من تليكرام، والكمبيوتر يطبّق القرار ويتعلّم منه (TG.poll)
@@ -2219,7 +2236,7 @@ async function tgSend(text, dataUrl, evId){
       await fetch(`https://api.telegram.org/bot${t}/sendPhoto`, { method: 'POST', body: fd, mode: 'no-cors' }); }
     else { fd.append('text', text); await fetch(`https://api.telegram.org/bot${t}/sendMessage`, { method: 'POST', body: fd, mode: 'no-cors' }); }
     return true;
-  }catch(e){ return false; }
+  }catch(e){ if(!retry) TGQ.add(text, dataUrl, evId); return false; }   // ما وصلت (بلا إنترنت): تنتظر بالصندوق
 }
 
 /* =================== الواجهة =================== */
