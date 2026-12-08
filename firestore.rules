@@ -5,12 +5,15 @@ service cloud.firestore {
   match /databases/{database}/documents {
     function signed(){ return request.auth != null && request.auth.token.sid is string; }
     function sid(){ return request.auth.token.sid; }
-    function isAdmin(){ return signed() && request.auth.token.admin == true; }
-    function isSup(){ return signed() && request.auth.token.role == 'sup'; }
-    function isInsp(){ return signed() && request.auth.token.role == 'insp'; }
+    // (مراجعة 2026-12-08) الدور يُقرأ من سجل الموظف نفسه، مو من رمز الدخول: رمز الدخول يبقى صالحاً بعد الإيقاف أو تنزيل الدور،
+    // فالمدير الموقوف كان يبقى مديراً. نفس القراءة اللي تسويها active() (Firestore يحسبها مرة وحدة)
+    function me(){ return get(/databases/$(database)/documents/staff/$(sid())).data; }
+    function active(){ return signed() && me().get('active', true) != false; }
+    function role(){ return me().get('role', 'staff'); }
+    function isAdmin(){ return active() && role() == 'admin'; }
+    function isSup(){ return active() && role() == 'sup'; }
+    function isInsp(){ return active() && role() == 'insp'; }
     function manager(){ return isAdmin() || isSup() || isInsp(); }
-    // الموظف الموقوف يفقد صلاحية الكتابة فوراً حتى لو بقي رمز دخوله صالحاً
-    function active(){ return signed() && get(/databases/$(database)/documents/staff/$(sid())).data.get('active', true) != false; }
     function onlyKeys(keys){ return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
     function ownMonthly(id){ return id.matches(sid() + '_[0-9]{6}') && request.resource.data.staff == sid(); }
 
@@ -26,6 +29,9 @@ service cloud.firestore {
       allow update: if isAdmin() || (manager() && active())
         || (active() && onlyKeys(['lastClean', 'lastBy', 'lastIdx', 'flaggedAt', 'flaggedBy', 'ops', 'lc', 'ref'])
             && request.resource.data.get('lastBy', '') in [resource.data.get('lastBy', ''), sid()]
+            // المرجع من الموظف يبقى «بانتظار الاعتماد» وما يكتب فوگ مرجع معتمد (كان يكدر يطفي فحص الغبار بمرجع وهمي)
+            && (!('ref' in request.resource.data.diff(resource.data).affectedKeys())
+                || (request.resource.data.ref.ok == false && resource.data.get('ref', {'ok': false}).get('ok', false) == false))
             && request.resource.data.get('flaggedBy', '') in [resource.data.get('flaggedBy', ''), sid()]);
     }
 
@@ -40,11 +46,13 @@ service cloud.firestore {
     // الملخص الشهري وسجل الشهر: كل موظف يكتب مستنده فقط
     match /sum/{d} {
       allow read: if signed();
-      allow write: if (manager() && active()) || (active() && ownMonthly(d));
+      allow create, update: if (manager() && active()) || (active() && ownMonthly(d));
+      allow delete: if isAdmin();   // الموظف كان يكدر يمسح ملخصه وبيه الخصومات
     }
     match /act/{d} {
       allow read: if manager() || (signed() && d.matches(sid() + '_[0-9]{6}'));
-      allow write: if (manager() && active()) || (active() && ownMonthly(d));
+      allow create, update: if (manager() && active()) || (active() && ownMonthly(d));
+      allow delete: if isAdmin();
     }
 
     // الجدول الشهري: يرفعه المدير ويقرؤه الجميع
@@ -60,7 +68,8 @@ service cloud.firestore {
     // الصورة المرجعية لكل موقع: يعدّها المدقق أو المدير (معتمدة)، أو الموظف (بانتظار الاعتماد)
     match /ref/{z} {
       allow read: if signed();
-      allow write: if (manager() && active()) || (active() && request.resource.data.ok == false);
+      allow write: if (manager() && active())
+        || (active() && request.resource.data.ok == false && (resource == null || resource.data.get('ok', false) == false));   // ما يكتب فوگ مرجع معتمد
     }
     // الفحص الميداني اليومي للمفتش العام
     match /insp/{day} {

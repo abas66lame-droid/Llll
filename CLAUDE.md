@@ -12,6 +12,7 @@ Two independent Arabic-RTL systems for an Iraqi electronics retailer (~600 displ
 - Single `index.html`; Firestore + Cloud Functions (`functions/`), rules in `firestore.rules`.
 - Deployed automatically to Firebase Hosting on every merge to `main` (`.github/workflows/deploy.yml`, see `SETUP.md`). The deploy also copies `display-guard/haris.html` to `/haris.html` and rewrites `/api/judge` to the `judgeEvent` function.
 - Technical notes: `display-cleaning/SUMMARY.md`.
+- Security (review 2026-12-08): sup/insp/admin accounts and any reset account activate only with a 6-digit one-time code from `resetPin` (hashed in `secrets/{id}.act`, 7 days, 5 tries; plain staff still self-activate); lockouts double (15 min → 16 h); rules read role/active from `staff/{sid}` (not the token); staff cannot write an approved `ref` or delete `sum`/`act`; `judgeEvent` maxInstances 2. Emulator test: `printf 'SETUP_KEY=test-setup-key\nANTHROPIC_API_KEY=x\nGUARD_KEY=x\n' > functions/.env.local && npx firebase-tools@15.36.0 emulators:exec --only auth,firestore,functions --project demo-dust "node display-cleaning/tests/security.js"` (needs Java; `tests/**` is excluded from hosting).
 
 ## `display-guard/` — حارس العارضات (camera-based stand monitor)
 Read `display-guard/PROJECT_SUMMARY.md` first (history, algorithms, thresholds, field-test lessons, roadmap).

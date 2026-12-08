@@ -935,6 +935,7 @@ function vLogin(){
     h += `<p class="sm">مرحباً <b>${esc(LG.st ? LG.st.name : 'بك')}</b>. هذا أول دخول لك؛ يرجى تعيين رمز سري من 4 أرقام على الأقل.</p>
       <div class="fld"><label>الرمز السري الجديد</label><input id="np1" type="password" inputmode="numeric"></div>
       <div class="fld"><label>تأكيد الرمز</label><input id="np2" type="password" inputmode="numeric"></div>
+      ${LG.code ? '<div class="fld"><label>رمز التفعيل (6 أرقام، تعطيك إياه الإدارة)</label><input id="npc" inputmode="numeric" autocomplete="one-time-code"></div>' : ''}
       <button class="btn pri big" data-act="lgSetPin">حفظ ودخول</button><button class="btn w" style="margin-top:8px" data-act="lgBack">رجوع</button>`;
   } else if(LG.step === 'reg'){
     const secs = sectionsAll(), brs = branchesAll();
@@ -1981,7 +1982,7 @@ function staffForm(p){
     <div class="fld"><label>أقسام إضافية (للمدقق: القسم الثاني الذي يدققه)</label><div id="pX" class="row" style="flex-wrap:wrap;gap:6px 14px">${[...new Set(secs.concat(p.extra || []))].map(s => `<label class="sm" style="display:inline-flex;align-items:center;gap:5px"><input type="checkbox" style="width:auto" data-act="noop" value="${esc(s)}"${(p.extra || []).includes(s) ? ' checked' : ''}> ${esc(s)}</label>`).join('')}</div></div>
     <div class="g2"><div class="fld"><label>الدور</label><select id="pR"><option value="staff" ${!['sup', 'admin', 'insp'].includes(p.role) ? 'selected' : ''}>موظف مبيعات</option><option value="sup" ${p.role === 'sup' ? 'selected' : ''}>مدقق (أقسامه)</option><option value="insp" ${p.role === 'insp' ? 'selected' : ''}>مفتش عام (عيّنة يومية)</option>${S.mode === 'firebase' ? `<option value="admin" ${p.role === 'admin' ? 'selected' : ''}>مدير</option>` : ''}</select></div>
     <div class="fld"><label>الحالة</label><select id="pA"><option value="1" ${p.active !== false ? 'selected' : ''}>فعّال</option><option value="0" ${p.active === false ? 'selected' : ''}>موقوف</option></select></div></div>
-    ${p.id ? `<button class="btn w" data-act="resetPin" data-id="${esc(p.id)}">${ic('shield')} إعادة تعيين الرمز السري</button>` : '<div class="sm mut">يعيّن الموظف رمزه السري بنفسه عند أول دخول.</div>'}
+    ${p.id ? `<button class="btn w" data-act="resetPin" data-id="${esc(p.id)}">${ic('shield')} ${S.mode === 'firebase' && !(p.pinH || p.activated) ? 'رمز التفعيل' : 'إعادة تعيين الرمز السري'}</button>` : `<div class="sm mut">يعيّن الموظف رمزه السري بنفسه عند أول دخول.${S.mode === 'firebase' ? ' المدقق والمفتش والمدير يحتاجون «رمز التفعيل»: احفظ، ثم افتح الموظف واضغطه.' : ''}</div>`}
     <div class="g2" style="margin-top:12px"><button class="btn pri" data-act="staffSave" data-id="${esc(p.id || '')}">حفظ</button>${p.id ? `<button class="btn dan" data-act="staffDel" data-id="${esc(p.id)}">حذف</button>` : '<button class="btn" data-act="close">إلغاء</button>'}</div>`;
 }
 function newCode(used){ for(let i = 0; i < 5000; i++){ const c = String(1000 + ((Math.random() * 9000) | 0)); if(!used.has(c)){ used.add(c); return c; } } return String(Date.now() % 100000); }
@@ -2008,7 +2009,7 @@ const A = {
       const r = await fbCall('who', { num }); if(!r) return;
       if(r.state === 'off') return toast('هذا الحساب موقوف. راجع الإدارة.');
       if(r.state === 'none') return toast('الرقم غير مسجّل. راجع الإدارة.');
-      LG.st = null; LG.step = r.state; render(true); return;
+      LG.st = null; LG.step = r.state; LG.code = !!r.code; render(true); return;
     } const st = S.staff.find(s => String(s.num) === num);
     if(st && st.active === false) return toast('هذا الحساب موقوف. راجع الإدارة.');
     if(st){ LG.st = st; LG.step = st.pinH ? 'pin' : 'newpin'; }
@@ -2025,7 +2026,9 @@ const A = {
   async lgPin(){ const p = $('#lgPin').value || '';
     if(S.mode === 'firebase'){ if(!/^\d{4,8}$/.test(p)) return toast('الرمز يجب أن يكون من 4 إلى 8 أرقام.'); return fbSignIn(await fbCall('login', { num: LG.num, pin: p })); } if((await hashPin(LG.st.id, p)) === LG.st.pinH) doLogin(LG.st.id, LG.shared); else toast('الرمز غير صحيح.'); },
   async lgSetPin(){ const a = $('#np1').value, b = $('#np2').value; if(!/^\d{4,8}$/.test(a)) return toast('الرمز يجب أن يكون من 4 إلى 8 أرقام.'); if(a !== b) return toast('الرمزان غير متطابقين.');
-    if(S.mode === 'firebase') return fbSignIn(await fbCall('setPin', { num: LG.num, pin: a }));
+    if(S.mode === 'firebase'){ const code = LG.code ? (($('#npc') || {}).value || '').trim() : undefined;
+      if(LG.code && !/^\d{6}$/.test(code || '')) return toast('أدخل رمز التفعيل (6 أرقام) من الإدارة.');
+      return fbSignIn(await fbCall('setPin', { num: LG.num, pin: a, code })); }
     if(await Store.update('staff', LG.st.id, { pinH: await hashPin(LG.st.id, a) })) doLogin(LG.st.id, LG.shared); },
   async lgReg(){
     const name = $('#rgName').value.trim(), sec = ($('#rgSec') || {}).value || '', br = ($('#rgBr') || {}).value || '', pin = $('#rgPin').value;
@@ -2120,7 +2123,8 @@ const A = {
   },
   async catAdd(){ const used = Object.keys(cats()), k = 'DEFHIJKLMNOPQRSTUVWXYZ'.split('').find(x => !used.includes(x)); if(!k) return;
     if(await saveCfg({ cats: Object.assign({}, cats(), { [k]: { name: k + ' — فئة جديدة', rules: 'تنظيف 08:00-21:00 تنظيف يومي', extra: true } }) })) toast('أُضيفت الفئة ' + k + '.'); },
-  refStart(d){ closeModal(); F = { mode: 'ref', zoneId: d.id, step: 'rWhole', ref: { steps: [] }, back: S.tab, f: {} }; S.tab = 'clean'; render(true); window.scrollTo(0, 0); },
+  refStart(d){ const z0 = zoneById(d.id); if(!refAuto() && z0 && z0.ref && z0.ref.ok) return toast('الصورة المرجعية لهذا الموقع معتمدة. لتغييرها اطلب من المدقق.', 4000);
+    closeModal(); F = { mode: 'ref', zoneId: d.id, step: 'rWhole', ref: { steps: [] }, back: S.tab, f: {} }; S.tab = 'clean'; render(true); window.scrollTo(0, 0); },
   async refWhole(){
     const f = await pickPhoto(); if(!f) return;
     try{ const img = await loadImg(f), p = prep(img, 900); F.ref.wc = p.canvas; F.ref.whole = cropURL(p.canvas, FULL, 520); F.step = 'rMark'; rf(); }catch(e){ toast('تعذّرت قراءة الصورة.'); }
@@ -2241,7 +2245,10 @@ const A = {
     if(await Store.set('staff', d.id || rid(), data)){ closeModal(); toast('تم الحفظ.'); }
   },
   staffDel(d){ if(!d.ok) return confirmBox('حذف هذا الموظف؟ يُفضّل إيقافه بدلاً من الحذف للحفاظ على سجلاته.', 'staffDel', d.id); Store.del('staff', d.id).then(closeModal); },
-  async resetPin(d){ if(S.mode === 'firebase'){ if(await fbCall('resetPin', { staffId: d.id })){ closeModal(); toast('سيعيّن الموظف رمزاً جديداً عند الدخول القادم.'); } return; }
+  async resetPin(d){ if(S.mode === 'firebase'){ const r = await fbCall('resetPin', { staffId: d.id }); if(r){ const p = S.staff.find(x => x.id === d.id) || {};
+      openModal(`<h2>رمز التفعيل</h2><p>أعطِ هذا الرمز لـ <b>${esc(p.name || '')}</b> (الرقم ${esc(p.num || '')}) يداً بيد. يدخل به مرة واحدة ويختار رمزه السري.</p>
+        <div style="font-size:34px;font-weight:800;letter-spacing:6px;text-align:center;margin:12px 0" dir="ltr">${esc(r.code || '')}</div>
+        <p class="sm mut">صالح ${esc(String(r.days || 7))} أيام. لن يظهر مرة أخرى؛ إذا ضاع اضغط الزر من جديد.</p><button class="btn pri w" data-act="close">تم</button>`); } return; }
     if(await Store.update('staff', d.id, { pinH: '' })){ closeModal(); toast('سيعيّن الموظف رمزاً جديداً عند الدخول القادم.'); } },
   importStaff(){ openModal(`<h2>استيراد الموظفين</h2><p class="sm mut" style="margin-top:0">سطر لكل موظف: <b>الرقم الوظيفي، الاسم، القسم، الفرع، الدور</b> (الدور: موظف أو مدقق أو مفتش، اختياري). يعيّن كل موظف رمزه السري عند أول دخول.</p>
     <textarea id="imp" style="height:220px" placeholder="1001، أحمد علي، الهواتف، فرع المنصور&#10;1002، سارة محمد، الحاسبات، فرع المنصور، مدقق"></textarea><div id="impP"></div><button class="btn pri w" style="margin-top:10px" data-act="doImportStaff">استيراد</button>`); },

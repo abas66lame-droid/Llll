@@ -22,6 +22,10 @@ const SETUP_KEY = defineString('SETUP_KEY', { default: '' });
 const db = getFirestore();
 const PIN_RE = /^\d{4,8}$/;
 const MAX_FAILS = 5, LOCK_MS = 15 * 60 * 1000;
+// (مراجعة 2026-12-08) رمز التفعيل: كان أي شخص يكدر يعيّن رمز حساب ما تفعّل بعد (حتى المدير) لأن الأرقام الوظيفية متسلسلة.
+// هسة: المدير والمدقق والمفتش، وأي حساب انعاد رمزه، يحتاج رمز تفعيل من 6 أرقام يطلعه المدير (صالح 7 أيام، 5 محاولات)
+const CODE_RE = /^\d{6}$/, CODE_MS = 7 * 86400 * 1000;
+const ELEVATED = r => ['sup', 'insp', 'admin'].includes(r);
 const ROLES = ['staff', 'sup', 'insp', 'admin'];
 
 const fail = (code, msg) => { throw new HttpsError(code, msg); };
@@ -30,6 +34,9 @@ const hashPin = (pin, salt) => crypto.scryptSync(String(pin), salt, 32).toString
 const same = (a, b) => { const x = Buffer.from(a, 'hex'), y = Buffer.from(b, 'hex'); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 const newSecret = pin => { const salt = crypto.randomBytes(16).toString('hex'); return { salt, h: hashPin(pin, salt), fails: 0, lockUntil: 0, at: Date.now() }; };
 const newId = () => Date.now().toString(36) + crypto.randomBytes(4).toString('hex');
+const newCode = () => String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+// القفل يطول كل مرة (15 د، 30، ساعة… لحد 16 ساعة) حتى التخمين ما يمشي
+const lockFor = n => LOCK_MS * Math.pow(2, Math.min(n || 0, 6));
 
 async function staffByNum(num){
   const n = clean(num, 20); if(!n) return null;
@@ -50,8 +57,8 @@ exports.who = onCall(async req => {
   const st = await staffByNum(req.data && req.data.num);
   if(!st){ const c = await cfg(); return { state: c.selfReg === false ? 'none' : 'reg', setup: !c.setupDone }; }
   if(st.active === false) return { state: 'off' };
-  const sec = await db.doc('secrets/' + st.id).get();
-  return { state: sec.exists && sec.data().h ? 'pin' : 'newpin' };
+  const sec = await db.doc('secrets/' + st.id).get(), s = sec.exists ? sec.data() : {};
+  return { state: s.h ? 'pin' : 'newpin', code: !s.h && (!!s.act || ELEVATED(st.role)) };
 });
 
 exports.login = onCall(async req => {
@@ -64,28 +71,40 @@ exports.login = onCall(async req => {
     const d = await tx.get(ref); const s = d.exists ? d.data() : null;
     if(!s || !s.h) fail('failed-precondition', 'لم يُعيَّن رمز لهذا الحساب بعد.');
     if((s.lockUntil || 0) > Date.now()) fail('resource-exhausted', 'محاولات كثيرة. أعد المحاولة بعد ' + Math.ceil((s.lockUntil - Date.now()) / 60000) + ' دقيقة.');
-    if(same(hashPin(pin, s.salt), s.h)){ if(s.fails) tx.update(ref, { fails: 0 }); return true; }
+    if(same(hashPin(pin, s.salt), s.h)){ if(s.fails || s.locks) tx.update(ref, { fails: 0, locks: 0 }); return true; }
     const f = (s.fails || 0) + 1;
-    tx.update(ref, f >= MAX_FAILS ? { fails: 0, lockUntil: Date.now() + LOCK_MS } : { fails: f });
+    tx.update(ref, f >= MAX_FAILS ? { fails: 0, locks: (s.locks || 0) + 1, lockUntil: Date.now() + lockFor(s.locks) } : { fails: f });
     return false;
   });
   if(!ok) fail('permission-denied', 'الرمز غير صحيح.');
   return { token: await tokenFor(st) };
 });
 
-// أول دخول: تعيين الرمز لحساب لم يُفعَّل بعد
+// أول دخول: تعيين الرمز لحساب لم يُفعَّل بعد (برمز التفعيل إذا الحساب يحتاجه)
 exports.setPin = onCall(async req => {
-  const { num, pin } = req.data || {};
+  const { num, pin, code } = req.data || {};
   needPin(pin);
   const st = await staffByNum(num);
   if(!st || st.active === false) fail('not-found', 'الرقم غير مسجّل أو موقوف.');
   const ref = db.doc('secrets/' + st.id);
-  await db.runTransaction(async tx => {
-    const d = await tx.get(ref);
-    if(d.exists && d.data().h) fail('already-exists', 'الحساب مفعّل مسبقاً. استخدم رمزك.');
+  const r = await db.runTransaction(async tx => {
+    const d = await tx.get(ref), s = d.exists ? d.data() : {};
+    if(s.h) fail('already-exists', 'الحساب مفعّل مسبقاً. استخدم رمزك.');
+    if(s.act || ELEVATED(st.role)){
+      const a = s.act;
+      if(!a) return 'nocode';
+      if((a.exp || 0) < Date.now()) return 'expired';
+      if((a.fails || 0) >= MAX_FAILS) return 'many';
+      if(!CODE_RE.test(String(code || '')) || !same(hashPin(String(code), a.salt), a.h)){ tx.update(ref, { 'act.fails': (a.fails || 0) + 1 }); return 'bad'; }
+    }
     tx.set(ref, newSecret(pin));
     tx.update(db.doc('staff/' + st.id), { activated: true });
+    return 'ok';
   });
+  if(r === 'nocode') fail('failed-precondition', 'هذا الحساب يحتاج رمز تفعيل. اطلبه من الإدارة.');
+  if(r === 'expired') fail('deadline-exceeded', 'رمز التفعيل انتهت صلاحيته. اطلب رمزاً جديداً من الإدارة.');
+  if(r === 'many') fail('resource-exhausted', 'محاولات كثيرة. اطلب رمز تفعيل جديد من الإدارة.');
+  if(r === 'bad') fail('permission-denied', 'رمز التفعيل غير صحيح.');
   return { token: await tokenFor(st) };
 });
 
@@ -102,6 +121,8 @@ exports.changePin = onCall(async req => {
 exports.resetPin = onCall(async req => {
   const t = caller(req), id = clean(req.data && req.data.staffId, 64);
   if(!t.admin && t.role !== 'sup') fail('permission-denied', 'لا تملك هذه الصلاحية.');
+  const meDoc = (await db.doc('staff/' + t.sid).get()).data() || {};   // الدور من السجل نفسه، مو من رمز دخول قديم
+  if(meDoc.active === false || (t.admin && meDoc.role !== 'admin') || (!t.admin && meDoc.role !== 'sup')) fail('permission-denied', 'لا تملك هذه الصلاحية.');
   const st = await db.doc('staff/' + id).get();
   if(!st.exists) fail('not-found', 'الموظف غير موجود.');
   if(!t.admin){
@@ -109,9 +130,11 @@ exports.resetPin = onCall(async req => {
     const secs = [me.section].concat(me.extra || []).filter(Boolean);
     if(!secs.includes(st.data().section) || st.data().role !== 'staff') fail('permission-denied', 'الموظف خارج أقسامك.');
   }
-  await db.doc('secrets/' + id).delete();
+  // بدل ما نمسح الرمز ونخلي الحساب مفتوح لأي واحد: رمز تفعيل جديد ينطى للمدير/المدقق يسلّمه للموظف
+  const code = newCode(), salt = crypto.randomBytes(16).toString('hex');
+  await db.doc('secrets/' + id).set({ act: { salt, h: hashPin(code, salt), exp: Date.now() + CODE_MS, fails: 0, by: t.sid, at: Date.now() } });
   await st.ref.update({ activated: false });
-  return { ok: true };
+  return { ok: true, code, days: CODE_MS / 86400000 };
 });
 
 // التسجيل الذاتي (إن سمحت به الإدارة)
