@@ -36,7 +36,7 @@ int nCh = 0, chPin[NMAX];   // الحسّاسات الموصولة فعلاً (�
 
 // (FW 4، مراجعة 2026-12-08) علّاگة سلكها انفصل (رجل DT تبقى HIGH) كانت توگف كل العلّاگات بالقطعة: الانتظار «كلهم جاهزين» ما يخلص أبد.
 // هسة اللي ما تجهز 300 ms تطلع من الانتظار (وتنكتب NOREAD حتى مِرصاد يگول «ما يقرا» لهاي العلّاگة بس)، وكل 5 ثواني نشوف إذا رجعت.
-bool alive[NMAX]; uint32_t lastRecheck = 0;
+bool alive[NMAX]; uint32_t lastRecheck = 0; bool staPaused = false;
 bool allReady() { for (int c = 0; c < nCh; c++) if (alive[c] && digitalRead(chPin[c])) return false; return true; }
 // كل الحسّاسات ياخذون نفس الساعة (SCK): ننتظر لحد ما كلهم جاهزين، وبعدين نقرا 24 بت من كل واحد بنفس النبضات
 bool readHX(int32_t *out) {
@@ -199,7 +199,11 @@ void loop() {
   if (apMode) {
     dns.processNextRequest();
     if (WiFi.status() == WL_CONNECTED) stopAP();
-    else if (prefs.getString("ssid", "").length() && millis() - apSince > 600000 && WiFi.softAPgetStationNum() == 0) ESP.restart();   // 10 دقايق ومحد يضبط: نرجع نحاول بالمحفوظ
+    else if (millis() - apSince > 600000 && WiFi.softAPgetStationNum() == 0 && prefs.getString("ssid", "").length()) ESP.restart();   // 10 دقايق ومحد يضبط: نرجع نحاول بالمحفوظ
+    // (FW 4) موبايل متصل بشبكة الإعداد: نوگف محاولة الراوتر المحفوظ (كانت تبدّل القناة فالموبايل ينفصل كل شوية)، وترجع أول ما يطلع
+    bool phone = WiFi.softAPgetStationNum() > 0;
+    if (phone && !staPaused) { staPaused = true; WiFi.disconnect(false, false); }
+    else if (!phone && staPaused) { staPaused = false; String ss = prefs.getString("ssid", ""), pw = prefs.getString("pass", ""); if (ss.length()) WiFi.begin(ss.c_str(), pw.c_str()); }
   }
   int n = udp.parsePacket();   // مِرصاد يدوّر على القطع بالشبكة: «MIRSAD_SCALE?» ← نجاوبه برقمنا
   if (n > 0) {
