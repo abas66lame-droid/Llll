@@ -725,7 +725,14 @@ function subscribeInsp(){
 }
 function subscribeProofs(){
   if(unProof) return;
-  unProof = Store.listen('proof', null, { order: ['ts', 'desc'], limit: 300 }, a => { if(a) S.proofs = a; scheduleRender(); });
+  // (مراجعة 08/12/2026) كانت القائمة آخر 300 صورة بس: بيوم مزدحم (600 عارضة) الصور المنتظرة الأقدم تختفي من طابور المدقق وما تتدقق أبد.
+  // هسة: آخر 300 + كل المنتظرة (لحد 500) بقائمة وحدة
+  let A = null, P = [];
+  const merge = () => { if(!A) return; const m = new Map(A.map(p => [p.id, p])); for(const p of P) if(!m.has(p.id)) m.set(p.id, p);
+    S.proofs = [...m.values()].sort((a, b) => (b.ts || 0) - (a.ts || 0)); scheduleRender(); };
+  const u1 = Store.listen('proof', null, { order: ['ts', 'desc'], limit: 300 }, a => { if(a) A = a; merge(); });
+  const u2 = Store.listen('proof', ['status', '==', 'pending'], { order: ['ts', 'desc'], limit: 500 }, a => { if(a) P = a; merge(); });
+  unProof = () => { try{ u1(); }catch(e){} try{ u2(); }catch(e){} };
 }
 
 /* ================= منطق الأعمال ================= */
