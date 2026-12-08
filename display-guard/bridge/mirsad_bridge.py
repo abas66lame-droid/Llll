@@ -1403,7 +1403,10 @@ def archive_prune(now=None):
     age = lambda x: (time.mktime(time.strptime(today, '%Y-%m-%d')) - time.mktime(time.strptime(x, '%Y-%m-%d'))) / 86400
     free = lambda: shutil.disk_usage(root).free / 1e9
     gone = []
-    for day in days:
+    for i, day in enumerate(days):
+        # ساعة الحاسبة غلط (بطارية اللوحة خلصانة، أو انضبطت بالغلط لسنة جاية): كل الأيام تبين «قديمة» وكانت تنمسح كلها. هسة ما ينمسح يوم
+        # إلا وبعده 14 يوم مسجّل على الأقل، فالساعة الغلط تحتاج أسبوعين قبل ما تلمس شي (والتقرير اليومي يبيّن التاريخ).
+        if len(days) - 1 - i < 14: break
         try: low = free() < float(os.environ.get('MIRSAD_MIN_FREE_GB') or 5) or (gone and free() < 8)
         except OSError: low = False
         if not (age(day) > keep or (low and age(day) > 14)): continue

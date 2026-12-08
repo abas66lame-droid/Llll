@@ -12,6 +12,11 @@ def archive():
     now = time.time(); day = lambda n: time.strftime('%Y-%m-%d', time.localtime(now - n * 86400))
     old, mid, new = day(100), day(30), day(5)
     for d in (old, mid, new, 'vid'): os.makedirs(os.path.join(root, d))
+    # ساعة الحاسبة راحت لسنة جاية (بطارية اللوحة): ثلاث أيام بس مسجّلة = ولا يوم ينمسح، حتى لو القرص ممتلي
+    real = B.shutil.disk_usage; B.shutil.disk_usage = lambda p: type('u', (), {'free': 1e9})()
+    try: g = B.archive_prune(now + 400 * 86400); assert g == [], g
+    finally: B.shutil.disk_usage = real
+    for n in range(14): os.makedirs(os.path.join(root, day(n)), exist_ok=True)   # أيام عادية بعدها (المحل يشتغل كل يوم)
     def case(d, cid, truth):
         json.dump({'id': cid, 'truth': truth, 'cam': 'c1'}, open(os.path.join(root, d, 'case_%s.json' % cid), 'w'))
         open(os.path.join(root, d, 'clip_%s.mp4' % cid), 'wb').write(b'x')
@@ -38,13 +43,13 @@ def archive():
         assert not os.path.exists(os.path.join(root, old))
         k = os.path.join(root, 'مؤكدة', old)
         assert sorted(os.listdir(k)) == ['case_a1.json', 'clip_a1.mp4'], os.listdir(k)   # a12 (بلا حكم) ما ينسحب وياها
-        assert all(os.path.exists(os.path.join(root, x)) for x in (new, mid, 'vid'))
+        assert all(os.path.exists(os.path.join(root, x)) for x in (new, mid, 'vid', day(13)))
         assert not B.CASEF
         B.shutil.disk_usage = lambda p: type('u', (), {'free': 1e9})()   # القرص امتلى: كل شي أقدم من 14 يوم يروح
         g = B.archive_prune(now); assert g == [mid], g
         assert os.path.exists(os.path.join(root, new)) and os.path.exists(os.path.join(root, 'مؤكدة'))
     finally: B.shutil.disk_usage = real
-    print('✓ الأرشيف: القديم ينمسح، المؤكدة تنحفظ، القرص الممتلي ينظّف وآخر 14 يوم يبقى')
+    print('✓ الأرشيف: القديم ينمسح، المؤكدة تنحفظ، القرص الممتلي ينظّف وآخر 14 يوم يبقى، والساعة الغلط ما تمسح شي')
 
 def safe_json():
     h = tempfile.mkdtemp(); B.HERE = h; B.CFG_PATH = os.path.join(h, 'cameras.json')
