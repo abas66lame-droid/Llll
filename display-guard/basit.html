@@ -1573,8 +1573,10 @@ setInterval(async () => {
   if(!window.SB_URL || !navigator.onLine) return; const lim = now() - 7 * 86400; let n = 0;
   for(const e of S.events){
     if(n >= 15 || e.t_start < lim) break; if(e.demo) continue;
-    if(e.clip && !e.clip.path && CLIP.urls[e.id]){ n++; try{ await CLIP.upload(e, await (await fetch(CLIP.urls[e.id])).blob()); }catch(_){} }
-    if(e.syncSig !== syncSig(e) && !(e.kind === 'tamper' && e.status === 'info')){ n++; try{ if(await sbSample(await evFull(e))){ e.syncSig = syncSig(e); SYNCED[e.id] = e.syncSig; DB.put('events', e); } }catch(_){} }
+    // (مراجعة 2026-12-08) حالة تفشل 5 مرات (رفض دائم: 403/413) ما تنعاد كل 3 دقايق لأسبوع، وما تسد الطريق على الأقدم منها
+    if(e.clip && !e.clip.path && CLIP.urls[e.id] && (e.clipFail || 0) < 5){ n++; try{ await CLIP.upload(e, await (await fetch(CLIP.urls[e.id])).blob()); }catch(_){} if(!e.clip.path) e.clipFail = (e.clipFail || 0) + 1; }
+    if(e.syncSig !== syncSig(e) && !(e.kind === 'tamper' && e.status === 'info') && (e.sbFail || 0) < 5){ n++; let ok = false; try{ ok = await sbSample(await evFull(e)); }catch(_){}
+      if(ok){ e.syncSig = syncSig(e); SYNCED[e.id] = e.syncSig; e.sbFail = 0; DB.put('events', e); } else e.sbFail = (e.sbFail || 0) + 1; }
   }
 }, 180000);
 function trySale(e){
@@ -1641,10 +1643,13 @@ const JUDGE = { busy: 0, queue: [],
     const z = zoneOf(e.zone), body = { model: S.cfg.judgeModel, images: im.slice(0, 4), ctx: { zone: z.name, mode: z.mode || '', guess: KIND[e.kind] || e.kind, hand: /يد/.test(e.note || '') || !!e.img_p || e.kind === 'conceal', note: e.note || '', seq: !!e.seq, noSales: !!S.cfg.noSales } };
     if(LOCALAI.ok && !tries){ try{ const lj = await LOCALAI.judge(body); if(lj && !(e.seq && this.ready() && this.left() > 0) && (lj.confidence >= 0.8 || !this.ready() || this.left() <= 0)){ lj.local = true; this.apply(e, lj); autoLearn(e, lj); return; } if(lj) e.aiLocal = lj; }catch(_){} }
     if(!this.ready()){ e.aiPending = false; putEvent(e); return; }
+    // (مراجعة 2026-12-08) الحد اليومي ينفحص قبل كل طلب للسحابة: لما الذكاء المحلي شغّال وفشل، الحالة كانت تروح لـ Claude بلا فحص الحد
+    if(this.left() <= 0 || LS.get('haris_judge_full', '') === new Date().toLocaleDateString('en-CA')){ e.aiErr = 'انتهى الحد اليومي للحكم الذكي'; e.aiPending = false; putEvent(e); return; }
     try{
       const r = await this.post(body);
       const j = await r.json().catch(() => ({}));
       if(r.ok && j.verdict){ this.count(); this.apply(e, j); autoLearn(e, j); return; }
+      if(r.status === 429 && /اليوم|daily|limit/i.test(j.error || '')){ LS.set('haris_judge_full', new Date().toLocaleDateString('en-CA')); e.aiErr = 'انتهى الحد اليومي للحكم الذكي'; e.aiPending = false; putEvent(e); return; }   // حد الخادم اليومي: لحد باچر
       if((r.status === 429 || r.status >= 500) && tries < 1){ await new Promise(ok => setTimeout(ok, 20000)); return this.send(e, tries + 1); }
       e.aiErr = j.error || ('خطأ ' + r.status);
     }catch(err){ if(tries < 1){ await new Promise(ok => setTimeout(ok, 20000)); return this.send(e, tries + 1); } e.aiErr = 'تعذّر الاتصال بالحكم الذكي'; }
@@ -2007,7 +2012,11 @@ function rebaseNow(zid){
 // ----- تعلّم جماعي: كل حاسبة ترفع خصائص حالاتها المصنّفة (أرقام بس، بدون صور) لملف يومي بالخادم،
 // وكل يوم كل حاسبة تسحب ملفات كل الحاسبات وتعيد التدريب عليها كلها (بنفس بوابة الدقة). هيچ كل كاميرا تتعلّم من أخطاء الكاميرات الثانية -----
 const FLEET = { t: 0,
-  key(){ return 'feats/' + String(S.cfg.site || 'site').replace(/[^\w؀-ۿ-]/g, '_').slice(0, 40) + '_' + (CAM_ID || 'web') + '_' + new Date().toLocaleDateString('en-CA') + '.json'; },
+  // (مراجعة 2026-12-08) Supabase يرفض الأسماء العربية («الفرع الرئيسي» = ما رفع ولا ملف أبد)، ومحلّين بنفس الاسم ونفس رقم القناة كانوا يمسحون ملف بعض،
+  // والسحب كان ياخذ أول 200 ملف بالأبجدية مو الأحدث. هسة: التاريخ أول، الاسم بحروف إنگليزية (أو رمزه)، ورقم ثابت لهالحاسبة
+  inst(){ let v = LS.get('mirsad_inst', ''); if(!v){ v = rid(); LS.set('mirsad_inst', v); } return String(v).replace(/[^\w-]/g, '').slice(0, 16); },
+  site(){ const n = String(S.cfg.site || 'site'); if(/^[\w-]+$/.test(n)) return n.slice(0, 40); let h = 2166136261; for(const ch of n){ h ^= ch.codePointAt(0); h = Math.imul(h, 16777619) >>> 0; } return 's' + h.toString(36); },
+  key(){ return 'feats/' + new Date().toLocaleDateString('en-CA') + '_' + this.site() + '_' + this.inst() + '_' + String(CAM_ID || 'web').replace(/[^\w-]/g, '_').slice(0, 40) + '.json'; },
   rows(){ const t0 = new Date(); t0.setHours(0, 0, 0, 0); const M = window.HARIS_MODEL; if(!M) return [];
     return S.events.filter(e => e.t_start >= t0 / 1000 && ['removal', 'weak', 'night'].includes(e.kind) && (e.truth === 'removal' || e.truth === 'false' || e.aiLabel))
       .map(e => { const f = modelFeats(e, e.dbg); return f ? { id: (CAM_ID || 'web') + '-' + e.id, f: f.map(v => +(+v).toFixed(4)), y: (e.truth || e.aiLabel) === 'removal' ? 1 : 0, w: e.truth ? 1 : 0.5 } : null; }).filter(Boolean); },
@@ -2017,8 +2026,8 @@ const FLEET = { t: 0,
     return !!(r && r.ok); },
   async pull(){ const U = window.SB_URL, K = window.SB_KEY; if(!U || !K) return [];
     const H = { apikey: K, Authorization: 'Bearer ' + K, 'Content-Type': 'application/json' };
-    const L = await (await fetch(`${U}/storage/v1/object/list/samples`, { method: 'POST', headers: H, body: JSON.stringify({ prefix: 'feats/', limit: 400, sortBy: { column: 'name', order: 'desc' } }) })).json().catch(() => []);
-    const out = {}; for(const o of (Array.isArray(L) ? L : []).slice(0, 200)){ try{ (await (await fetch(`${U}/storage/v1/object/samples/feats/${encodeURIComponent(o.name)}`, { headers: H })).json()).forEach(r => { if(r && r.id && Array.isArray(r.f)) out[r.id] = r; }); }catch(_){} }
+    const L = await (await fetch(`${U}/storage/v1/object/list/samples`, { method: 'POST', headers: H, body: JSON.stringify({ prefix: 'feats/', limit: 1000, sortBy: { column: 'name', order: 'desc' } }) })).json().catch(() => []);
+    const out = {}; for(const o of (Array.isArray(L) ? L : []).filter(o => /^\d{4}-\d\d-\d\d_/.test(o.name || '')).sort((a, b) => a.name < b.name ? 1 : -1).slice(0, 200)){ try{ (await (await fetch(`${U}/storage/v1/object/samples/feats/${encodeURIComponent(o.name)}`, { headers: H })).json()).forEach(r => { if(r && r.id && Array.isArray(r.f)) out[r.id] = r; }); }catch(_){} }
     return Object.values(out); }
 };
 setInterval(async () => { if(!window.HARIS_MODEL || now() - (LEARN.st.lastFleet || 0) < 86400) return; LEARN.st.lastFleet = now(); LEARN.save();
@@ -2153,13 +2162,14 @@ function alertEv(e){
 // ----- تليكرام باتجاهين: موبايل المدير يرد على التنبيه بزر -----
 // تبويب واحد بس (القائد) يسحب الردود من تليكرام، ويوزعها على كل تبويبات الكاميرات، وصاحب الحالة يطبّقها
 const TG = {
-  bc: BCX.make('mirsad_tg'), me: rid(), busy: false,
+  bc: BCX.make('mirsad_tg'), me: rid(), busy: false, err: '', back: 0,
   api(m, body){ return fetch(`https://api.telegram.org/bot${S.cfg.tgToken}/${m}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }).then(r => r.json()); },
   leader(){ const L = LS.get('mirsad_tg_lead', null), t = Date.now(); if(!L || L.id === this.me || t - L.t > 40000){ LS.set('mirsad_tg_lead', { id: this.me, t }); return true; } return false; },
   async poll(){
-    if(this.busy || !S.cfg.tgToken || !S.cfg.tgChat || !this.leader()) return; this.busy = true;
+    if(this.busy || !S.cfg.tgToken || !S.cfg.tgChat || Date.now() < (this.back || 0) || !this.leader()) return; this.busy = true;
     try{
       const j = await this.api('getUpdates', { offset: LS.get('mirsad_tg_off', 0), timeout: 20, allowed_updates: ['callback_query'] });
+      if(j && j.ok === false){ this.back = Date.now() + (j.error_code === 429 ? 1000 * ((j.parameters || {}).retry_after || 30) : 60000); this.err = j.description || ''; }   // (مراجعة 2026-12-08) رمز غلط أو بوت مشترك ويّا فرع ثاني (409): مو كل 4 ثواني
       for(const u of (j.result || [])){
         LS.set('mirsad_tg_off', u.update_id + 1); const q = u.callback_query; if(!q || !q.message) continue;
         if(String(q.message.chat.id) !== String(S.cfg.tgChat)){ this.api('answerCallbackQuery', { callback_query_id: q.id, text: 'غير مسموح' }); continue; }
@@ -2224,12 +2234,12 @@ function notifyAll(text, img, evId){
 }
 // مقطع الحالة على تليكرام (مثل Veesion: التنبيه يوصل ويّاه مقطع قصير). إذا المقطع بعده يتصنع، ينرسل أول ما يخلص
 async function tgClip(e){
-  if(HOLD.on) return false;   // ينرسل بعد الاستراحة
+  if(HOLD.on || Date.now() < (TGQ.wait || 0)) return false;   // ينرسل بعد الاستراحة (أو بعد ما تليكرام يگول كافي)
   const t = S.cfg.tgToken, c = S.cfg.tgChat, u = CLIP.urls[e.id]; if(!t || !c || !u || e.tgClip) return false;
   try{ const b = await (await fetch(u)).blob(); if(b.size > 45e6) return false;
     const fd = new FormData(); fd.append('chat_id', c); fd.append('caption', '🎥 مقطع الحالة: ' + zoneOf(e.zone).name + ' · ' + new Date(e.t_start * 1000).toLocaleTimeString('ar-IQ', { hour: '2-digit', minute: '2-digit' }));
     fd.append('supports_streaming', 'true'); fd.append('video', b, 'mirsad-' + e.id + (b.type.includes('mp4') ? '.mp4' : '.webm'));
-    await fetch(`https://api.telegram.org/bot${t}/sendVideo`, { method: 'POST', body: fd, mode: 'no-cors' }); e.tgClip = 1; DB.put('events', e); return true; }catch(_){ return false; }
+    if(!await tgPost(t, 'sendVideo', fd)) return false; e.tgClip = 1; DB.put('events', e); return true; }catch(_){ return false; }
 }
 // (مراجعة 2026-12-08) الإنترنت مگطوع لحظة الرسالة (وهذا غالباً نفس وقت انقطاع الكاميرات أو الراوتر) كانت الرسالة تضيع للأبد.
 // هسة تنحفظ بصندوق صغير لهالكاميرا بس (مو بالتخزين المشترك، حتى ما تنعاد من كل الكاميرات) وتنرسل أول ما يرجع النت، ويّاها وقتها الأصلي.
@@ -2243,24 +2253,36 @@ const TGQ = { key: () => 'tgq_' + (CAM_ID || 'web'), max: 30, ttl: 12 * 3600, q:
   add(text, img, evId){ const a = this.all(); a.push({ id: rid(), text, img: img || '', evId: evId || '', t: now() });
     a.slice(0, -3).forEach(x => { x.img = ''; }); if(a.length > this.max) a.splice(0, a.length - this.max); this.save(); },
   busy: false,
-  async flush(){ if(this.busy || !S.cfg.tgToken || !S.cfg.tgChat || !this.all().length) return; this.busy = true;
-    try{ for(let x; (x = this.all()[0]);){ const hm = new Date(x.t * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  async flush(){ if(this.busy || !S.cfg.tgToken || !S.cfg.tgChat || !this.all().length || Date.now() < (this.wait || 0)) return; this.busy = true;
+    try{ for(let x, k = 0; (x = this.all()[0]); k++){ if(k) await new Promise(r => setTimeout(r, window.TGQ_GAP ?? 3000));   // رسالة كل 3 ثواني (تليكرام يسمح ~20 بالدقيقة للمجموعة)
+        const hm = new Date(x.t * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
         if(!await tgSend('⏰ (متأخرة، صارت الساعة ' + hm + ' وما وصلت لأن الإنترنت كان مگطوع)\n' + x.text, x.img, x.evId, true)) break;
         this.q = this.all().filter(y => y !== x); this.save(); } }
     finally{ this.busy = false; } } };
 setInterval(() => TGQ.flush(), window.TGQ_EVERY || 60000);
+// (مراجعة 2026-12-08) قبل كانت ترسل «no-cors» فما نعرف إذا تليكرام رفضها: رمز غلط، البوت انطلع من المجموعة، أو «كثير رسائل» (429) لما النت
+// يرجع والصندوق يرسل 30 رسالة ورا بعض — كلها تنحسب «وصلت» وتنمسح. هسة نقرا جوابه: 429 = ننتظر المدة اللي يگولها والرسالة تبقى بالصندوق
+async function tgPost(t, method, fd){
+  const r = await fetch(`https://api.telegram.org/bot${t}/${method}`, { method: 'POST', body: fd });
+  let j = null; try{ j = await r.json(); }catch(e){}
+  if(r.ok && (!j || j.ok !== false)){ TG.err = ''; return true; }
+  const code = (j && j.error_code) || r.status;
+  if(code === 429) TGQ.wait = Date.now() + 1000 * Math.min(600, (j && j.parameters && j.parameters.retry_after) || 30);
+  else if(code < 500) TG.err = (j && j.description) || ('HTTP ' + code);   // إعداد غلط (رمز، رقم المجموعة، البوت مطرود): ينعرض بالإعدادات
+  return false;
+}
 async function tgSend(text, dataUrl, evId, retry){
   const t = S.cfg.tgToken, c = S.cfg.tgChat; if(!t || !c) return false;
-  if(!retry && TGQ.all().length){ TGQ.add(text, dataUrl, evId); TGQ.flush(); return true; }   // بالدور، حتى ما تسبق رسالة جديدة القديمة المنتظرة
+  if(!retry && (TGQ.all().length || Date.now() < (TGQ.wait || 0))){ TGQ.add(text, dataUrl, evId); TGQ.flush(); return true; }   // بالدور، حتى ما تسبق رسالة جديدة القديمة المنتظرة
   try{
     const fd = new FormData(); fd.append('chat_id', c);
     // أزرار للمدير على موبايله: يقرر من تليكرام، والكمبيوتر يطبّق القرار ويتعلّم منه (TG.poll)
     if(evId) fd.append('reply_markup', JSON.stringify({ inline_keyboard: [[{ text: '🚨 سرقة مؤكدة', callback_data: 'ok:' + evId }, { text: '✅ خطأ، ماكو سرقة', callback_data: 'no:' + evId }], [{ text: '🙈 المنتج موجود بس شي قدامه', callback_data: 'bl:' + evId }, { text: '💰 انباعت', callback_data: 'sd:' + evId }]] }));
     if(dataUrl){ fd.append('caption', text.slice(0, 1000)); fd.append('photo', await (await fetch(dataUrl)).blob(), 'alert.jpg');
-      await fetch(`https://api.telegram.org/bot${t}/sendPhoto`, { method: 'POST', body: fd, mode: 'no-cors' }); }
-    else { fd.append('text', text); await fetch(`https://api.telegram.org/bot${t}/sendMessage`, { method: 'POST', body: fd, mode: 'no-cors' }); }
+      if(!await tgPost(t, 'sendPhoto', fd)) throw 0; }
+    else { fd.append('text', text); if(!await tgPost(t, 'sendMessage', fd)) throw 0; }
     return true;
-  }catch(e){ if(!retry) TGQ.add(text, dataUrl, evId); return false; }   // ما وصلت (بلا إنترنت): تنتظر بالصندوق
+  }catch(e){ if(!retry) TGQ.add(text, dataUrl, evId); return false; }   // ما وصلت (بلا إنترنت، أو تليكرام رفض/گال انتظر): تنتظر بالصندوق
 }
 
 /* =================== الواجهة =================== */
@@ -2644,12 +2666,15 @@ function teach(id, ok, why, kindFix, sold){
   sbSample(e).then(r => toast(r ? 'شكراً — حُفظ مثال تعليم' : 'حُفظ التعليم على الجهاز'), () => toast('حُفظ على الجهاز — تعذّر الرفع الآن'));
   render();
 }
+// (مراجعة 2026-12-08) الصور ترتفع مرة وحدة لكل حالة (قبل كانت 3 صور تنعاد كل ما تتغيّر الحالة، وكل 3 دقايق إذا السطر يفشل)
+const SB_IMG = new Set();
 async function sbSample(e){
   const U = window.SB_URL, K = window.SB_KEY; if(!U || !K) return false;
   const H = { apikey: K, Authorization: 'Bearer ' + K }, id = 'app-' + e.id;
-  for(const k of ['b', 'a', 'c']){ const d = e['img_' + k]; if(!d) continue;
+  if(!SB_IMG.has(e.id) && !e.sbImg) for(const k of ['b', 'a', 'c']){ const d = e['img_' + k]; if(!d) continue;
     const r = await fetch(`${U}/storage/v1/object/samples/${id}_${k}.jpg`, { method: 'POST', headers: { ...H, 'Content-Type': 'image/jpeg' }, body: await (await fetch(d)).blob() });
     if(!r.ok && r.status !== 400 && r.status !== 409) throw new Error('img ' + r.status); } // 400/409 = الصورة مرفوعة سابقاً
+  SB_IMG.add(e.id);
   const b = e.box || {}, d = e.dbg || {};
   const r = await fetch(`${U}/rest/v1/samples?on_conflict=id`, { method: 'POST', headers: { ...H, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' },
     body: JSON.stringify([{ id, source: 'app', t: e.t_start, zone: (CAM_ID ? XCAM.label() + ' · ' : '') + zoneOf(e.zone).name, system_kind: e.kind, status: e.status, x: b.x, y: b.y, w: b.w, h: b.h, pol: d.pol ?? null, hand: d.hand ?? null, note: e.note || '', truth: e.truth }]) });
@@ -3080,7 +3105,7 @@ function vSet(){
       <div class="row" style="justify-content:space-between;margin-bottom:8px"><div><b class="sm">إشعارات الكمبيوتر</b><div class="xs mut">تظهر حتى لو كانت الصفحة خلف نوافذ أخرى.</div></div><button class="sw ${c.notify ? 'on' : ''}" id="c_notify" onclick="this.classList.toggle('on');if(this.classList.contains('on')&&'Notification' in window)Notification.requestPermission()"></button></div>
       <p class="sm mut">تيليجرام: أنشئ بوتاً عبر @BotFather وانسخ التوكن، وأضفه لمجموعة المشرفين، ثم ضع رقم المجموعة (chat_id).</p>
       <div class="f2">${f('tgToken', 'توكن البوت')}${f('tgChat', 'رقم المحادثة (chat_id)')}</div>
-      <button class="btn sm" onclick="readSet();tgSend('✅ رسالة اختبار من مِرصاد — '+S.cfg.site).then(ok=>toast(ok?'أُرسلت رسالة الاختبار؛ تحقق من تيليجرام':'تعذّر الإرسال'))">إرسال رسالة اختبار</button> <button class="btn sm" onclick="readSet();dailyReport(true).then(ok=>toast(ok?'📊 انرسل التقرير اليومي':'ضبّط تليكرام أول'))">📊 أرسل تقرير اليوم هسه</button><div class="xs mut">التقرير اليومي ينرسل وحده بوقت السكر (${esc(S.cfg.close)})</div></div>
+      <button class="btn sm" onclick="readSet();TGQ.wait=0;tgSend('✅ رسالة اختبار من مِرصاد — '+S.cfg.site,'',0,true).then(ok=>toast(ok?'أُرسلت رسالة الاختبار؛ تحقق من تيليجرام':'تعذّر الإرسال'+(TG.err?(/Unauthorized|Not Found/i.test(TG.err)?': الرمز (Token) غلط':/chat not found|kicked|not a member/i.test(TG.err)?': رقم المجموعة غلط أو البوت مو بالمجموعة':': '+TG.err):'')))">إرسال رسالة اختبار</button> <button class="btn sm" onclick="readSet();dailyReport(true).then(ok=>toast(ok?'📊 انرسل التقرير اليومي':'ضبّط تليكرام أول'))">📊 أرسل تقرير اليوم هسه</button><div class="xs mut">التقرير اليومي ينرسل وحده بوقت السكر (${esc(S.cfg.close)})</div></div>
     <div class="card"><h3>نسخ احتياطي</h3><p class="sm mut" style="margin-top:0">البيانات محفوظة في هذا المتصفح على هذا الكمبيوتر. احفظ نسخة من الإعدادات والمناطق، أو انقلها لكمبيوتر آخر.</p>
       <div class="row"><button class="btn sm" onclick="download('haris-settings.json',JSON.stringify({cfg:S.cfg,zones:S.zones},null,2),'application/json')">تصدير الإعدادات والمناطق</button>
       <label class="btn sm">استيراد<input type="file" accept=".json" style="display:none" onchange="importSettings(this.files[0])"></label>

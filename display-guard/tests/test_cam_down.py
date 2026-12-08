@@ -42,7 +42,7 @@ sys.exit(p.returncode)
             await ctx.route(lambda u: 'jsdelivr' in u or 'googleapis' in u, lambda r: r.abort())
             async def tg(route):
                 req = route.request; body = req.post_data_buffer or b''
-                msgs.append(body.decode('utf-8', 'ignore')); await route.fulfill(status=200, content_type='application/json', body='{"ok":true,"result":[]}')
+                msgs.append(body.decode('utf-8', 'ignore')); await route.fulfill(status=200, headers={'Access-Control-Allow-Origin': '*'}, content_type='application/json', body='{"ok":true,"result":[]}')   # تليكرام الحقيقي يرسل هالترويسة
             await ctx.route('**/api.telegram.org/**', tg)
             wall = await ctx.new_page(); errs = []; wall.on('pageerror', lambda e: errs.append(str(e)))
             await wall.goto(U + '/cameras')

@@ -6,7 +6,7 @@ from playwright.async_api import async_playwright
 HTML = 'file://' + os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'haris.html'))
 
 async def main():
-    sent, ups, down, slow = [], [], [False], [0]
+    sent, ups, down, slow, fail = [], [], [False], [0], []
     async with async_playwright() as p:
         b = await (p.chromium.launch(executable_path=os.environ['CHROME']) if os.environ.get('CHROME') else p.chromium.launch())
         pg = await b.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
@@ -15,6 +15,8 @@ async def main():
             if slow[0]: await asyncio.sleep(slow[0])
             m = route.request.url.rsplit('/', 1)[1]; body = route.request.post_data or ''
             sent.append((m, body))
+            if fail and m.startswith('send'):   # تليكرام يرفض (429 كثير رسائل، 401 رمز غلط)
+                return await route.fulfill(status=fail[0]['error_code'], headers={'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json'}, body=json.dumps(fail.pop(0)))
             res = {'ok': True, 'result': ups[:] if m == 'getUpdates' else True}
             if m == 'getUpdates': ups.clear()
             await route.fulfill(status=200, headers={'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json'}, body=json.dumps(res))
@@ -54,8 +56,18 @@ async def main():
         got = [bd for m, bd in sent[n1:] if m == 'sendMessage']
         res['race'] = [any('قديمة %d' % i in x for x in got) for i in range(3)] + [any('جديدة وقت الإرسال' in x for x in got), await pg.evaluate("TGQ.all().length")]
         res['race_ok'] = res['race'] == [True, True, True, True, 0]
+        # (مراجعة 2026-12-08) تليكرام يرفض: «كثير رسائل» (429) = الرسالة تبقى بالصندوق وتنرسل بعد المدة اللي گالها؛ رمز غلط (401) = ينعرض السبب، مو «أُرسلت»
+        await pg.evaluate("() => { delete Storage.prototype.setItem; }")
+        fail.append({'ok': False, 'error_code': 429, 'description': 'Too Many Requests', 'parameters': {'retry_after': 2}}); n2 = len(sent)
+        await pg.evaluate("tgSend('رسالة وقت الزحمة')"); await pg.wait_for_timeout(300)
+        held = await pg.evaluate("[TGQ.all().map(x => x.text), TGQ.wait > Date.now()]")
+        await pg.wait_for_timeout(2300); await pg.evaluate("TGQ.flush()"); await pg.wait_for_timeout(500)
+        res['too_many_kept'] = held[0] == ['رسالة وقت الزحمة'] and held[1] and await pg.evaluate("TGQ.all().length") == 0 and any('وقت الزحمة' in bd for m, bd in sent[n2:] if m == 'sendMessage' and 'متأخرة' in bd)
+        fail.append({'ok': False, 'error_code': 401, 'description': 'Unauthorized'})
+        r401 = await pg.evaluate("tgSend('اختبار', '', 0, true).then(ok => [ok, TG.err])")
+        res['bad_token_shown'] = r401 == [False, 'Unauthorized']
         if not res['race_ok']: res['_dbg'] = await pg.evaluate("(async () => { try{ return [await tgSend('x', '', '', true), TGQ.busy, JSON.stringify(TGQ.all().map(x => x.text))]; }catch(e){ return String(e); } })()")
         await b.close()
-    ok = res['race_ok'] and res['outbox_ok'] and res['buttons'] and res['a1'][1:] == ['resolved', 'theft', 'تليكرام: المدير', 'removal'] and res['a2'][1] == 'incident' and res['edited'] and res['report'] and not errs
+    ok = res['too_many_kept'] and res['bad_token_shown'] and res['race_ok'] and res['outbox_ok'] and res['buttons'] and res['a1'][1:] == ['resolved', 'theft', 'تليكرام: المدير', 'removal'] and res['a2'][1] == 'incident' and res['edited'] and res['report'] and not errs
     print('PASS' if ok else 'FAIL', 'telegram buttons', res, errs); sys.exit(0 if ok else 1)
 asyncio.run(main())
