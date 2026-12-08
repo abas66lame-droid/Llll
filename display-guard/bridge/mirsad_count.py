@@ -551,6 +551,7 @@ class Counter:
     # فنعدّ من محرك مرصاد اللي يشتغل على الكاميرا بالجدار: «شيل» = إيد أو شخص وصل للرف وبعدها مكان ناقص. كل حالة = علبة طلعت،
     # إلا اللي رجعت، أو صحّحتها ✗ (ماكو شي صار)، أو انگال عنها «غلط». shelf_src يعطيه الجسر: سطور الحالات من الذاكرة (بلا قرص)
     shelf_src = None
+    shelf_scales = None   # (2026-12-08) الموازين المربوطة بنفس الكاميرا (للمقارنة فقط: ما تغيّر العدّ لحد ما نجربها بالمحل)
     SHELF_KINDS = ('removal', 'night', 'weak')
     # العدّ الذكي (طلب المستخدم 2026-12-07: «أعلى تقنية تحسب وتشوف شيل الإيد»): لكل شيل، الذكاء المحلي (Ollama على نفس الحاسبة) يشوف
     # نفس المكان قبل وبعد كصورتين منفصلتين + لحظة الإيد، ويجاوب سؤال ضيّق: كم علبة نقصت هنا؟ (البحث: السؤال عن نفس المكان نزّل
@@ -663,7 +664,12 @@ class Counter:
                           'ai_fail': bool(self.ai_fail.get(r['id'])) and not v,
                           'ai': {'n': nai, 'sure': sure, 'hand': v.get('in_hand'), 'conf': v.get('confidence'), 'model': v.get('model'), 'sec': v.get('sec')} if v else None})
         items.sort(key=lambda x: -(x['t'] or 0)); out = [x for x in items if x['out']]
-        return {'day': day, 'out': sum(x['n'] for x in out), 'events': len(out), 'wait': sum(x['n'] for x in out if x['wait']), 'sure': sum(x['n'] for x in out if x['truth']),
+        try: sc = list(self.shelf_scales(cam, day) or []) if self.shelf_scales else []
+        except Exception: sc = []
+        for x in items:   # الميزان شاف شيل بنفس الوقت تقريباً (من 20 ث قبل الحالة لـ 40 ث بعدها): نحط رقمه يمّها كدليل ثاني
+            t = float(x['t'] or 0); m = [n for s_ in sc for tt, n in s_['ev'] if t - 20 <= tt <= t + 40]
+            x['scale_n'] = sum(m) if m else None
+        return {'day': day, 'scales': [{k: s_[k] for k in ('id', 'name', 'online', 'calibrated', 'out')} for s_ in sc], 'out': sum(x['n'] for x in out), 'events': len(out), 'wait': sum(x['n'] for x in out if x['wait']), 'sure': sum(x['n'] for x in out if x['truth']),
                 'unjudged': sum(1 for x in out if not x['truth']), 'back': sum(1 for x in items if not x['out'] and not x['ask']), 'items': items[:200],
                 'cam_today': sum(1 for r in mine if DAY(float(r.get('t_start') or 0)) == day), 'unit': round(units.get('', 0) or (max(units.values()) if units else 0), 6), 'ask': sum(1 for x in items if x['ask']),
                 'ai_state': ('off' if not self.shelf_ai else 'off' if self.ai_err == 'off' else ('err' if self.ai_err else 'on')), 'ai_err': self.ai_err if self.ai_err != 'off' else '',

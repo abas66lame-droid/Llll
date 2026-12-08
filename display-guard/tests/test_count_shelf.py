@@ -91,6 +91,12 @@ def fusion():
         c.shelf_n({'id': 'u1', 'n': 3}); c.shelf_n({'id': 'u2', 'n': 1}); c.shelf_n({'id': 'w1', 'n': 0}); r = c.shelf_report(mirsad_count.DAY(t))
         res['answer_settles_and_scores'] = r['acc'] == {'ai': [2, 3], 'area': [1, 3]} and {x['id']: x for x in r['items']}['u1']['n'] == 3 \
             and not {x['id']: x for x in r['items']}['u1']['ask'] and r['ask'] == 1
+        # (2026-12-08) ميزان مربوط بنفس الكاميرا: رقمه اليوم يطلع ويّا الصفحة، وشيل الميزان القريب بالوقت ينحط يمّ الحالة (للمقارنة، ما يغيّر العدّ)
+        c.shelf_scales = lambda cam, day: [{'id': 'b1', 'name': 'علّاگة 1', 'online': True, 'calibrated': True, 'out': 2, 'ev': [[t + 30, 2]]}] if cam == 'x' else []
+        r2 = c.shelf_report(mirsad_count.DAY(t)); it2 = {x['id']: x for x in r2['items']}
+        res['scale_beside_camera'] = r2['scales'] == [{'id': 'b1', 'name': 'علّاگة 1', 'online': True, 'calibrated': True, 'out': 2}] and it2['u0']['scale_n'] == 2 \
+            and it2['ms']['scale_n'] is None and r2['out'] == r['out']
+        c.shelf_scales = None
         c.shelf_ai = None; r = c.shelf_report(mirsad_count.DAY(t)); it = {x['id']: x for x in r['items']}
         res['no_ai_asks_only_big'] = r['ai_state'] == 'off' and it['u0']['n'] == 1 and not it['u0']['ask'] and it['big']['ask'] and it['big']['n'] == 1 and it['w2']['ask'] and not it['w2']['out'] and r['ask'] == 2   # الكبيرة (الحجم وحده) + «غير مؤكد» بلا ذكاء
     finally: shutil.rmtree(d, ignore_errors=True)
@@ -160,4 +166,4 @@ async def main():
     bad = [k for k, v in res.items() if not k.startswith('_') and not v]
     print('FAIL: ' + ', '.join(bad) if bad else 'PASS'); sys.exit(1 if bad else 0)
 
-asyncio.run(main())
+if __name__ == "__main__": asyncio.run(main())

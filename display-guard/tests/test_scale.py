@@ -45,6 +45,7 @@ def core():
         S.set({'id': sid, 'now': 6}); time.sleep(1); res['now_count'] = S.state()['scales'][0]['now'] == 6
         fs.take(1); wait(lambda: len(ev()) == n_ev + 1, 10); res['now_follows_take'] = S.state()['scales'][0]['now'] == 5
         st = S.state()['scales'][0]; res['day_total'] = st['taken'] == 1 + 2 + 2 + 1 and st['back'] == 1 and st['out'] == 5
+        fc = S.for_cam('as56'); res['for_counter_page'] = len(fc) == 1 and fc[0]['out'] == 5 and fc[0]['calibrated'] and sum(n for _, n in fc[0]['ev']) == 5 and S.for_cam('other') == []
         res['_events'] = [(x['kind'], x['n'], x['x']) for x in sorted(ev(), key=lambda x: x['t'])]
         fs.restart(); time.sleep(2); fs.take(1)
         res['device_restart_ok'] = bool(wait(lambda: S.state()['scales'][0]['taken'] == 7, 12))

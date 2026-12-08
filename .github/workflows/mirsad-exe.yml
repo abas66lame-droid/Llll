@@ -127,6 +127,13 @@ jobs:
           foreach ($i in 1..40) { Start-Sleep -Seconds 3; $h = (Invoke-WebRequest -Uri http://127.0.0.1:8765/count/state.json -UseBasicParsing).Content; if ($h -match '"an_fps": *[1-9]') { $ok = $true; break } }
           Write-Host $h
           if (-not $ok) { throw 'counter worker does not analyse inside the exe' }
+          # (مراجعة 2026-12-08) الحفظ الآمن على ويندوز: store.json ينكتب، والحفظ الثاني يخلي نسخة احتياطية .bak
+          Invoke-WebRequest -Uri http://127.0.0.1:8765/store -Method Post -ContentType 'application/json' -Body '{"src": "smoke", "set": {"haris_cfg": "{\"site\":\"a\"}"}}' -UseBasicParsing | Out-Null
+          Start-Sleep -Seconds 5
+          Invoke-WebRequest -Uri http://127.0.0.1:8765/store -Method Post -ContentType 'application/json' -Body '{"src": "smoke", "set": {"haris_cfg": "{\"site\":\"b\"}"}}' -UseBasicParsing | Out-Null
+          $okb = $false
+          foreach ($i in 1..10) { Start-Sleep -Seconds 2; if ((Test-Path dist\store.json.bak) -and ((Get-Content dist\store.json -Raw) -match 'site.{0,6}b')) { $okb = $true; break } }
+          if (-not $okb) { throw 'safe save (store.json + .bak) does not work on Windows' }
           Get-Process -Name Mirsad -ErrorAction SilentlyContinue | Stop-Process -Force
           Stop-Process -Id $p.Id -ErrorAction SilentlyContinue
           Write-Host ('Mirsad.exe MB: ' + [math]::Round((Get-Item dist\Mirsad.exe).Length / 1MB))

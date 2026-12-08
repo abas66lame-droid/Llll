@@ -2675,6 +2675,7 @@ def count_start():
     try:
         COUNTER = mirsad_count.Counter(HERE, FFMPEG, BUNDLE, count_cam, cam_log)
         COUNTER.wall = lambda: {c.id: (round(time.time() - c.t, 1) if c.t else None) for c in list(CAMS.values())}
+        COUNTER.shelf_scales = lambda cam, day: SCALES.for_cam(cam, day) if SCALES else []
         COUNTER.shelf_src = lambda: cases_scan(2)   # طريقة «نقص الرف»: حالات محرك مرصاد لكاميرا العدّاد (من الذاكرة)
         COUNTER.shelf_ai = shelf_ai_ask   # العدّ الذكي: الذكاء المحلي يعدّ العلب بكل حالة
         COUNTER.trial = trial_view        # تجربة Molmo2 المضغوط (تنزيل + امتحان + مقارنة على جواباتك)

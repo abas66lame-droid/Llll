@@ -213,6 +213,20 @@ class Scales:
             c['empty'] = lv + int(j['now']) * u
         self.save(); return c
 
+    def for_cam(self, cam, day=None):
+        """(2026-12-08) موازين مربوطة بنفس الكاميرا، لصفحة العدّاد: عددها اليوم وأحداث الشيل/الرجوع بأوقاتها، حتى الرقمين ينقارنون."""
+        if not cam: return []
+        day = day or DAY(time.time()); out = []
+        with self.lock:
+            items = [(sid, dict(c)) for sid, c in self.cfg.items() if c.get('cam') == cam]
+            evs = [dict(e) for e in self.ev if DAY(e['t']) == day]
+        for sid, c in items:
+            E = [e for e in evs if e['sid'] == sid]; d = self.dev.get(self.parent(sid)) or {}
+            out.append({'id': sid, 'name': c['name'], 'online': bool(d.get('ok') and time.time() - d['ok'] < 5), 'calibrated': bool(c.get('unit_d')),
+                        'out': sum(e['n'] for e in E if e['kind'] in ('taken', 'returned')),
+                        'ev': [[e['t'], e['n']] for e in E if e['kind'] in ('taken', 'returned') and e['n']]})
+        return out
+
     # ---------- للصفحة ----------
     def state(self, day=None):
         day = day or DAY(time.time()); out = []
