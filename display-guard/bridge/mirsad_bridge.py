@@ -1755,8 +1755,9 @@ function askWhy(b){ if(b.dataset.ok!=='0'||b.dataset.why!==undefined||(CASES.fin
 let SHOW=150, ST=null;
 // القائمة: كل حالة مفتوحة من أي يوم + كل حالات آخر 24 ساعة (الصور تنطلب وحدها وقت ما تبين)، والأقدم بزر «عرض الأقدم»
 async function cases(){ if(STOP) return; let L=[], j; try{ j=await (await fetch('/cases?days=1&teach=1',{cache:'no-store'})).json(); L=j.cases||[]; }catch(e){ return; }
-  (j.teach||[]).forEach(x=>{ if(T[x.cam]) post(x.cam,{mirsad:'teach',id:x.id,ok:!!x.ok,why:x.why||'',sold:!!x.sold}); });   // جواب من صفحة العدّاد يوصل للكاميرا
+  (j.teach||[]).forEach(x=>{ if(T[x.cam]) teachPost(x.cam,{mirsad:'teach',id:x.id,ok:!!x.ok,why:x.why||'',sold:!!x.sold}); });   // جواب من صفحة العدّاد يوصل للكاميرا
   ST=j.stats||null; CWAIT=j.clips_wait||0; accShow();
+  const nw=Date.now(); for(const [k,v] of JT) if(nw-v[1]>60000) JT.delete(k); L.forEach(c=>{ const x=JT.get(c.id); if(x&&!c.truth) c.truth=x[0]; });
   const o={incident:0,pending:1}; L.sort((a,b)=>((o[a.status]??2)-(o[b.status]??2))||b.t_start-a.t_start); CASES=L;
   // (شكوى ميدانية: «أضغط على الإشعارات ويبقى يرسل إشعارات وتنبيهات»): والمستخدم بالقائمة أو بتفاصيل تنبيه، القائمة تبقى مثل ما فتحها
   // (نفس الحالات ونفس الترتيب) وبلا صوت؛ الجديد ينحسب بسطر فوگ ويطلع بضغطة أو أول ما يطلع من القائمة. المراقبة نفسها ما توگف.
@@ -1828,11 +1829,14 @@ function holding(){ return document.getElementById('vw').classList.contains('on'
 // (طلب المستخدم: «أريدها توگف شوي حتى يخف الأداء»): والمستخدم يراجع، كل الكاميرات تاخذ استراحة (لا تحليل ولا سحب بث) وترجع وحدها أول ما
 // يسكّر القائمة، أو يكبّر كاميرا، أو يعوف الحاسبة 3 دقايق. الرسالة تتكرر كل 4 ثواني، والكاميرا ترجع وحدها إذا انقطعت عنها 15 ثانية
 function reviewing(){ return holding() || Date.now()-TREV<4000; }
-function pausing(){ return reviewing() && !STOP && Date.now()-ACTW<180000; }
+const IDLE=(+new URLSearchParams(location.search).get('idle')||180)*1000;   // ?idle=ث للاختبار
+function pausing(){ return reviewing() && !STOP && Date.now()-ACTW<IDLE; }
 function pauseSync(){ const p=pausing(); if(!p && !PAUSE) return; PAUSE=p; Object.keys(T).forEach(id=>post(id,{mirsad:'hold',on:p,live:id===ZOOM})); document.body.classList.toggle('paused',p); }
 ['pointermove','pointerdown','wheel','keydown','touchstart'].forEach(k=>addEventListener(k,()=>{ ACTW=Date.now(); },{passive:true,capture:true}));
-document.getElementById('vv').addEventListener('timeupdate',()=>{ ACTW=Date.now(); });
-setInterval(pauseSync,1000);
+// (مراجعة 2026-12-08) مقطع يدور بنفسه مو «المستخدم يراجع»: كان يخلّي الكاميرات بالاستراحة للأبد. وتنبيه مفتوح والمستخدم راح (3 دقايق بلا لمسة)
+// ينسد وحده: ترجع الكاميرات والصوت والقائمة تتحدّث والمقاطع تنصنع
+function idleClose(){ if(Date.now()-ACTW<IDLE) return; if(VIEW||QR||document.getElementById('vw').classList.contains('on')) qStop(); }
+setInterval(()=>{ idleClose(); pauseSync(); },1000);
 function hold(){ pauseSync(); if(!holding()) return; fetch('/clip/hold',{method:'POST',body:JSON.stringify({now:VIEW||''})}).catch(()=>{}); }
 ['pointermove','pointerdown','wheel','keydown','touchstart','scroll'].forEach(k=>document.getElementById('side').addEventListener(k,()=>{ const was=Date.now()-ACT>4000; ACT=Date.now(); if(was) hold(); },{passive:true,capture:true}));
 setInterval(hold,4000);
@@ -1865,7 +1869,10 @@ function qGo(){ const c=qList().find(x=>!QSKIP.has(x.id)); WHYQ=null; QSIM=false
   vb._h=''; vb.innerHTML=(QSKIP.size?'<button class="o" data-again="1">↻ ارجع للي تخطّيتها<kbd>1</kbd></button>':'')+'<button class="y" data-x="1">✓ تمام<kbd>'+(QSKIP.size?2:1)+'</kbd></button>'; qBar(null); }
 function qStop(){ QR=false; QSIM=false; QSKIP.clear(); document.getElementById('vw').classList.remove('qr'); view(null); }
 document.getElementById('qr').onclick=()=>{ QSKIP.clear(); qGo(); };
-function judge(id,ok,why){ WHYQ=null; const c=CASES.find(x=>x.id===id); if(!c) return; if(c.kind!=='rule'&&T[c.cam]) post(c.cam,{mirsad:'teach',id,ok:!!ok,why:why||''});   // الكاميرا تتعلّم منه
+// (مراجعة 2026-12-08) الكاميرا بعدها تتحمّل (أول التشغيل، أو انعادت) = الرسالة تضيع والكاميرا تبقى حمرة: نعيدها 3 مرات، والكاميرا تتجاهل المكرر
+function teachPost(cam,m){ if(T[cam]) post(cam,m); [3000,10000,30000].forEach(ms=>setTimeout(()=>{ if(T[cam]&&!STOP) post(cam,m); },ms)); }
+const JT=new Map();   // حكمك المحلي: جواب قديم من البرنامج (طلع قبل ما يوصله الحكم) ما يرجّع أزرار ✓/✗
+function judge(id,ok,why){ WHYQ=null; const c=CASES.find(x=>x.id===id); if(!c) return; JT.set(id,[ok?'ok':'false',Date.now()]); if(c.kind!=='rule'&&T[c.cam]) teachPost(c.cam,{mirsad:'teach',id,ok:!!ok,why:why||''});   // الكاميرا تتعلّم منه
   fetch('/cases/judge',{method:'POST',body:JSON.stringify({id,ok:!!ok,why:why||''})}).then(cases,()=>{});   /* والبرنامج يحفظه هو نفسه، حتى ما يرجع التنبيه */ c.truth=ok?'ok':'false'; document.getElementById('cs')._h=''; setTimeout(cases,1200); setTimeout(cases,4000); }
 document.getElementById('cs').onclick=ev=>{ if(ev.target.id==='fresh'){ FROZ=null; ACT=Date.now(); const q=cases(); FROZ=null; return q; } if(ev.target.id==='more'){ SHOW+=150; cases(); return; } const b=ev.target.closest('button[data-id]'); if(b){ if(askWhy(b)) return; judge(b.dataset.id,b.dataset.ok==='1',b.dataset.why); b.parentNode.remove(); return; } const c=ev.target.closest('.c'); if(c) view(c.dataset.id); };
 document.getElementById('vw').onclick=ev=>{ const b=ev.target.closest('button'); if(!b){ if(ev.target.id==='vw') qStop(); return; }
@@ -1889,7 +1896,7 @@ const hb=()=>{ if(!STOP) fetch('/hb?wall=1',{cache:'no-store'}).catch(()=>{}); }
 const wl=()=>{ try{ navigator.wakeLock&&document.visibilityState==='visible'&&navigator.wakeLock.request('screen').catch(()=>{}); }catch(e){} }; document.addEventListener('visibilitychange',wl); wl();
 // (مراجعة 2026-12-08) الجدار ورا تبويب ثاني أو مصغّر: كروم «يجمّد» الصفحات المخفية أو يشيلها من الذاكرة (موفّر الذاكرة) فتوگف المراقبة
 // لحد ما الحارس يفتحها من جديد (3 دقايق). الصفحة اللي ماسكة قفل (Web Lock) كروم ما يجمّدها ولا يشيلها، فنمسك واحد طول ما الجدار مفتوح.
-try{ navigator.locks&&navigator.locks.request('mirsad-wall',()=>new Promise(()=>{})).catch(()=>{}); }catch(e){}
+try{ navigator.locks&&navigator.locks.request('mirsad-wall',{steal:true},()=>new Promise(()=>{})).catch(()=>{}); }catch(e){}   // (مراجعة 2026-12-08) الأحدث ياخذه (القديم يوگف وكان يبقى ماسكه والجدار الشغّال بلا حماية)
 (async()=>{ await seed(); const j0=await cfgLoad(); if(j0&&!j0.d.mirsad_test10) await cfgSet({test:true,testSec:10},{mirsad_test10:'1'}); setInterval(cfgLoad,20000); aiShow(); setInterval(aiShow,10000); hb(); setInterval(hb,15000); await tick(); setInterval(tick,2500); cases(); setInterval(cases,5000); sndShow(); })();
 </script></body></html>""").encode()
 
@@ -2552,7 +2559,7 @@ addEventListener('message',ev=>{ if(ev.source!==parent||!/^http:\/\/k[a-z0-9]+\.
 let n=0, gap=0, last=performance.now(); const raf=()=>{ const t=performance.now(); gap=Math.max(gap,t-last); last=t; n++; requestAnimationFrame(raf); }; requestAnimationFrame(raf);
 setInterval(()=>{ try{ const v=gon()&&G.el.video; parent.postMessage({mirsadView:1,w:v?v.videoWidth:a.naturalWidth,fw:v?v.videoWidth:b.naturalWidth,full:full&&(!!v||!b.hidden),held:held&&!c.hidden,gap:Math.round(gap),n:n,vw:innerWidth,vh:innerHeight,mode:v?'g2r':'mjpeg'},'*'); }catch(e){} gap=0; },1000);
 </script></body></html>'''
-UI_VER, UI_RE, APP = 9, re.compile(rb'<meta name="mirsad-ui" content="(\d+)"'), {'fp': '', 'old': False}
+UI_VER, UI_RE, APP = 10, re.compile(rb'<meta name="mirsad-ui" content="(\d+)"'), {'fp': '', 'old': False}
 def ui_ver(fp):
     try:
         m = UI_RE.search(open(fp, 'rb').read(4096)); return int(m.group(1)) if m else 0
