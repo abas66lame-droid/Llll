@@ -4,6 +4,8 @@
 //
 // التوصيل (ESP32 DevKit + HX711 + خلية وزن 5 كغم):
 //   HX711 VCC → 3V3    HX711 GND → GND    HX711 DT → GPIO16 (مكتوب عليه RX2 ببعض اللوحات)    HX711 SCK → GPIO4 (D4)
+//   أكثر من علّاگة على نفس القطعة (لحد 8، FW 3): كل HX711 ياخذ نفس SCK (GPIO4) ونفس الكهرباء، والـ DT مالته على رجل:
+//     علّاگة 1 → 16 · 2 → 17 · 3 → 18 · 4 → 19 · 5 → 21 · 6 → 22 · 7 → 23 · 8 → 25   (القطعة تعرف وحدها كم وحدة موصولة وقت التشغيل)
 //   خلية الوزن: أحمر E+ ، أسود E- ، أبيض A- ، أخضر A+   (إذا الوزن يطلع بالسالب عادي: مِرصاد يتعامل وياه)
 //
 // أول تشغيل: القطعة تسوي شبكة واي فاي اسمها «Mirsad-Scale-XXXX» (الرمز 12345678). اتصل بيها من الموبايل، تفتح صفحة،
@@ -20,46 +22,67 @@
 #include <WiFiUdp.h>
 #include <Preferences.h>
 
-#define FW 2
-const int PIN_DT = 16, PIN_SCK = 4, PIN_BOOT = 0, UDP_PORT = 47800;
+#define FW 3
+const int PIN_SCK = 4, PIN_BOOT = 0, UDP_PORT = 47800, NMAX = 8;
+const int DT_PINS[NMAX] = {16, 17, 18, 19, 21, 22, 23, 25};
 const int RING = 256;   // آخر 25 ثانية (معدّل كل 100 ms؛ مِرصاد يسحبها كل ثلث ثانية، فما تضيع قراءة)
 const int32_t SAT_HI = 8388607, SAT_LO = -8388608;
 
 Preferences prefs; WebServer web(80); DNSServer dns; WiFiUDP udp;
 portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED, ringMux = portMUX_INITIALIZER_UNLOCKED;
 String devId, apName, scanOpts; bool apMode = false; uint32_t apSince = 0;
-volatile uint32_t seqNo = 0, lastHx = 0, hxRate = 0; uint32_t rSeq[RING]; uint32_t rMs[RING]; int32_t rRaw[RING];
+volatile uint32_t seqNo = 0, lastHx = 0, hxRate = 0; uint32_t rSeq[RING]; uint32_t rMs[RING]; int32_t rRaw[RING][NMAX];
+int nCh = 0, chPin[NMAX];   // الحسّاسات الموصولة فعلاً (نعرفها وقت التشغيل)
 
-bool readHX(int32_t &out) {
+bool allReady() { for (int c = 0; c < nCh; c++) if (digitalRead(chPin[c])) return false; return true; }
+// كل الحسّاسات ياخذون نفس الساعة (SCK): ننتظر لحد ما كلهم جاهزين، وبعدين نقرا 24 بت من كل واحد بنفس النبضات
+bool readHX(int32_t *out) {
   uint32_t t0 = millis();
-  while (digitalRead(PIN_DT)) { if (millis() - t0 > 300) return false; vTaskDelay(1); }
-  uint32_t v = 0;
+  while (!allReady()) { if (millis() - t0 > 300) return false; vTaskDelay(1); }
+  uint32_t v[NMAX] = {0};
   portENTER_CRITICAL(&mux);
-  for (int i = 0; i < 24; i++) { digitalWrite(PIN_SCK, HIGH); delayMicroseconds(1); v = (v << 1) | digitalRead(PIN_DT); digitalWrite(PIN_SCK, LOW); delayMicroseconds(1); }
+  for (int i = 0; i < 24; i++) {
+    digitalWrite(PIN_SCK, HIGH); delayMicroseconds(1);
+    for (int c = 0; c < nCh; c++) v[c] = (v[c] << 1) | digitalRead(chPin[c]);
+    digitalWrite(PIN_SCK, LOW); delayMicroseconds(1);
+  }
   digitalWrite(PIN_SCK, HIGH); delayMicroseconds(1); digitalWrite(PIN_SCK, LOW); delayMicroseconds(1);   // القناة A بتكبير 128
   portEXIT_CRITICAL(&mux);
-  if (v & 0x800000) v |= 0xFF000000;
-  out = (int32_t)v; return true;
+  for (int c = 0; c < nCh; c++) { if (v[c] & 0x800000) v[c] |= 0xFF000000; out[c] = (int32_t)v[c]; }
+  return true;
+}
+void detectChannels() {   // رجل DT بيها HX711 تنزل LOW كل ~100 ms؛ رجل فارغة (مسحوبة لفوگ) تبقى HIGH
+  nCh = 0;
+  for (int i = 0; i < NMAX; i++) pinMode(DT_PINS[i], INPUT_PULLUP);
+  delay(50);
+  bool seen[NMAX] = {false}; uint32_t t0 = millis();
+  while (millis() - t0 < 700) { for (int i = 0; i < NMAX; i++) if (!digitalRead(DT_PINS[i])) seen[i] = true; delay(1); }
+  for (int i = 0; i < NMAX; i++) if (seen[i]) chPin[nCh++] = DT_PINS[i];
+  if (!nCh) chPin[nCh++] = DT_PINS[0];   // ماكو ولا وحدة: نبقى على الأولى حتى مِرصاد يكول «الحسّاس ما يقرا»
 }
 
 // مهمة القراءة: تجمع كل قراءات 100 ms وتحط معدّلها بالحلقة. قراءة واصلة حدّ الحسّاس تنحط كما هي حتى مِرصاد يحذّر
 void hxTask(void *) {
-  int64_t sum = 0; int cnt = 0; bool sat = false; int32_t satV = 0; uint32_t win = millis(), rateWin = millis(), rateCnt = 0;
+  int64_t sum[NMAX] = {0}; int cnt[NMAX] = {0}; bool sat[NMAX] = {false}; int32_t satV[NMAX] = {0};
+  uint32_t win = millis(), rateWin = millis(), rateCnt = 0;
   for (;;) {
-    int32_t v;
+    int32_t v[NMAX];
     if (readHX(v)) {
       lastHx = millis(); rateCnt++;
-      if (v == SAT_HI || v == SAT_LO) { sat = true; satV = v; } else { sum += v; cnt++; }
+      for (int c = 0; c < nCh; c++) { if (v[c] == SAT_HI || v[c] == SAT_LO) { sat[c] = true; satV[c] = v[c]; } else { sum[c] += v[c]; cnt[c]++; } }
     }
     uint32_t now = millis();
     if (now - win >= 100) {
-      if (cnt || sat) {
-        int32_t val = sat ? satV : (int32_t)(sum / cnt);
+      bool any = false; for (int c = 0; c < nCh; c++) if (cnt[c] || sat[c]) any = true;
+      if (any) {
         portENTER_CRITICAL(&ringMux);
-        int k = seqNo % RING; rSeq[k] = seqNo; rMs[k] = now; rRaw[k] = val; seqNo++;
+        int k = seqNo % RING; rSeq[k] = seqNo; rMs[k] = now;
+        for (int c = 0; c < nCh; c++) rRaw[k][c] = sat[c] ? satV[c] : cnt[c] ? (int32_t)(sum[c] / cnt[c]) : SAT_HI;
+        seqNo++;
         portEXIT_CRITICAL(&ringMux);
       }
-      sum = 0; cnt = 0; sat = false; win = now;
+      for (int c = 0; c < nCh; c++) { sum[c] = 0; cnt[c] = 0; sat[c] = false; }
+      win = now;
     }
     if (now - rateWin >= 5000) { hxRate = rateCnt * 1000 / (now - rateWin); rateCnt = 0; rateWin = now; }
   }
@@ -67,14 +90,18 @@ void hxTask(void *) {
 
 void handleW() {   // GET /w?since=N → القراءات اللي بعد N
   uint32_t since = web.hasArg("since") ? strtoul(web.arg("since").c_str(), nullptr, 10) : 0;
-  static uint32_t cs[RING], cm[RING]; static int32_t cr[RING]; uint32_t sq, n = 0;
+  static uint32_t cs[RING], cm[RING]; static int32_t cr[RING][NMAX]; uint32_t sq, n = 0;
   portENTER_CRITICAL(&ringMux);
   sq = seqNo; uint32_t from = sq > RING ? sq - RING : 0; if (since > from) from = since;
-  for (uint32_t q = from; q < sq; q++) { int k = q % RING; cs[n] = rSeq[k]; cm[n] = rMs[k]; cr[n] = rRaw[k]; n++; }
+  for (uint32_t q = from; q < sq; q++) { int k = q % RING; cs[n] = rSeq[k]; cm[n] = rMs[k]; for (int c = 0; c < nCh; c++) cr[n][c] = rRaw[k][c]; n++; }
   portEXIT_CRITICAL(&ringMux);
-  String s; s.reserve(40 + n * 28);
-  s = "{\"id\":\"" + devId + "\",\"fw\":" + FW + ",\"seq\":" + sq + ",\"ms\":" + millis() + ",\"hx\":" + (millis() - lastHx) + ",\"r\":[";
-  for (uint32_t i = 0; i < n; i++) { if (i) s += ","; s += "[" + String(cs[i]) + "," + String(cm[i]) + "," + String(cr[i]) + "]"; }
+  String s; s.reserve(60 + n * (20 + 10 * nCh));
+  s = "{\"id\":\"" + devId + "\",\"fw\":" + FW + ",\"ch\":" + nCh + ",\"seq\":" + sq + ",\"ms\":" + millis() + ",\"hx\":" + (millis() - lastHx) + ",\"r\":[";
+  for (uint32_t i = 0; i < n; i++) {   // كل سطر: [رقم، وقت، خام علّاگة 1، خام علّاگة 2، …]
+    if (i) s += ","; s += "[" + String(cs[i]) + "," + String(cm[i]);
+    for (int c = 0; c < nCh; c++) s += "," + String(cr[i][c]);
+    s += "]";
+  }
   s += "]}";
   web.send(200, "application/json", s);
 }
@@ -122,12 +149,13 @@ void stopAP() {   // اتصلنا بواي فاي المحل: شبكة الإع�
 }
 
 void setup() {
-  pinMode(PIN_SCK, OUTPUT); digitalWrite(PIN_SCK, LOW); pinMode(PIN_DT, INPUT_PULLUP); pinMode(PIN_BOOT, INPUT_PULLUP);
+  pinMode(PIN_SCK, OUTPUT); digitalWrite(PIN_SCK, LOW); pinMode(PIN_BOOT, INPUT_PULLUP);
   Serial.begin(115200);
   uint64_t mac = ESP.getEfuseMac(); char b[13];   // البايتات بنفس ترتيب العنوان المطبوع: آخرها تختلف من قطعة لقطعة
   snprintf(b, sizeof b, "%02X%02X%02X%02X%02X%02X", (uint8_t)mac, (uint8_t)(mac >> 8), (uint8_t)(mac >> 16), (uint8_t)(mac >> 24), (uint8_t)(mac >> 32), (uint8_t)(mac >> 40));
   devId = String("ms-") + b; apName = "Mirsad-Scale-" + devId.substring(devId.length() - 4);
   prefs.begin("mirsad", false);
+  detectChannels(); Serial.printf("hooks: %d\n", nCh);
   xTaskCreatePinnedToCore(hxTask, "hx", 4096, nullptr, 2, nullptr, 1);
   String ssid = prefs.getString("ssid", ""), pass = prefs.getString("pass", "");
   if (ssid.length()) {
@@ -141,7 +169,7 @@ void setup() {
   web.onNotFound([]() { if (apMode) captive(); else web.send(404, "text/plain", "not found"); });
   web.on("/w", handleW);
   web.on("/info", []() { web.send(200, "application/json", "{\"id\":\"" + devId + "\",\"fw\":" + FW + ",\"ap\":" + (apMode ? "true" : "false") + ",\"rssi\":" + WiFi.RSSI() +
-                                   ",\"hx\":" + (millis() - lastHx) + ",\"rate\":" + hxRate + "}"); });
+                                   ,\"hx\":" + (millis() - lastHx) + ",\"rate\":" + hxRate + ",\"ch\":" + nCh + "}"); });
   web.begin(); udp.begin(UDP_PORT);
   Serial.printf("mirsad scale %s fw %d ip %s ap %d\n", devId.c_str(), FW, (apMode ? WiFi.softAPIP() : WiFi.localIP()).toString().c_str(), apMode);
 }

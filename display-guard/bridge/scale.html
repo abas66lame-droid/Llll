@@ -36,7 +36,7 @@ const what=e=>e.kind==='taken'?'<b class="good">طلعت '+e.n+'</b>':e.kind==='
 const nums=(e)=>'<div class="nb">'+[[-2,'رجعت 2'],[-1,'رجعت 1'],[0,'ولا شي'],[1,'1'],[2,'2'],[3,'3'],[4,'4'],[5,'5']].map(([n,l])=>'<button class="b'+(n<=0?' b2':'')+'" data-e="'+E(e.id)+'" data-n="'+n+'">'+l+'</button>').join('')+
  '<button class="b b2" data-e="'+E(e.id)+'" data-fill="1">📦 علّگوا علب جديدة (تعبئة)</button></div>';   // التعبئة ما تنقص «طلعت اليوم»
 function card(s){const q=s.events.find(e=>e.kind==='unsure'),cams=ST.cams.map(c=>'<option value="'+E(c.id)+'"'+(c.id===s.cam?' selected':'')+'>'+E(c.name)+'</option>').join('');
- return '<div class="card" data-s="'+E(s.id)+'"><div class="row"><span class="dot'+(s.online?' on':'')+'"></span><h2>'+E(s.name)+'</h2><span class="mut">'+(s.online?'متصل':'مو متصل'+(s.err?' ('+E(s.err)+')':''))+(s.moving?' · <b class="flag">✋ إيد على العلّاگة</b>':'')+'</span>'+
+ return '<div class="card" data-s="'+E(s.id)+'"><div class="row"><span class="dot'+(s.online?' on':'')+'"></span><h2>'+E(s.name)+'</h2><button class="b b2" data-ren title="غيّر الاسم">✏️</button>'+(ST.scales.filter(x=>x.board===s.board).length>1?'<span class="mut">(رقم '+s.hook+' بالقطعة)</span>':'')+'<span class="mut">'+(s.online?'متصل':'مو متصل'+(s.err?' ('+E(s.err)+')':''))+(s.moving?' · <b class="flag">✋ إيد على العلّاگة</b>':'')+'</span>'+
  (s.online&&!s.sensor?'<div class="warn" style="width:100%">⚠ القطعة متصلة بس الحسّاس ما يقرا: افحص أسلاك HX711 (DT و SCK والكهرباء).</div>':'')+
  (s.sat?'<div class="warn" style="width:100%">⚠ الحسّاس واصل حدّه: العلّاگة مثقلة أكثر من طاقة الخلية، أو سلك من الخلية مفصول.</div>':'')+
  '<span style="margin-inline-start:auto" class="mut">الكاميرا: <select data-cam>'+'<option value="">بلا كاميرا</option>'+cams+'</select></span></div>'+
@@ -59,6 +59,7 @@ $('#list').onclick=async e=>{const c=e.target.closest('[data-s]');if(!c)return;c
  try{if(b.dataset.calib!=null){await post('/scale/set',{id,calib:1});toast('هسة شيل علبة وحدة')}
   else if(b.dataset.e){await post('/scale/fix',b.dataset.fill?{eid:b.dataset.e,restock:1}:{eid:b.dataset.e,n:+b.dataset.n});delete OPEN[b.dataset.e];toast('✓ انحفظ')}
   else if(b.dataset.open){OPEN[b.dataset.open]=!OPEN[b.dataset.open]}
+  else if(b.dataset.ren!=null){const v=prompt('اسم العلّاگة (مثلاً: سماعات بيض):');if(!v)return;await post('/scale/set',{id,name:v});toast('✓ انحفظ')}
   else if(b.dataset.nowb!=null){const v=c.querySelector('[data-now]').value;if(v==='')return toast('اكتب كم علبة بيها هسة');await post('/scale/set',{id,now:+v});toast('✓ انحفظ')}
   else return;}catch(x){toast('❌ '+x.message)}$('#list')._h='';load()};
 $('#list').onchange=async e=>{const c=e.target.closest('[data-s]');if(!c||e.target.dataset.cam==null)return;await post('/scale/set',{id:c.dataset.s,cam:e.target.value});toast('✓ انربطت الكاميرا');$('#list')._h='';load()};

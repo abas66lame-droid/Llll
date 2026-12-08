@@ -98,9 +98,15 @@ class Scales:
             new = sid not in self.dev
             if not new: self.dev[sid]['addr'] = addr; self.log('[ميزان] القطعة %s صار عنوانها %s' % (sid, addr)); return   # نفس القطعة بعنوان جديد: نكمّل من نفس القراءة (لا نعيد آخر 25 ث)
             self.dev[sid] = {'addr': addr, 'seq': 0, 'ok': 0.0, 'new': 0.0, 'err': '', 'fw': None, 'sat': 0.0}
-            self.cfg.setdefault(sid, {'name': 'علّاگة %d' % (len(self.cfg) + 1), 'cam': '', 'unit_d': None, 'empty': None, 'samples': []})
-            if sid not in self.det: self.det[sid] = Det(self.cfg[sid].get('unit_d')); self.live[sid] = collections.deque(maxlen=150)
+            self.ensure(sid)
         if new: self.log('[ميزان] لكَينا القطعة %s على %s' % (sid, addr)); threading.Thread(target=self.poll, args=(sid,), daemon=True).start(); self.save()
+    def ensure(self, sub):
+        """ميزان وحد (علّاگة). قطعة بيها أكثر من علّاگة (FW 3): الأولى برقم القطعة، والباقي «رقم:h2»، «رقم:h3»…"""
+        with self.lock:
+            if sub not in self.cfg: self.cfg[sub] = {'name': 'علّاگة %d' % (len(self.cfg) + 1), 'cam': '', 'unit_d': None, 'empty': None, 'samples': []}; self._dirty = True
+            if sub not in self.det: self.det[sub] = Det(self.cfg[sub].get('unit_d')); self.live[sub] = collections.deque(maxlen=150)
+    @staticmethod
+    def parent(sub): return sub.split(':h')[0]
     def discover_loop(self):
         tc = 0
         while True:
@@ -126,11 +132,16 @@ class Scales:
                 j = json.load(urllib.request.urlopen('http://%s/w?since=%d' % (d['addr'], d['seq']), timeout=3)); now = time.time()
                 if int(j.get('seq', 0)) < d['seq']: d['seq'] = 0; continue   # القطعة انطفت ورجعت
                 d.update(ok=now, err='', fw=j.get('fw'))
-                for q, ms, raw in j.get('r') or []:
+                for row in j.get('r') or []:
+                    q, ms, raws = row[0], row[1], row[2:]
                     if int(q) < d['seq']: continue
-                    d['seq'] = int(q) + 1; d['new'] = now
-                    if int(raw) in (8388607, -8388608): d['sat'] = now; continue   # الحسّاس واصل حدّه (خلية مثقلة أو سلك مفصول): ما نحسبه وزن
-                    self.feed(sid, now - ((int(j['ms']) - int(ms)) & 0xFFFFFFFF) / 1000.0, raw)   # millis() يرجع صفر كل 49.7 يوم
+                    d['seq'] = int(q) + 1; d['new'] = now; t = now - ((int(j['ms']) - int(ms)) & 0xFFFFFFFF) / 1000.0   # millis() يرجع صفر كل 49.7 يوم
+                    for i, raw in enumerate(raws):   # كل خام = علّاگة (القطعة تقرا لحد 8 علّاگات)
+                        sub = sid if i == 0 else '%s:h%d' % (sid, i + 1)
+                        if sub not in self.det: self.ensure(sub); self.log('[ميزان] القطعة %s: علّاگة %d' % (sid, i + 1))
+                        if raw is None or int(raw) in (8388607, -8388608): d.setdefault('sat_h', {})[sub] = now; d['sat'] = now; continue   # الحسّاس واصل حدّه (خلية مثقلة أو سلك مفصول): ما نحسبه وزن
+                        self.feed(sub, t, raw)
+                if getattr(self, '_dirty', False): self._dirty = False; self.save()
             except Exception as e: d['err'] = type(e).__name__
             time.sleep(self.tick)
     def feed(self, sid, t, raw):
@@ -207,14 +218,14 @@ class Scales:
         day = day or DAY(time.time()); out = []
         with self.lock: items = list(self.cfg.items())
         for sid, c in items:
-            d = self.dev.get(sid) or {}; det = self.det.get(sid); u = c.get('unit_d')
+            d = self.dev.get(self.parent(sid)) or {}; det = self.det.get(sid); u = c.get('unit_d')
             E = [e for e in self.ev if e['sid'] == sid and DAY(e['t']) == day]
             taken = sum(e['n'] for e in E if e['kind'] == 'taken'); back = -sum(e['n'] for e in E if e['kind'] == 'returned'); fill = -sum(e['n'] or 0 for e in E if e['kind'] == 'restock')
             tn = time.time(); online = bool(d.get('ok') and tn - d['ok'] < 5); sensor = online and tn - (d.get('new') or 0) < 5
             now = round((det.level - c['empty']) / -u) if det and det.level is not None and u and c.get('empty') is not None else None
             lv = list(self.live.get(sid) or [])[-120:]; base = det.base if det and det.base is not None else (lv[-1][1] if lv else 0)
             out.append({'id': sid, 'name': c['name'], 'cam': c.get('cam') or '', 'online': online, 'err': d.get('err') or '', 'fill': fill,
-                        'sensor': sensor or not online, 'sat': bool(d.get('sat') and tn - d['sat'] < 30),
+                        'sensor': sensor or not online, 'sat': bool(tn - ((d.get('sat_h') or {}).get(sid) or 0) < 30), 'board': self.parent(sid), 'hook': int(sid.split(':h')[1]) if ':h' in sid else 1,
                         'addr': d.get('addr') or '', 'fw': d.get('fw'), 'calibrated': bool(u), 'calibrating': sid in self.calib, 'moving': bool(det and det.moving),
                         'out': taken - back, 'taken': taken, 'back': back, 'ask': sum(1 for e in E if e['kind'] == 'unsure'), 'now': now,
                         'live': [[t, round((v - base) / -u, 2) if u else round(v - base)] for t, v in lv[::2]],

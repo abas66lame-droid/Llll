@@ -101,6 +101,22 @@ def sim():
     finally: shutil.rmtree(d, ignore_errors=True)
     return res
 
+def multi():
+    """قطعة وحدة عليها 3 علّاگات (FW 3): تطلع 3 موازين، والشيل من الثانية يحسب بيها بس"""
+    res = {}; d = tempfile.mkdtemp(); fs = FakeScale(8965, 47915, hooks=3, dev='ms-FAKEMULTI001')
+    S = mirsad_scale.Scales(d, hosts=lambda: ['127.0.0.1:47915'], tick=0.2)
+    try:
+        res['three_hooks_found'] = bool(wait(lambda: len(S.state()['scales']) == 3 and all(x['online'] for x in S.state()['scales']), 15))
+        st = {x['hook']: x for x in S.state()['scales']}; h2 = st[2]['id']
+        res['hooks_named_by_board'] = st[1]['id'] == 'ms-FAKEMULTI001' and h2 == 'ms-FAKEMULTI001:h2' and st[3]['board'] == 'ms-FAKEMULTI001'
+        time.sleep(3); S.set({'id': h2, 'calib': 1}); fs.take(1, hook=1)
+        res['calibrate_one_hook'] = bool(wait(lambda: S.cfg[h2]['unit_d'], 10)) and not S.cfg['ms-FAKEMULTI001']['unit_d']
+        fs.take(2, hook=1); e = wait(lambda: next(x for x in S.state()['scales'] if x['id'] == h2)['taken'] == 3, 10)
+        others = [x for x in S.state()['scales'] if x['id'] != h2]
+        res['take_counts_on_that_hook_only'] = bool(e) and all(not x['events'] for x in others)
+    finally: fs.http.shutdown(); shutil.rmtree(d, ignore_errors=True)
+    return res
+
 async def page():
     from playwright.async_api import async_playwright
     res = {}; d = tempfile.mkdtemp(); fs = FakeScale(8963, 47913); PORT = 8962; U = 'http://127.0.0.1:%d' % PORT
@@ -144,7 +160,7 @@ async def page():
         br.terminate(); br.wait(5); fs.http.shutdown(); shutil.rmtree(d, ignore_errors=True)
     return res
 
-res = sim(); print(json.dumps(res, ensure_ascii=False)); res.update(core())
+res = sim(); print(json.dumps(res, ensure_ascii=False)); res.update(multi()); res.update(core())
 if os.environ.get('CHROME'): res.update(asyncio.run(page()))
 print(json.dumps(res, ensure_ascii=False, indent=1))
 bad = [k for k, v in res.items() if not k.startswith('_') and not v]
