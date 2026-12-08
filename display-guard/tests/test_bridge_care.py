@@ -1,0 +1,89 @@
+"""فحص صيانة الجسر للتشغيل 24/7 (مراجعة 2026-12-08)، بلا متصفح وبلا شبكة:
+- «نسخة مرصاد» تنمسح أيامها القديمة (أو إذا القرص امتلى) والسرقات المؤكدة تنحفظ بمجلد «مؤكدة».
+- cameras.json و store.json: كتابة آمنة مع نسخة احتياطية، والملف التالف ما يوگف البرنامج.
+- حفظ store الفاشل يرجع يحاول بدل ما يضيع.
+- الذكاء المحلي: بعد ما يجهز يبقى يراقب، وإذا Ollama طفى يرجّعه؛ و«أعد المحاولة» تشغّله إذا وقف."""
+import sys, os, json, time, tempfile, threading
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'bridge'))
+import mirsad_bridge as B
+
+def archive():
+    h = tempfile.mkdtemp(); B.HERE = h; root = os.path.join(h, 'نسخة مرصاد')
+    now = time.time(); day = lambda n: time.strftime('%Y-%m-%d', time.localtime(now - n * 86400))
+    old, mid, new = day(100), day(30), day(5)
+    for d in (old, mid, new, 'vid'): os.makedirs(os.path.join(root, d))
+    def case(d, cid, truth):
+        json.dump({'id': cid, 'truth': truth}, open(os.path.join(root, d, 'case_%s.json' % cid), 'w'))
+        open(os.path.join(root, d, 'clip_%s.mp4' % cid), 'wb').write(b'x')
+    case(old, 'a1', 'removal'); case(old, 'a12', None); case(old, 'a2', 'false'); case(new, 'b', None); case(mid, 'm', None)
+    real = B.shutil.disk_usage
+    try:
+        B.shutil.disk_usage = lambda p: type('u', (), {'free': 50e9})()
+        B.CASEF[os.path.join(root, old, 'case_a12.json')] = {}
+        g = B.archive_prune(now); assert g == [old], g
+        assert not os.path.exists(os.path.join(root, old))
+        k = os.path.join(root, 'مؤكدة', old)
+        assert sorted(os.listdir(k)) == ['case_a1.json', 'clip_a1.mp4'], os.listdir(k)   # a12 (بلا حكم) ما ينسحب وياها
+        assert all(os.path.exists(os.path.join(root, x)) for x in (new, mid, 'vid'))
+        assert not B.CASEF
+        B.shutil.disk_usage = lambda p: type('u', (), {'free': 1e9})()   # القرص امتلى: كل شي أقدم من 14 يوم يروح
+        g = B.archive_prune(now); assert g == [mid], g
+        assert os.path.exists(os.path.join(root, new)) and os.path.exists(os.path.join(root, 'مؤكدة'))
+    finally: B.shutil.disk_usage = real
+    print('✓ الأرشيف: القديم ينمسح، المؤكدة تنحفظ، القرص الممتلي ينظّف وآخر 14 يوم يبقى')
+
+def safe_json():
+    h = tempfile.mkdtemp(); B.HERE = h; B.CFG_PATH = os.path.join(h, 'cameras.json')
+    assert B.cfg_read() == {}
+    B.cfg_write({'nvr': {'host': 'a'}}); B.cfg_write({'nvr': {'host': 'b'}})
+    assert B.cfg_read()['nvr']['host'] == 'b'
+    assert json.load(open(B.CFG_PATH + '.bak'))['nvr']['host'] == 'a'
+    open(B.CFG_PATH, 'w').write('{"nvr": {"ho')   # انطفت الحاسبة وهو ينكتب
+    assert B.cfg_read()['nvr']['host'] == 'a'
+    B.cfg_write({'nvr': {'host': 'c'}})            # التالف ما يصير نسخة احتياطية
+    assert json.load(open(B.CFG_PATH + '.bak'))['nvr']['host'] == 'a' and B.cfg_read()['nvr']['host'] == 'c'
+    # store
+    B.STORE['d'] = {'haris_cfg': '{"x":1}'}; B.STORE['seeded'] = True; B.STORE['dirty'] = True
+    real = B.json_write; calls = []
+    def flaky(p, o, *a, **k):
+        calls.append(p)
+        if len(calls) == 1: raise PermissionError('locked')
+        return real(p, o, *a, **k)
+    B.json_write = flaky; real_sleep = B.time.sleep
+    try:
+        t = threading.Thread(target=B.store_saver, daemon=True); t.start()
+        for _ in range(100):
+            if os.path.exists(B.store_path()): break
+            real_sleep(0.1)
+    finally: B.json_write = real
+    assert len(calls) >= 2, calls
+    assert json.load(open(B.store_path()))['d']['haris_cfg'] == '{"x":1}'
+    B.json_write(B.store_path(), json.dumps({'seeded': True, 'd': {'haris_cfg': '{"x":2}'}}))   # الحفظ الثاني يخلي الأول احتياط
+    open(B.store_path(), 'w').write('{broken')
+    B.STORE['d'] = {}; B.store_load(); assert B.STORE['d'] == {'haris_cfg': '{"x":1}'}, B.STORE['d']
+    print('✓ الحفظ الآمن: نسخة احتياطية، التالف ينقرا من الاحتياط، الحفظ الفاشل ينعاد')
+
+def ai_recover():
+    st = {'up': True, 'model': 'qwen3.5:4b', 'starts': 0}
+    B.local_model = lambda: (st['model'] if st['up'] else '', [])
+    B.ollama_up = lambda: st['up']
+    def start():
+        st['starts'] += 1; st['up'] = True; return True
+    B.start_ollama = start
+    B.AUTO.update(state='', on=False, err=''); B.AUTO_WAKE.clear()
+    th = threading.Thread(target=B.auto_ai, args=(0, 0.3), daemon=True); th.start()
+    time.sleep(0.5); assert B.AUTO['state'] == 'ready' and B.AUTO['on'], B.AUTO
+    st['up'] = False   # Ollama طفى (تحديث، نقص ذاكرة)
+    for _ in range(40):
+        if st['starts']: break
+        time.sleep(0.1)
+    time.sleep(0.5)
+    assert st['starts'] == 1 and B.AUTO['state'] == 'ready', (st, B.AUTO)
+    # وقف لأي سبب → on يرجع False حتى «أعد المحاولة» تشغّله
+    B.local_model = lambda: (_ for _ in ()).throw(SystemExit)
+    B.AUTO_WAKE.set(); time.sleep(0.6)
+    assert not B.AUTO['on'], B.AUTO
+    print('✓ الذكاء المحلي: يراقب بعد ما يجهز، يرجّع Ollama إذا طفى، ويقبل «أعد المحاولة» إذا وقف')
+
+if __name__ == '__main__':
+    archive(); safe_json(); ai_recover(); print('كل فحوص صيانة الجسر نجحت')

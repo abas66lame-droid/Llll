@@ -619,7 +619,12 @@ const DB = {
     r.onupgradeneeded = () => { const d = r.result; if(!d.objectStoreNames.contains('events')) d.createObjectStore('events', { keyPath: 'id' }); if(!d.objectStoreNames.contains('sales')) d.createObjectStore('sales', { keyPath: 'id' }); };
     r.onsuccess = () => { this.db = r.result; res(true); }; r.onerror = () => res(false); }catch(e){ res(false); } }); },
   all(st){ return new Promise(res => { if(!this.db) return res([]); const r = this.db.transaction(st).objectStore(st).getAll(); r.onsuccess = () => res(r.result || []); r.onerror = () => res([]); }); },
-  put(st, v){ if(!this.db) return; try{ this.db.transaction(st, 'readwrite').objectStore(st).put(v); }catch(e){} },
+  put(st, v){ if(!this.db) return; try{ const o = this.db.transaction(st, 'readwrite').objectStore(st);
+    if(st !== 'events' || !v._slim) return void o.put(v);
+    // حالة قديمة صورها مو بالذاكرة (evSlim): نكمّل صورها من النسخة المحفوظة قبل ما نكتب، حتى ما تضيع
+    const r = o.get(v.id); r.onsuccess = () => { const w = Object.assign({}, v); delete w._slim; const old = r.result || {};
+      for(const k in old) if(k.startsWith('img_') && !(k in w)) w[k] = old[k]; try{ o.put(w); }catch(e){} }; }catch(e){} },
+  get(st, id){ return new Promise(res => { if(!this.db) return res(null); try{ const r = this.db.transaction(st).objectStore(st).get(id); r.onsuccess = () => res(r.result || null); r.onerror = () => res(null); }catch(e){ res(null); } }); },
   del(st, id){ if(!this.db) return; try{ this.db.transaction(st, 'readwrite').objectStore(st).delete(id); }catch(e){} },
   clear(st){ if(!this.db) return; try{ this.db.transaction(st, 'readwrite').objectStore(st).clear(); }catch(e){} }
 };
@@ -1499,13 +1504,28 @@ const CLIP = { buf: [], fps: 10, pre: 8, post: 4, keep: 90, last: 0, urls: {}, W
 };
 setInterval(() => CLIP.tick(), 1000 / CLIP.fps);
 function putEvent(e){ DB.put('events', e); refreshSoon(); cloudSync(e); }
+// (مراجعة 2026-12-08) كل بلاطة كانت تبقي صور آخر 3000 تنبيه بالذاكرة (~150-200 KB للتنبيه): بوضع الاختبار وبعد أسابيع = مئات الميگات
+// للبلاطة الوحدة، و9 بلاطات تخنگ الحاسبة. هسة الحالات المحسومة الأقدم من 36 ساعة (بعد أحدث 200) تبقى صورها بقاعدة المتصفح والجسر بس،
+// وتنقرا لما نحتاجها (evFull). المفتوحة (تنتظر / إنذار بلا حكم) ما تنلمس أبد.
+const evOpen = e => e.status === 'pending' || (e.status === 'incident' && !e.truth);
+function evSlim(){ const lim = now() - 36 * 3600; let n = 0;
+  S.events.forEach((e, i) => { if(i < 200 || e._slim || e.t_start >= lim || evOpen(e)) return; let had = false;
+    for(const k of Object.keys(e)) if(k.startsWith('img_')){ delete e[k]; had = true; } if(had){ e._slim = 1; n++; } });
+  return n; }
+async function evFull(e){ if(!e || !e._slim) return e; const r = await DB.get('events', e.id), o = Object.assign({}, e); delete o._slim;
+  if(r) for(const k in r) if(k.startsWith('img_') && !(k in o)) o[k] = r[k]; return o; }
+setInterval(evSlim, 600000);
 // كل حالة تنحفظ بالخادم (صورها وحالتها وقرارها) حتى لو الحاسبة انطفت أو انمسح المتصفح، وتنسحب كلها بعد أسبوع من أي مكان
 const SYNCED = {}, SYNC_T = {};
 // نسخة محلية بحاسبة المتابعة (مجلد «نسخة مرصاد» يمّ Mirsad.exe)، حتى لو الخادم ما وصل
 const LOCAL = {}, LOCAL_OK = {}, LOCAL_T = {}, onBridge = () => BR_ORIGIN;
 function localBackup(e){
   if(!onBridge() || !e || !e.id || e.demo) return; const sig = syncSig(e); if(LOCAL[e.id] === sig) return; LOCAL[e.id] = sig; LOCAL_T[e.id] = now();
-  const o = Object.assign({}, e, { zone_name: zoneOf(e.zone).name, cam_name: XCAM.label(), saved_at: new Date().toISOString(), sig });
+  if(e._slim) return void evFull(e).then(f => { if(LOCAL[e.id] === sig) localSend(e, f, sig); });
+  localSend(e, e, sig);
+}
+function localSend(e, f, sig){
+  const o = Object.assign({}, f, { zone_name: zoneOf(e.zone).name, cam_name: XCAM.label(), saved_at: new Date().toISOString(), sig });
   const bad = () => { if(LOCAL[e.id] === sig) LOCAL[e.id] = ''; };   // ما وصلت للجسر: تنعاد بالمحاولة الجاية (كانت تضيع من قائمة التنبيهات)
   fetch('/backup?name=' + encodeURIComponent('case_' + e.id + '.json'), { method: 'POST', body: JSON.stringify(o) }).then(r => r.ok ? r.json() : null).then(j => { if(j && j.ok) LOCAL_OK[e.id] = sig; else bad(); }).catch(bad);
 }
@@ -1527,7 +1547,7 @@ function cloudSync(e){
   localBackup(e);
   if(!window.SB_URL || !e || !e.id || e.demo || e.kind === 'tamper' && e.status === 'info') return;
   const sig = syncSig(e); if(SYNCED[e.id] === sig || e.syncSig === sig) return;
-  clearTimeout(SYNC_T[e.id]); SYNC_T[e.id] = setTimeout(() => sbSample(e).then(ok => { if(ok){ SYNCED[e.id] = sig; e.syncSig = sig; DB.put('events', e); } }, () => {}), 4000);
+  clearTimeout(SYNC_T[e.id]); SYNC_T[e.id] = setTimeout(() => evFull(e).then(sbSample).then(ok => { if(ok){ SYNCED[e.id] = sig; e.syncSig = sig; DB.put('events', e); } }, () => {}), 4000);
 }
 const syncSig = e => [e.status, e.truth, e.resolution, e.clip && e.clip.path].join('|');
 // إذا الإنترنت انكطع: كل 3 دقايق نعيد رفع الحالات والمقاطع اللي ما وصلت (آخر 7 أيام)، فما يضيع شي
@@ -1536,7 +1556,7 @@ setInterval(async () => {
   for(const e of S.events){
     if(n >= 15 || e.t_start < lim) break; if(e.demo) continue;
     if(e.clip && !e.clip.path && CLIP.urls[e.id]){ n++; try{ await CLIP.upload(e, await (await fetch(CLIP.urls[e.id])).blob()); }catch(_){} }
-    if(e.syncSig !== syncSig(e) && !(e.kind === 'tamper' && e.status === 'info')){ n++; try{ if(await sbSample(e)){ e.syncSig = syncSig(e); SYNCED[e.id] = e.syncSig; DB.put('events', e); } }catch(_){} }
+    if(e.syncSig !== syncSig(e) && !(e.kind === 'tamper' && e.status === 'info')){ n++; try{ if(await sbSample(await evFull(e))){ e.syncSig = syncSig(e); SYNCED[e.id] = e.syncSig; DB.put('events', e); } }catch(_){} }
   }
 }, 180000);
 function trySale(e){
@@ -2577,7 +2597,8 @@ async function sbSample(e){
 const teachBtns = (e, cls) => e.truth ? `<span class="xs mut">${e.truth === 'false' ? '✗ عُلّم خطأ' : '✓ عُلّم صحيح'}</span>`
   : e.status !== 'incident' ? `<button class="btn xs" style="opacity:.75" onclick="event.stopPropagation();teachWhy('${e.id}',false)">غلط؟</button>`
   : `<button class="${cls} ok" onclick="event.stopPropagation();teach('${e.id}',true)">✓ صحيح</button><button class="${cls} dan" onclick="event.stopPropagation();teachWhy('${e.id}',false)">✗ خطأ</button>`;
-function openEv(id){ const e = S.events.find(x => x.id === id); S.evf = e && e.status === 'incident' ? 'incident' : 'all'; go('ev');
+function openEv(id){ const e = S.events.find(x => x.id === id);
+  if(e && e._slim) evFull(e).then(f => { if(!e._slim) return; for(const k in f) if(k.startsWith('img_')) e[k] = f[k]; delete e._slim; render(); });   // فتحها المستخدم: نرجّع صورها S.evf = e && e.status === 'incident' ? 'incident' : 'all'; go('ev');
   setTimeout(() => { const c = document.getElementById('ev_' + id); if(c){ c.scrollIntoView({ block: 'center' }); c.classList.add('hl'); } }, 120); }
 function fullLive(){ const el = $('#live'); if(!el) return;
   if(document.fullscreenElement) return document.exitFullscreen();
@@ -3013,7 +3034,7 @@ setInterval(() => { header(); if(S.tab === 'mon') updMon();
   await DB.open();
   LEARN.init(); VID.init(); window.addEventListener('storage', ev => { if(ev.key === 'haris_learn') LEARN.sync();
     if(WALL && ev.key === 'haris_cfg'){ Object.assign(S.cfg, LS.get('haris_cfg', {})); refreshSoon(); } });   // إعداد تغيّر بكاميرا ثانية أو بالإعدادات المتقدمة: يوصل هنا بلا إعادة تحميل setTimeout(gate, 0);
-  S.events = (await DB.all('events')).filter(e => (e.cam || '') === CAM_ID).sort((a, b) => b.t_start - a.t_start);
+  S.events = (await DB.all('events')).filter(e => (e.cam || '') === CAM_ID).sort((a, b) => b.t_start - a.t_start); evSlim();
   S.sales = (await DB.all('sales')).sort((a, b) => b.t - a.t);
   if(!window.isSecureContext) toast('افتح الملف مباشرة من الكمبيوتر بمتصفح Chrome أو Edge', 6000);
   render();

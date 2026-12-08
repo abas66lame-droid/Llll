@@ -419,6 +419,33 @@ def thumb(cfg, cam):
 CAMS = {}
 HERE = os.path.dirname(os.path.abspath(__file__))
 CFG_PATH = os.path.join(HERE, 'cameras.json')
+def json_read(path, default=None):
+    """(مراجعة 2026-12-08) ملف تلف (الحاسبة انطفت وهو ينكتب) ما يوگف البرنامج: نقرا النسخة الاحتياطية «‎.bak»."""
+    for f in (path, path + '.bak'):
+        try:
+            with open(f, encoding='utf-8-sig') as h: return json.load(h)
+        except FileNotFoundError: continue
+        except Exception:
+            try: cam_log('[حفظ] الملف %s تالف، استعملنا النسخة الاحتياطية' % os.path.basename(f)) if f == path else None
+            except Exception: pass
+    return default
+def json_write(path, obj, indent=None, bak=True):
+    """كتابة آمنة: ملف مؤقت + fsync ثم استبدال، والنسخة السليمة السابقة تبقى «‎.bak». يرمي استثناء إذا فشل (حتى نعيد المحاولة)."""
+    tmp = path + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as h:
+        h.write(obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False, indent=indent)); h.flush(); os.fsync(h.fileno())
+    if bak:
+        try:
+            with open(path, encoding='utf-8-sig') as h: json.load(h)
+            shutil.copyfile(path, path + '.bak')
+        except Exception: pass
+    for i in range(5):   # ويندوز: برنامج حماية أو قراءة ثانية ماسكة الملف لحظة
+        try: os.replace(tmp, path); return
+        except PermissionError:
+            if i == 4: raise
+            time.sleep(0.2 * (i + 1))
+def cfg_read(): return json_read(CFG_PATH, {})
+def cfg_write(cfg): json_write(CFG_PATH, cfg, 2)
 
 
 def load_cams(cfg):
@@ -463,7 +490,7 @@ SETUP_LOGO = r'''<svg class="logo" viewBox="0 0 520 170" aria-label="مِرصا�
 
 def setup_page(msg=''):
     cfg = {}
-    try: cfg = json.load(open(CFG_PATH, encoding='utf-8-sig'))
+    try: cfg = cfg_read()
     except Exception: pass
     n = cfg.get('nvr') or {}
     esc = lambda v: str(v).replace('&', '&amp;').replace('<', '&lt;').replace('"', '&quot;')
@@ -1011,7 +1038,7 @@ def shelf_ai_ask(fp, model=None):
 def case_write(e, fp=None):
     d = os.path.dirname(fp) if fp else os.path.join(HERE, 'نسخة مرصاد', time.strftime('%Y-%m-%d')); os.makedirs(d, exist_ok=True)
     e['saved_at'] = time.strftime('%Y-%m-%dT%H:%M:%S'); e['sig'] = '|'.join(str(e.get(k) or '') for k in ('status', 'truth', 'resolution'))
-    f = fp or os.path.join(d, 'case_%s.json' % e['id']); tmp = f + '.tmp'; json.dump(e, open(tmp, 'w', encoding='utf-8'), ensure_ascii=False); os.replace(tmp, f); case_put(e, f)
+    f = fp or os.path.join(d, 'case_%s.json' % e['id']); json_write(f, e, bak=False); case_put(e, f)
 def rule_open(rid, cid):
     """آخر حالة مفتوحة (بلا حكم وما انحلّت) لنفس الوظيفة ونفس الكاميرا بآخر 6 ساعات: ما نكرر التنبيه، نحدّث مدته."""
     L = [r for r in cases_scan() if r.get('rule') == rid and r.get('cam') == cid and not r.get('truth') and r.get('status') in ('incident', 'info') and not r.get('t_end') and (r.get('t_start') or 0) > time.time() - 6 * 3600]
@@ -1111,7 +1138,12 @@ def vid_log(cam, p, w=0, cut=0):
 
 # ----- تنزيل الذكاء المحلي بضغطة: نعرف كرت الشاشة، ونختار أقوى نموذج يدخل بذاكرته، وننزّله عبر Ollama مع نسبة التقدّم -----
 PULL = {'model': '', 'status': '', 'pct': 0, 'done': False, 'error': ''}
+GPU_C = {'t': 0, 'v': None}
 def gpu_info():
+    """(مراجعة 2026-12-08) صفحة الحالة تسأل كل ثواني وكل سؤال كان يشغّل nvidia-smi (نص ثانية): نحفظ الجواب 10 دقايق."""
+    if GPU_C['v'] and time.time() - GPU_C['t'] < 600: return GPU_C['v']
+    GPU_C['v'] = _gpu_info(); GPU_C['t'] = time.time(); return GPU_C['v']
+def _gpu_info():
     try:
         out = subprocess.run(['nvidia-smi', '--query-gpu=name,memory.total', '--format=csv,noheader,nounits'], capture_output=True, text=True, timeout=5).stdout.strip().splitlines()
         if out: n, mem = out[0].rsplit(',', 1); return {'name': n.strip(), 'vram_gb': round(int(mem.strip()) / 1024, 1)}
@@ -1214,7 +1246,11 @@ def cfg_auto_ai(): return CFG.get('auto_ai', True) is not False
 def ai_log(msg):
     """سجل صغير يمّ البرنامج (mirsad_ai.log): شنو صار بتنصيب الذكاء، حتى المستخدم يرسله إذا علّگ."""
     try:
-        with open(os.path.join(HERE, 'mirsad_ai.log'), 'a', encoding='utf-8') as f: f.write('%s  %s\n' % (time.strftime('%Y-%m-%d %H:%M:%S'), msg))
+        p = os.path.join(HERE, 'mirsad_ai.log')
+        if os.path.exists(p) and os.path.getsize(p) > 2_000_000:   # (مراجعة 2026-12-08) ما يكبر بلا حد: نبقي آخر نصّه
+            with open(p, 'rb') as f: f.seek(-1_000_000, 2); tail = f.read()
+            with open(p, 'wb') as f: f.write(tail[tail.find(b'\n') + 1:])
+        with open(p, 'a', encoding='utf-8') as f: f.write('%s  %s\n' % (time.strftime('%Y-%m-%d %H:%M:%S'), msg))
     except Exception: pass
 def ai_state(st, err=''):
     if AUTO['state'] != st or err: ai_log(st + (' | ' + err if err else ''))
@@ -1232,12 +1268,25 @@ def start_ollama():
 def auto_ai(delay=int(os.environ.get('MIRSAD_AUTO_AI_DELAY', 25)), retry=int(os.environ.get('MIRSAD_AUTO_AI_RETRY', 600))):
     """(طلب المستخدم: «النموذج ما يتنصب تلقائي، أريده تلقائي بالكامل») كل ما البرنامج يشتغل: إذا الذكاء المحلي جاهز ما نسوي شي؛
     وإلا نشغّل Ollama، وإذا مو منصّب ننصّبه (ويندوز)، وننزّل النموذج اللي يناسب كرت الحاسبة. بلا إنترنت نعيد المحاولة كل 10 دقايق. والصفحة تلكاه وحدها."""
-    AUTO['on'] = True; time.sleep(delay)   # البث يشتغل أول
+    AUTO['on'] = True
+    try: _auto_ai(delay, retry)
+    finally: AUTO['on'] = False   # (مراجعة 2026-12-08) لو وقف لأي سبب، «أعد المحاولة» يرجّع يشغّله
+def _ai_watch(retry):
+    """(مراجعة 2026-12-08) قبل كان أول ما يجهز يطلع ويخلص: إذا Ollama انطفى بعدين (تحديث، نقص ذاكرة) الذكاء يبقى طافي للأبد و«أعد المحاولة»
+    ما تسوي شي. هسة يبقى يراقب كل 10 دقايق (أو هسة إذا انضغط الزر)، وإذا راح يرجّع يشغّله."""
+    while True:
+        AUTO_WAKE.wait(retry); AUTO_WAKE.clear()
+        try:
+            if ollama_up() and local_model()[0]: continue
+        except Exception: pass
+        ai_log('lost: Ollama or model gone'); return
+def _auto_ai(delay, retry):
+    time.sleep(delay)   # البث يشتغل أول
     while True:
         err = ''
         try:
             m, _ = local_model()
-            if m: ai_state('ready'); ai_log('model ' + m); return
+            if m: ai_state('ready'); ai_log('model ' + m); _ai_watch(retry); continue
             if not ollama_up():
                 ai_state('start')
                 if not start_ollama():
@@ -1248,7 +1297,7 @@ def auto_ai(delay=int(os.environ.get('MIRSAD_AUTO_AI_DELAY', 25)), retry=int(os.
                 if not m:
                     ai_state('pull'); want = CFG.get('local_model') or pick_model(gpu_info()['vram_gb']); ai_log('pull ' + want); pull_model(want); err = PULL['error']
                 m, _ = local_model()
-                if m: ai_state('ready'); ai_log('model ' + m); return
+                if m: ai_state('ready'); ai_log('model ' + m); _ai_watch(retry); continue
             elif not err: err = 'برنامج الذكاء ما اشتغل'
         except Exception as e: err = 'خطأ: %s' % type(e).__name__
         ai_state('wait', err or 'ما اكتمل'); AUTO_WAKE.wait(retry); AUTO_WAKE.clear()
@@ -1280,7 +1329,10 @@ def case_put(e, f, mt=None, side=True):
     row = row | {'_fp': f, '_mt': mt}
     with CASES_LOCK: CASEF[f] = row
     return row
+REFRESH_LOCK = threading.Lock()
 def cases_refresh(days=31, old_every=300, pause=0.03):
+    with REFRESH_LOCK: return _cases_refresh(days, old_every, pause)   # (مراجعة 2026-12-08) التدريب الليلي والحلقة ما يقرون القرص بنفس الوقت
+def _cases_refresh(days=31, old_every=300, pause=0.03):
     """يطابق الفهرس مع القرص: مجلد اليوم كل مرة، والأيام السابقة كل 5 دقايق. الملف الكبير ينقرا فقط إذا ماكو ملخص «‎.idx» مطابق."""
     root = os.path.join(HERE, 'نسخة مرصاد')
     try: dirs = sorted((x for x in os.listdir(root) if DAY_RE.match(x)), reverse=True)[:days]
@@ -1317,8 +1369,51 @@ def cases_refresh(days=31, old_every=300, pause=0.03):
     with CASES_LOCK:
         for f in [f for f in CASEF if os.path.dirname(f) not in keep]: del CASEF[f]
     IDX['ready'] = True
+def archive_prune(now=None):
+    """(مراجعة 2026-12-08) «نسخة مرصاد» ما كانت تنمسح أبد: كل حالة بصورها + مقطعها (~1 ميگا)، 9 كاميرات بوضع الاختبار = 10-30 گيگا بالشهر،
+    والقرص يتعبّى وكلشي يوگف بصمت. هسة: الأيام الأقدم من keep_days (افتراضياً 90) تنمسح، وإذا القرص باقي بيه أقل من 5 گيگا تنمسح
+    أقدم الأيام (مو آخر 14 يوم) لحد ما يصير 8. السرقات المؤكدة (حكمت عليها ✓) ما تنمسح: تنتقل لمجلد «مؤكدة» بنفس اليوم."""
+    root = os.path.join(HERE, 'نسخة مرصاد'); now = now or time.time()
+    try: days = sorted(x for x in os.listdir(root) if DAY_RE.match(x))
+    except OSError: return []
+    keep = max(14, int(CFG.get('keep_days') or 90)); today = time.strftime('%Y-%m-%d', time.localtime(now))
+    age = lambda x: (time.mktime(time.strptime(today, '%Y-%m-%d')) - time.mktime(time.strptime(x, '%Y-%m-%d'))) / 86400
+    free = lambda: shutil.disk_usage(root).free / 1e9
+    gone = []
+    for day in days:
+        try: low = free() < float(os.environ.get('MIRSAD_MIN_FREE_GB') or 5) or (gone and free() < 8)
+        except OSError: low = False
+        if not (age(day) > keep or (low and age(day) > 14)): continue
+        d = os.path.join(root, day)
+        try:
+            for fn in os.listdir(d):   # نحفظ المؤكدة قبل المسح
+                if not (fn.startswith('case_') and fn.endswith('.json')): continue
+                try: r = json.load(open(os.path.join(d, fn[:-5] + '.idx'), encoding='utf-8'))
+                except Exception:
+                    try: r = json.load(open(os.path.join(d, fn), encoding='utf-8'))
+                    except Exception: continue
+                if r.get('truth') and r.get('truth') != 'false':
+                    dst = os.path.join(root, 'مؤكدة', day); os.makedirs(dst, exist_ok=True); cid = fn[5:-5]
+                    for g in os.listdir(d):
+                        if g.split('.', 1)[0] in ('case_' + cid, 'clip_' + cid): shutil.move(os.path.join(d, g), os.path.join(dst, g))
+            shutil.rmtree(d, ignore_errors=True); gone.append(day)
+        except OSError: continue
+    if gone:
+        dead = set(os.path.join(root, x) for x in gone)
+        with CASES_LOCK:
+            for f in [f for f in CASEF if os.path.dirname(f) in dead]: del CASEF[f]
+        for k in [k for k, f in CLIPF.items() if os.path.dirname(f) in dead]: CLIPF.pop(k, None)
+        for k in [k for k in SCAN_T if k in dead]: SCAN_T.pop(k, None)
+        cam_log('[أرشيف] انمسحت أيام قديمة من «نسخة مرصاد»: %s (السرقات المؤكدة انحفظت بمجلد «مؤكدة»)' % ', '.join(gone))
+    return gone
 def cases_loop():
+    tp = 0
     while True:
+        if time.time() - tp > 3600:
+            tp = time.time()
+            try:
+                with REFRESH_LOCK: archive_prune()
+            except Exception: pass
         try: cases_refresh()
         except Exception: pass
         time.sleep(float(os.environ.get('MIRSAD_CASES_TICK') or 20))
@@ -1851,7 +1946,7 @@ class H(BaseHTTPRequestHandler):
                 if j.get('relay'):
                     row = next((r for r in cases_scan() if r['id'] == str(j.get('id') or '')), None)
                     if row and row.get('kind') != 'rule':
-                        with TEACH_LOCK: TEACH_Q.append({'id': row['id'], 'cam': row.get('cam'), 'ok': bool(j.get('ok')), 'why': str(j.get('why') or '')[:20], 't': time.time()})
+                        with TEACH_LOCK: TEACH_Q.append({'id': row['id'], 'cam': row.get('cam'), 'ok': bool(j.get('ok')), 'why': str(j.get('why') or '')[:20], 't': time.time()}); del TEACH_Q[:-500]
                 # حكم ✓/✗ من الجدار ينحفظ هنا بالبرنامج نفسه، مو بس داخل الكاميرا. (خلل ميداني 2026-12-07: «أكمّلهن وأرجعلهن يطلعن نفسهن القديمات»):
                 # الكاميرا كانت تتجاهل الحكم إذا التنبيه مو بذاكرتها (ذاكرة المتصفح انمسحت أو تبدّل عنوانها)، فالحكم يضيع والتنبيه يرجع
                 with RULES_LOCK:
@@ -1977,12 +2072,12 @@ class H(BaseHTTPRequestHandler):
             n = int(self.headers.get('Content-Length', 0) or 0)
             if n > 1024 * 1024 or not self.local_host(): self.rfile.read(n); return self.plain(403)
             try:
-                ids = json.loads(self.rfile.read(n).decode('utf-8')).get('ids'); cfg = migrate(json.load(open(CFG_PATH, encoding='utf-8-sig')))
+                ids = json.loads(self.rfile.read(n).decode('utf-8')).get('ids'); cfg = migrate(cfg_read())
                 assert isinstance(ids, list)
             except Exception: return self.plain(400)
             cfg['wall'] = [c['id'] for c in cfg.get('cameras', []) if c['id'] in ids]
             if [c.id for c in CAMS.values()] != cfg['wall'] or not isinstance(CFG.get('wall'), list):   # نفس الاختيار = ما نعيد تشغيل البث
-                json.dump(cfg, open(CFG_PATH, 'w', encoding='utf-8'), ensure_ascii=False, indent=2); load_cams(cfg); CFG.clear(); CFG.update(cfg)
+                cfg_write(cfg); load_cams(cfg); CFG.clear(); CFG.update(cfg)
             WALLHB['t'] = time.time(); WALLHB['stop'] = False
             return self.plain(200, {'ok': True, 'n': len(cfg['wall'])})
         if route == 'autostart':   # اختصار في مجلد «بدء التشغيل» بويندوز: يفتح مِرصاد وحده كل صباح
@@ -1999,7 +2094,7 @@ class H(BaseHTTPRequestHandler):
         if route == 'channels':   # حفظ عنوان الجهاز والمستخدم وكلمة السر، ثم جلب قائمة الكاميرات منه
             q = urllib.parse.parse_qs(self.rfile.read(int(self.headers.get('Content-Length', 0) or 0)).decode('utf-8'), keep_blank_values=True)
             old = {}
-            try: old = json.load(open(CFG_PATH, encoding='utf-8-sig'))
+            try: old = cfg_read()
             except Exception: pass
             on = old.get('nvr') or {}
             host, user = (q.get('host') or [''])[0].strip(), (q.get('user') or [''])[0].strip()
@@ -2015,14 +2110,14 @@ class H(BaseHTTPRequestHandler):
             old['nvr'] = {'host': host, 'rtsp_port': (old['nvrs'].get(k) or on).get('rtsp_port', 554), 'http_port': http, 'user': user, 'password': pw}
             old['nvrs'][k] = old['nvr']
             old.setdefault('cameras', [])
-            json.dump(old, open(CFG_PATH, 'w', encoding='utf-8'), ensure_ascii=False, indent=2)
+            cfg_write(old)
             saved = [{'channel': c['channel'], 'name': c.get('name')} for c in old['cameras'] if c.get('nvr') == k]
             return self.jsend({'channels': chs, 'saved': saved})
         if route != 'setup':
             self.head(404, 'text/plain'); return
         q = urllib.parse.parse_qs(self.rfile.read(int(self.headers.get('Content-Length', 0) or 0)).decode('utf-8'), keep_blank_values=True)
         old = {}
-        try: old = json.load(open(CFG_PATH, encoding='utf-8-sig'))
+        try: old = cfg_read()
         except Exception: pass
         migrate(old)
         pw = (q.get('password') or [''])[0] or (old.get('nvr') or {}).get('password', '')
@@ -2036,7 +2131,7 @@ class H(BaseHTTPRequestHandler):
         cfg['cameras'] = keep + cams
         was, had = set(wall_ids(old)), {c['id'] for c in old.get('cameras', [])}
         cfg['wall'] = [c['id'] for c in cfg['cameras'] if c['id'] in was or c['id'] not in had]
-        json.dump(cfg, open(CFG_PATH, 'w', encoding='utf-8'), ensure_ascii=False, indent=2)
+        cfg_write(cfg)
         load_cams(cfg); CFG.clear(); CFG.update(cfg)
         if 'json' in q: return self.jsend({'ok': True, 'first': cams[0]['id'] if cams else '', 'total': len(cfg['cameras']), 'nvrs': len(cfg['nvrs'])})
         self.head(200, 'text/html; charset=utf-8'); self.wfile.write(setup_page('✅ تم الحفظ. انتظر 10 ثواني ثم افتح «حالة الكاميرات» أو «فتح مِرصاد».'))
@@ -2115,7 +2210,7 @@ class H(BaseHTTPRequestHandler):
 
     def creds(self):
         cfg = {}
-        try: cfg = json.load(open(CFG_PATH, encoding='utf-8-sig'))
+        try: cfg = cfg_read()
         except Exception: pass
         return cfg.get('nvr') or {}
 
@@ -2199,7 +2294,7 @@ class H(BaseHTTPRequestHandler):
             self.head(200, 'text/html; charset=utf-8'); self.wfile.write(pick_page()); return
         if path in ('pick.json', 'pick/thumb'):
             cfg = {}
-            try: cfg = migrate(json.load(open(CFG_PATH, encoding='utf-8-sig')))
+            try: cfg = migrate(cfg_read())
             except Exception: pass
             if path == 'pick.json':
                 on = wall_ids(cfg); app_file()
@@ -2298,8 +2393,8 @@ class H(BaseHTTPRequestHandler):
             gone = lambda: bool(select.select([self.connection], [], [], 0)[0])   # المتصفح سدّ الاتصال (ماكو شي يرسله غير الإغلاق)
             if ext == '.mjpg' and qs.get('full'):   # الحجم الكامل عند التكبير: يشتغل هنا وينطفي لما ينسد الاتصال
                 f = c.full; f.open(); last = f.n
-                self.head(200, 'multipart/x-mixed-replace; boundary=mirsadframe')
-                try:
+                try:   # (مراجعة 2026-12-08) الرأس داخل try: لو المتصفح سدّ قبل ما نبدي، البث الكامل ينطفي وما يبقى شغّال للأبد
+                    self.head(200, 'multipart/x-mixed-replace; boundary=mirsadframe')
                     while c.alive:
                         with f.cv:
                             f.cv.wait_for(lambda: f.n != last, timeout=4)
@@ -2434,7 +2529,7 @@ STORE_KEY, VOLATILE = re.compile(r'(haris_|mirsad_)[\w-]{0,80}'), ('mirsad_tg_le
 def store_path(): return os.path.join(HERE, 'store.json')
 def store_load():
     try:
-        j = json.load(open(store_path(), encoding='utf-8'))
+        j = json_read(store_path(), {})
         STORE['d'] = {k: v for k, v in (j.get('d') or {}).items() if STORE_KEY.fullmatch(k) and isinstance(v, str)}; STORE['seeded'] = bool(j.get('seeded'))
     except Exception: pass
     STORE['v'] = STORE['boot'] = int(time.time() * 1000)   # رقم نسخة يكبر دائماً حتى بعد إعادة تشغيل البرنامج
@@ -2467,9 +2562,9 @@ def store_saver():
         with STORE_CV:
             if not STORE['dirty']: continue
             STORE['dirty'] = False; body = json.dumps({'seeded': STORE['seeded'], 'd': {k: v for k, v in STORE['d'].items() if k not in VOLATILE}}, ensure_ascii=False)
-        try:
-            tmp = store_path() + '.tmp'; open(tmp, 'w', encoding='utf-8').write(body); os.replace(tmp, store_path())
-        except Exception: pass
+        try: json_write(store_path(), body)
+        except Exception:   # (مراجعة 2026-12-08) قبل كان التغيير يضيع بصمت إذا الكتابة فشلت مرة؛ هسة نعيدها بالدورة الجاية
+            with STORE_CV: STORE['dirty'] = True
 def hb(cam, stop=False, st=None, inc=0, pend=0, seq=0, nag=0):
     if cam not in CAMS: return False
     old = ALERT.get(cam)   # نبضة قديمة توصل متأخرة ما تمسح لون أحدث منها
@@ -2617,15 +2712,24 @@ def keep_awake():
     except Exception: pass
 
 
+def no_quickedit():
+    """(مراجعة 2026-12-08) ويندوز: ضغطة بالماوس على الشاشة السودة تشغّل «التحديد» وتوگف أي كتابة عليها، فكل خيط يطبع رسالة يوگف وياها
+    (والبث يتجمّد لحد ما أحد يضغط Esc). نطفي التحديد السريع حتى ضغطة غلط ما توگف مِرصاد."""
+    if os.name != 'nt': return
+    try:
+        import ctypes
+        k = ctypes.windll.kernel32; h = k.GetStdHandle(-10); m = ctypes.c_uint32()
+        if k.GetConsoleMode(h, ctypes.byref(m)): k.SetConsoleMode(h, (m.value & ~0x0040) | 0x0080)
+    except Exception: pass
 def main():
     global CFG_PATH, HERE
     if '--count-worker' in sys.argv:   # عملية تحليل العدّاد (يشغّلها الجسر نفسه، منفصلة عن البث)
         mirsad_count.worker_main(sys.argv[sys.argv.index('--count-worker') + 1:]); return
+    no_quickedit()
     if BUNDLE: HERE = os.path.dirname(os.path.abspath(sys.executable)); CFG_PATH = os.path.join(HERE, 'cameras.json')
     args = [a for a in sys.argv[1:] if not a.startswith('--')]
     if args: CFG_PATH = os.path.abspath(args[0])
-    cfg = {}
-    if os.path.exists(CFG_PATH): cfg = json.load(open(CFG_PATH, encoding='utf-8-sig'))
+    cfg = cfg_read() or {}
     if FFMPEG == 'ffmpeg' and not shutil.which('ffmpeg'):
         print('تنبيه: ffmpeg غير موجود. نزّله من ffmpeg.org وأضفه للـ PATH.', flush=True)
     load_cams(cfg); CFG.update(cfg)

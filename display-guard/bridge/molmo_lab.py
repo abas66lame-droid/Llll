@@ -19,7 +19,7 @@ DIFF_SYS = B.SHELF_SYSTEM.replace('Sometimes image 3 shows the moment a hand was
 
 def D(*a): return os.path.join(B.HERE, 'molmo_lab', *a)
 def cfg_now():
-    try: return B.migrate(json.load(open(B.CFG_PATH, encoding='utf-8-sig')))
+    try: return B.migrate(B.cfg_read())
     except Exception: return {}
 def lab_set(st, msg=''):
     if LAB['state'] != st or msg != LAB['msg']: B.ai_log('[مختبر Molmo2] %s %s' % (st, msg))
@@ -191,6 +191,7 @@ class LabH(B.H):
 
 def main():
     global PORT
+    B.no_quickedit()
     if B.BUNDLE: B.HERE = os.path.dirname(os.path.abspath(sys.executable)); B.CFG_PATH = os.path.join(B.HERE, 'cameras.json')
     args = [a for a in sys.argv[1:] if not a.startswith('--')]
     if args: B.CFG_PATH = os.path.abspath(args[0]); B.HERE = os.path.dirname(B.CFG_PATH)
