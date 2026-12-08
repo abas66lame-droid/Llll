@@ -1864,6 +1864,9 @@ window.addEventListener('keydown',ev=>{ if(ev.key==='Escape'){ if(VIEW||QR) qSto
   const tg=ev.target||{}; if(QR&&/^[1-9]$/.test(ev.key)&&!/^(TEXTAREA|SELECT)$/.test(tg.tagName||'')&&!(tg.tagName==='INPUT'&&tg.type!=='checkbox')){ const x=document.querySelectorAll('#vb button')[+ev.key-1]; if(x){ ev.preventDefault(); x.click(); } } }); window.addEventListener('resize',fit);
 const hb=()=>{ if(!STOP) fetch('/hb?wall=1',{cache:'no-store'}).catch(()=>{}); };
 const wl=()=>{ try{ navigator.wakeLock&&document.visibilityState==='visible'&&navigator.wakeLock.request('screen').catch(()=>{}); }catch(e){} }; document.addEventListener('visibilitychange',wl); wl();
+// (مراجعة 2026-12-08) الجدار ورا تبويب ثاني أو مصغّر: كروم «يجمّد» الصفحات المخفية أو يشيلها من الذاكرة (موفّر الذاكرة) فتوگف المراقبة
+// لحد ما الحارس يفتحها من جديد (3 دقايق). الصفحة اللي ماسكة قفل (Web Lock) كروم ما يجمّدها ولا يشيلها، فنمسك واحد طول ما الجدار مفتوح.
+try{ navigator.locks&&navigator.locks.request('mirsad-wall',()=>new Promise(()=>{})).catch(()=>{}); }catch(e){}
 (async()=>{ await seed(); const j0=await cfgLoad(); if(j0&&!j0.d.mirsad_test10) await cfgSet({test:true,testSec:10},{mirsad_test10:'1'}); setInterval(cfgLoad,20000); aiShow(); setInterval(aiShow,10000); hb(); setInterval(hb,15000); await tick(); setInterval(tick,2500); cases(); setInterval(cases,5000); sndShow(); })();
 </script></body></html>""").encode()
 
