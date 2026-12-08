@@ -2196,7 +2196,9 @@ function teach(id, ok, why, kindFix){
   if(!ok && why) FMEM.add(e);
   if(why){ e.why = why; e.note = ((e.note || '') + ' [تعليم: ' + ((ok ? WHY_OK : WHY_NO)[why] || why) + ']').trim(); }
   if(!ok && (e.status === 'pending' || e.status === 'incident')) resolveEv(id, 'false', '', LS.get('haris_who') || '');
-  else if(ok && !kindFix && e.status === 'incident' && ['removal', 'night', 'weak'].includes(e.kind)) resolveEv(id, 'theft', '', LS.get('haris_who') || ''); // صحيح = سرقة مؤكدة: الحالة تنسكر والكاميرا ترجع خضراء
+  // (مراجعة 2026-12-08) «تنتظر» هم: الجواب من صفحة العدّاد (طلعت N) يوصل لحالة بعدها تنتظر، والجسر يسكّرها؛ الكاميرا كانت تخليها تنتظر
+  // وتنبّه عليها بعد المهلة وترجّعها «تنتظر» بالجسر
+  else if(ok && !kindFix && (e.status === 'incident' || e.status === 'pending') && ['removal', 'night', 'weak'].includes(e.kind)) resolveEv(id, 'theft', '', LS.get('haris_who') || ''); // صحيح = سرقة مؤكدة: الحالة تنسكر والكاميرا ترجع خضراء
   else putEvent(e);
   sbSample(e).then(r => toast(r ? 'شكراً — حُفظ مثال تعليم' : 'حُفظ التعليم على الجهاز'), () => toast('حُفظ على الجهاز — تعذّر الرفع الآن'));
   render();

@@ -152,7 +152,7 @@ async def main():
             res['wall_badge_counts_question'] = get('/count/badge.json')['n'] >= 1
             await cp.click('#saskb [data-a="3"]')
             res['answer_settles_count'] = bool(await until(lambda: asyncio.sleep(0, (lambda s: s['acc']['ai'] == [0, 1] and any(i['fixed'] and i['n'] == 3 and not i['ask'] for i in s['items']))(get('/count/state.json')['shelf'])), 10))
-            res['answer_reaches_camera_tile'] = bool(await until(lambda: fr().evaluate("S.events.some(e => e.truth)"), 15))   # الجدار يوصل جوابك للكاميرا حتى تتعلّم منه
+            res['answer_reaches_camera_tile'] = bool(await until(lambda: fr().evaluate("S.events.some(e => e.truth && e.status === 'resolved')"), 15))   # الجدار يوصل جوابك للكاميرا حتى تتعلّم منه
             res['card_hides_after_answer'] = bool(await until(lambda: cp.evaluate("document.getElementById('sask').hidden"), 10))
             res['ai_line_shows_accuracy'] = bool(await until(lambda: cp.evaluate("/الذكاء صح 0 من 1/.test(document.getElementById('ssub').textContent)"), 10))
             n0 = await cp.evaluate("+document.getElementById('sout').textContent")
