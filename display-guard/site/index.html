@@ -2633,12 +2633,13 @@ async function startBridge(id){
   let held = false; const open = () => { if(!dead && !held) img.src = url + '?r=' + Date.now(); };
   img.onerror = () => { if(!held) setTimeout(open, 3000); }; open();
   fetch(bridgeUrl() + '/cameras.json', { cache: 'no-store' }).then(r => r.json()).then(L => { const c = (L.cameras || []).find(c => c.id === id); if(c) XCAM.name = c.name; }).catch(() => {});   // اسم الكاميرا للحالات والتنبيهات من أول لحظة   // الجسر انطفى أو انعاد تشغيله: نرجع نتصل وحدنا بدل ما تبقى الصورة واگفة
-  const cv = document.createElement('canvas'), x = cv.getContext('2d');
+  const cv = document.createElement('canvas'), x = cv.getContext('2d'); let startTold = false;
   for(let n = 0; !img.naturalWidth; n++){
     await new Promise(r => setTimeout(r, 100));
     if(n >= 150 && !WALL){ dead = true; img.src = ''; toast('ما وصل بث من الجسر لهذه الكاميرا. تأكد أن الجسر شغّال وأن الكاميرا متصلة.', 7000); return; }
     if(WALL && n % 30 === 0){ let h = ''; try{ const c = ((await (await fetch(bridgeUrl() + '/cameras.json', { cache: 'no-store' })).json()).cameras || []).find(c => c.id === id); h = c ? (c.hint || c.error || '') : 'هذه الكاميرا انحذفت من الإعدادات'; }catch(e){ h = 'برنامج مِرصاد مو شغّال'; }
-      if(!img.naturalWidth) wallNote('⏳ يتصل بالكاميرا…' + (h ? '\n' + h : '')); }   // بالجدار ما نستسلم: الجسر يعيد المحاولة ونبقى ننتظر
+      if(!img.naturalWidth) wallNote('⏳ يتصل بالكاميرا…' + (h ? '\n' + h : ''));
+      if(!img.naturalWidth && !startTold && n * 0.1 >= (window.DOWN_TELL || 300)){ startTold = true; notifyAll('📵 الكاميرا «' + (XCAM.name || id) + '» ما وصلت منها صورة من ' + Math.round(n / 600) + ' دقيقة (' + S.cfg.site + ')' + (h ? ': ' + h : '') + '. مِرصاد ما يراقبها لحد ما توصل.'); } }   // بالجدار ما نستسلم: الجسر يعيد المحاولة ونبقى ننتظر
   }
   wallNote('');
   if(!window.FORCE_AW && !window.SIMPLE) AW = img.naturalWidth >= 1600 ? 1280 : 960;   // كاميرا لـ4 كاميرات: الجسر يرسل 1920 والمحرك يحلل 1280 (رصد أقوى)؛ أكثر من 4: 1280 والتحليل 960
@@ -2648,8 +2649,14 @@ async function startBridge(id){
   try{ const w = new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(1),70)'], { type: 'text/javascript' }))); w.onmessage = draw; stopTm = () => w.terminate(); }
   catch(e){ const t = setInterval(draw, 80); stopTm = () => clearInterval(t); }
   // مراقبة صحة البث: إذا توقف الجسر عن استلام الصور من الـ NVR ننبّه مرة واحدة
-  let warned = false; const hc = setInterval(async () => { try{ const L = await (await fetch(bridgeUrl() + '/cameras.json', { cache: 'no-store' })).json(), c = (L.cameras || []).find(c => c.id === id); if(c) XCAM.name = c.name;
-    if(c && !c.ok && !warned){ warned = true; toast('انقطع بث الكاميرا «' + c.name + '» من جهاز التسجيل. الجسر يعيد المحاولة تلقائياً.', 8000); } if(c && c.ok) warned = false; }catch(e){} }, 15000);
+  // (2026-12-08) وإذا بقت بلا صورة 5 دقايق (فصلوها، انطفت، انقطع كيبلها) توصل رسالة تليكرام مرة وحدة، ولما ترجع رسالة ثانية: قبل كانت
+  // بس رسالة صغيرة على الشاشة، فكاميرا تنفصل بالليل محد يدري بيها للصبح
+  if(startTold) notifyAll('✅ الكاميرا «' + (XCAM.name || id) + '» وصلت وصار مِرصاد يراقبها.');
+  let warned = false, downT = 0, told = false; const DOWN_TELL = window.DOWN_TELL || 300;
+  const hc = setInterval(async () => { try{ const L = await (await fetch(bridgeUrl() + '/cameras.json', { cache: 'no-store' })).json(), c = (L.cameras || []).find(c => c.id === id); if(c) XCAM.name = c.name;
+    if(c && !c.ok && !warned){ warned = true; toast('انقطع بث الكاميرا «' + c.name + '» من جهاز التسجيل. الجسر يعيد المحاولة تلقائياً.', 8000); }
+    if(c && !c.ok && !c.waiting){ if(!downT) downT = now(); if(!told && now() - downT >= DOWN_TELL){ told = true; notifyAll('📵 الكاميرا «' + c.name + '» بلا صورة من ' + Math.round((now() - downT) / 60) + ' دقيقة (' + S.cfg.site + '). مِرصاد ما يگدر يراقبها لحد ما ترجع. تأكدوا من كيبلها أو جهاز التسجيل.'); } }
+    if(c && c.ok){ if(told) notifyAll('✅ الكاميرا «' + c.name + '» رجعت تشتغل بعد ' + Math.max(1, Math.round((now() - downT) / 60)) + ' دقيقة.'); warned = false; downT = 0; told = false; } }catch(e){} }, window.DOWN_POLL || 15000);
   const st = cv.captureStream(12);
   useStream(st, 'camera');   // (يوقف أي مصدر سابق أولاً، فتسجيل هذا البث يجي بعده)
   S.bridgeImg = img; S.bridgeCam = id;
