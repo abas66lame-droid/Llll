@@ -169,7 +169,7 @@ void setup() {
   web.onNotFound([]() { if (apMode) captive(); else web.send(404, "text/plain", "not found"); });
   web.on("/w", handleW);
   web.on("/info", []() { web.send(200, "application/json", "{\"id\":\"" + devId + "\",\"fw\":" + FW + ",\"ap\":" + (apMode ? "true" : "false") + ",\"rssi\":" + WiFi.RSSI() +
-                                   ,\"hx\":" + (millis() - lastHx) + ",\"rate\":" + hxRate + ",\"ch\":" + nCh + "}"); });
+                                   ",\"hx\":" + (millis() - lastHx) + ",\"rate\":" + hxRate + ",\"ch\":" + nCh + "}"); });
   web.begin(); udp.begin(UDP_PORT);
   Serial.printf("mirsad scale %s fw %d ip %s ap %d\n", devId.c_str(), FW, (apMode ? WiFi.softAPIP() : WiFi.localIP()).toString().c_str(), apMode);
 }
