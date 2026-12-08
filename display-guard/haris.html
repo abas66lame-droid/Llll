@@ -289,9 +289,17 @@ const DET = (() => {
         sa += A; sb += B; saa += A * A; sbb += B * B; sab += A * B; m++; }
       if(m < 20) return 0; const va = saa - sa * sa / m, vb = sbb - sb * sb / m; return va > 1e-6 && vb > 1e-6 ? (sab - sa * sb / m) / Math.sqrt(va * vb) : 0; };
     const zx0 = Math.round(z.x * W), zy0 = Math.round(z.y * H), zx1 = Math.round((z.x + z.w) * W), zy1 = Math.round((z.y + z.h) * H);
-    return { ratio: b / Math.max(1e-6, a), chroma: cb / Math.max(1e-6, ca), sf: ncc(0, 0, W, H, 4), sz: ncc(zx0, zy0, zx1, zy1, 2) };
+    // (مراجعة 2026-12-08) الإضاءة تغيّر الصورة كلها، مو مكان واحد: شخص ملوّن وقف قدام عارضة بيضاء رفع «اللون» ×3 فانحسب إضاءة.
+    // نقسم الصورة 3×3 ونعدّ الأجزاء اللي تغيّر ضوءها أو لونها بنفس الاتجاه
+    const N = 3, pa = new Float64Array(9), pb = new Float64Array(9), qa = new Float64Array(9), qb = new Float64Array(9);
+    for(let y = 0; y < H; y += 3) for(let x = 0; x < W; x += 3){ const i = y * W + x, k = Math.min(2, (y * N / H) | 0) * N + Math.min(2, (x * N / W) | 0);
+      pa[k] += ref.g[i]; pb[k] += cur.g[i]; qa[k] += Math.abs(ref.ca[i]) + Math.abs(ref.cb[i]); qb[k] += Math.abs(cur.ca[i]) + Math.abs(cur.cb[i]); }
+    const R = b / Math.max(1e-6, a), Cr = cb / Math.max(1e-6, ca); let same = 0;
+    for(let k = 0; k < 9; k++){ const r = pb[k] / Math.max(1e-6, pa[k]), c = qb[k] / Math.max(1e-6, qa[k]);
+      if((R < 0.7 && r < 0.85) || (R > 1.43 && r > 1.18) || (Cr < 0.45 && c < 0.7) || (Cr > 2.2 && c > 1.5)) same++; }
+    return { ratio: R, chroma: Cr, sf: ncc(0, 0, W, H, 4), sz: ncc(zx0, zy0, zx1, zy1, 2), spread: same / 9 };
   }
-  function isLighting(L){ return !!L && (L.ratio < 0.7 || L.ratio > 1.43 || L.chroma < 0.45 || L.chroma > 2.2) && L.sf >= 0.5 && L.sz >= 0.45; }   // اللون يروح (الأشعة) أو يرجع (الصبح)
+  function isLighting(L){ return !!L && (L.ratio < 0.7 || L.ratio > 1.43 || L.chroma < 0.45 || L.chroma > 2.2) && L.sf >= 0.5 && L.sz >= 0.45 && (L.spread === undefined || L.spread >= 0.7); }   // اللون يروح (الأشعة) أو يرجع (الصبح)
   // العدسة المغطاة: الملمس صار متساوياً تقريباً في كل الخانات (ضجيج الحساس فقط) وأقل بوضوح من المرجع.
   // شيل قطعة يغيّر خانة أو اثنتين فيبقى التفاوت بين الخانات كبيراً
   function coverLike(base, cur){ if(!base || !base.cells || !cur || !cur.cells) return false;
