@@ -85,5 +85,10 @@ def ai_recover():
     assert not B.AUTO['on'], B.AUTO
     print('✓ الذكاء المحلي: يراقب بعد ما يجهز، يرجّع Ollama إذا طفى، ويقبل «أعد المحاولة» إذا وقف')
 
+def health():
+    h = B.health()
+    assert set(h) >= {'cams', 'ok', 'down', 'drops', 'up_h', 'disk_gb', 'ai'} and h['cams'] == 0 and h['disk_gb'] is not None, h
+    print('✓ صحة النظام للتقرير اليومي')
+
 if __name__ == '__main__':
-    archive(); safe_json(); ai_recover(); print('كل فحوص صيانة الجسر نجحت')
+    archive(); safe_json(); ai_recover(); health(); print('كل فحوص صيانة الجسر نجحت')

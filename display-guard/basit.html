@@ -2184,8 +2184,17 @@ async function dailyReport(force){
   const txt = '📊 تقرير مِرصاد اليومي — ' + S.cfg.site + ' — ' + key + '\n\n' +
     '🔴 تنبيهات (ما رجعت): ' + inc.length + '\n🚨 سرقة مؤكدة: ' + theft + '\n🟢 شيل ورجع أو انباع (انسكر وحده): ' + back + '\n' +
     (lab.length ? '📉 نسبة الخطأ: ' + Math.round(100 * wrong / lab.length) + '% (' + wrong + ' من ' + lab.length + ' مصنّف)\n' : '📉 نسبة الخطأ: ما أكو تصنيفات اليوم\n') +
-    (open ? '⚠️ بعدها مفتوحة بدون قرار: ' + open + '\n' : '') + (top ? '\nأكثر الكاميرات تنبيهات:\n' + top : '');
+    (open ? '⚠️ بعدها مفتوحة بدون قرار: ' + open + '\n' : '') + (top ? '\nأكثر الكاميرات تنبيهات:\n' + top : '') + await healthLines();
   const ok = await tgSend(txt); if(ok && !force) LS.set('mirsad_report_day', key); return ok;
+}
+// (2026-12-08) صحة النظام بنفس التقرير: حتى صاحب المحل يعرف إذا شي وگف بالليل (كاميرا طافية، قرص يتعبّى، الذكاء المحلي طافي)
+async function healthLines(){
+  if(!onBridge()) return ''; let h; try{ h = await (await fetch('/health.json', { cache: 'no-store' })).json(); }catch(_){ return ''; }
+  const ai = { ready: 'جاهز ✓', pull: 'ينزل', install: 'يتنصب', start: 'يشتغل', wait: 'ينتظر (شوف زر 🧠)', no_ollama: 'مو منصّب' }[h.ai] || 'مو شغّال';
+  return '\n\n🩺 صحة النظام:\n• الكاميرات الشغّالة هسة: ' + h.ok + ' من ' + h.cams + (h.down && h.down.length ? ' (طافية: ' + h.down.join('، ') + ')' : '') +
+    '\n• انقطاعات البث من تشغيل البرنامج قبل ' + h.up_h + ' ساعة: ' + h.drops +
+    (h.disk_gb != null ? '\n• القرص: باقي ' + h.disk_gb + ' جيجا' + (h.disk_gb < 8 ? ' ⚠️ (الأيام القديمة تنمسح وحدها، السرقات المؤكدة تبقى)' : '') : '') +
+    '\n• الذكاء المحلي: ' + ai;
 }
 setInterval(() => dailyReport(false), 60000);
 function notifyAll(text, img, evId){

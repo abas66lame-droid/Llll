@@ -706,6 +706,14 @@ def load_line():
     if d['sys'] is None: return 'حمل الحاسبة: بعده ينقاس'
     return 'حمل المعالج %d%% (البث %d%% · برنامج مرصاد %d%% · المتصفح والذكاء والباقي %d%%)%s' % (d['sys'], round(d['ff']), round(d['bridge']), d['other'],
         '' if d['gpu'] is None else ' | كرت الشاشة %d%%، حرارته %d°، ذاكرته %d%%' % (d['gpu'], d['temp'], d['vram']))
+def health():
+    """(2026-12-08) صحة النظام للتقرير اليومي: كم كاميرا شغّالة، الفصلات من التشغيل، القرص، الذكاء المحلي. بلا أسماء ملفات ولا عناوين."""
+    cams = [c.status() for c in list(CAMS.values())]
+    try: free = round(shutil.disk_usage(HERE).free / 1e9, 1)
+    except OSError: free = None
+    return {'cams': len(cams), 'ok': sum(1 for st in cams if st.get('ok')), 'down': [st.get('name') or st.get('id') for st in cams if not st.get('ok')][:9],
+            'drops': sum(c.restarts for c in list(CAMS.values())), 'up_h': round((time.time() - T_START) / 3600, 1), 'disk_gb': free,
+            'ai': AUTO.get('state') or '', 'lag': LAG['n']}
 def diag_text():
     L = ['تشخيص مِرصاد — %s — شغّال من %d دقيقة' % (time.strftime('%Y-%m-%d %H:%M:%S'), (time.time() - T_START) / 60), '']
     for c in list(CAMS.values()):
@@ -2328,6 +2336,9 @@ class H(BaseHTTPRequestHandler):
             self.head(404, 'text/plain; charset=utf-8'); self.wfile.write('ضع mirsad.html بجانب الجسر'.encode()); return
         if path == 'vid/status':   # هل نموذج الفيديو المدرَّب جاهز على هذه الحاسبة؟
             ok = vid_load(); return self.jsend({'ok': ok, 'th': (VID['head'] or {}).get('th', 0.5) if ok else None, 'error': VID['err']})
+        if path == 'health.json':
+            if not self.local_host(): return self.plain(403)
+            return self.plain(200, health())
         if path == 'diag.txt':
             b = diag_text().encode('utf-8'); self.send_response(200); self.send_header('Content-Type', 'text/plain; charset=utf-8'); self.send_header('Content-Length', str(len(b))); self.send_header('Cache-Control', 'no-store'); self.end_headers()
             try: self.wfile.write(b)

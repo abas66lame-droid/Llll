@@ -107,6 +107,9 @@ async def main():
             urllib.request.urlopen(rq, timeout=5).read(); await asyncio.sleep(2.5)
             res['camera_copy_keeps_truth'] = q5t() not in (None, '', 'false')
             res['not_again'] = bool(await until(lambda: wall.evaluate("(async () => { QJ.clear(); await cases(); return !qList().some(c => c.id === 'q5'); })()"), 10))
+            # (2026-12-08) التقرير اليومي بيه صحة النظام: كم كاميرا شغّالة، الانقطاعات، القرص، الذكاء المحلي
+            hl = await fr(0).evaluate("healthLines()"); res['_health'] = hl
+            res['daily_report_health'] = 'الكاميرات الشغّالة هسة: 2 من 2' in hl and 'القرص: باقي' in hl and 'الذكاء المحلي' in hl
             res['no_js_errors'] = not errs; res['_errs'] = errs[:3]
             await b.close()
     finally:
