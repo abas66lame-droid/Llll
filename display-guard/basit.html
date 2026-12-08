@@ -1571,7 +1571,7 @@ function addSale(zid, qty, ref, source){
   const late = now() - 24 * 3600;
   const evs = S.events.filter(e => e.zone === zid && (e.kind === 'removal') && (e.status === 'pending' || (e.status === 'incident' && e.t_start >= late))).sort((a, b) => a.t_start - b.t_start);
   for(const e of evs.slice(0, qty)){ if(e.status === 'incident') e.note = ((e.note || '') + ' بيع متأخر بعد التنبيه').trim(); e.status = 'sold'; e.t_end = now(); e.sale = s.id; putEvent(e); s.remaining--; }
-  S.sales.unshift(s); DB.put('sales', s); refreshSoon();
+  S.sales.unshift(s); DB.put('sales', s); if(S.sales.length > 3000){ const o = S.sales.pop(); DB.del('sales', o.id); } refreshSoon();   // (مراجعة 2026-12-08) نفس سقف الأحداث: ما تكبر للأبد
 }
 function startCleaning(zid, minutes){
   const end = now() + (+minutes || cleanMin()) * 60;
