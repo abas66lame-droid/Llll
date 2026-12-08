@@ -1803,16 +1803,20 @@ async function tgClip(e){
 }
 // (مراجعة 2026-12-08) الإنترنت مگطوع لحظة الرسالة (وهذا غالباً نفس وقت انقطاع الكاميرات أو الراوتر) كانت الرسالة تضيع للأبد.
 // هسة تنحفظ بصندوق صغير لهالكاميرا بس (مو بالتخزين المشترك، حتى ما تنعاد من كل الكاميرات) وتنرسل أول ما يرجع النت، ويّاها وقتها الأصلي.
-const TGQ = { key: () => 'tgq_' + (CAM_ID || 'web'), max: 30, ttl: 12 * 3600,
-  all(){ try{ const a = JSON.parse(localStorage.getItem(this.key()) || '[]'); return Array.isArray(a) ? a : []; }catch(e){ return []; } },
-  save(a){ for(let k = a.length; k >= 0; k--){ try{ localStorage.setItem(this.key(), JSON.stringify(a.slice(-k))); return; }catch(e){ a.forEach(x => { x.img = ''; }); } } },
-  add(text, img, evId){ const a = this.all().filter(x => now() - x.t < this.ttl); a.push({ text, img: img || '', evId: evId || '', t: now() });
-    a.slice(0, -5).forEach(x => { x.img = ''; }); this.save(a.slice(-this.max)); },
+const TGQ = { key: () => 'tgq_' + (CAM_ID || 'web'), max: 30, ttl: 12 * 3600, q: null,
+  // (مراجعة 2026-12-08) الطابور الأصلي بالذاكرة (كاميرا وحدة = صفحة وحدة)، والتخزين نسخة احتياطية بس: رسالة توصل وهو يرسل القديمة
+  // ما تنمسح، وإذا التخزين امتلى الرسالة تبقى بالذاكرة (وتنحفظ بلا صورة إذا الصورة هي اللي ما تنحفظ)
+  all(){ if(!this.q){ try{ const a = JSON.parse(localStorage.getItem(this.key()) || '[]'); this.q = Array.isArray(a) ? a : []; }catch(e){ this.q = []; } }
+    const t = now(); this.q = this.q.filter(x => t - x.t < this.ttl); return this.q; },
+  save(){ const a = this.q || []; for(let k = a.length; k >= 1; k--){ try{ localStorage.setItem(this.key(), JSON.stringify(k === a.length ? a : a.slice(-k).map(x => Object.assign({}, x, { img: '' })))); return; }catch(e){} }
+    try{ localStorage.removeItem(this.key()); }catch(e){} },
+  add(text, img, evId){ const a = this.all(); a.push({ id: rid(), text, img: img || '', evId: evId || '', t: now() });
+    a.slice(0, -3).forEach(x => { x.img = ''; }); if(a.length > this.max) a.splice(0, a.length - this.max); this.save(); },
   busy: false,
-  async flush(){ if(this.busy || !S.cfg.tgToken || !S.cfg.tgChat) return; let a = this.all().filter(x => now() - x.t < this.ttl); if(!a.length) return; this.busy = true;
-    try{ while(a.length){ const x = a[0], hm = new Date(x.t * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  async flush(){ if(this.busy || !S.cfg.tgToken || !S.cfg.tgChat || !this.all().length) return; this.busy = true;
+    try{ for(let x; (x = this.all()[0]);){ const hm = new Date(x.t * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
         if(!await tgSend('⏰ (متأخرة، صارت الساعة ' + hm + ' وما وصلت لأن الإنترنت كان مگطوع)\n' + x.text, x.img, x.evId, true)) break;
-        a.shift(); this.save(a); } }
+        this.q = this.all().filter(y => y !== x); this.save(); } }
     finally{ this.busy = false; } } };
 setInterval(() => TGQ.flush(), window.TGQ_EVERY || 60000);
 async function tgSend(text, dataUrl, evId, retry){

@@ -6,12 +6,13 @@ from playwright.async_api import async_playwright
 HTML = 'file://' + os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'haris.html'))
 
 async def main():
-    sent, ups, down = [], [], [False]
+    sent, ups, down, slow = [], [], [False], [0]
     async with async_playwright() as p:
         b = await (p.chromium.launch(executable_path=os.environ['CHROME']) if os.environ.get('CHROME') else p.chromium.launch())
         pg = await b.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
         async def tg(route):
             if down[0]: return await route.abort('internetdisconnected')
+            if slow[0]: await asyncio.sleep(slow[0])
             m = route.request.url.rsplit('/', 1)[1]; body = route.request.post_data or ''
             sent.append((m, body))
             res = {'ok': True, 'result': ups[:] if m == 'getUpdates' else True}
@@ -42,7 +43,19 @@ async def main():
         res['outbox'] = [r1, r2, q1, len(late), q2]
         res['outbox_ok'] = (q1 == ['📵 رسالة وقت الانقطاع', 'رسالة ثانية بعدها'] and len(late) == 2 and q2 == 0
           and all('متأخرة' in x for x in late) and late[0].find('وقت الانقطاع') > 0 and 'بعدها' in late[1])
+        # رسالة جديدة توصل وهو يرسل القديمة (النت رجع، والكاميرات ترجع بنفس اللحظة) + التخزين ممتلي: ولا وحدة تضيع
+        down[0] = True
+        for i in range(3): await pg.evaluate("t => tgSend(t)", 'قديمة %d' % i)
+        await pg.evaluate("() => { Storage.prototype.setItem = function(){ throw new DOMException('full', 'QuotaExceededError'); }; }")
+        down[0] = False; slow[0] = 0.8; n1 = len(sent)
+        fl = asyncio.ensure_future(pg.evaluate("TGQ.flush()")); await pg.wait_for_timeout(300)
+        await pg.evaluate("tgSend('✅ جديدة وقت الإرسال')"); await fl; slow[0] = 0
+        await pg.evaluate("TGQ.flush()"); await pg.wait_for_timeout(500)
+        got = [bd for m, bd in sent[n1:] if m == 'sendMessage']
+        res['race'] = [any('قديمة %d' % i in x for x in got) for i in range(3)] + [any('جديدة وقت الإرسال' in x for x in got), await pg.evaluate("TGQ.all().length")]
+        res['race_ok'] = res['race'] == [True, True, True, True, 0]
+        if not res['race_ok']: res['_dbg'] = await pg.evaluate("(async () => { try{ return [await tgSend('x', '', '', true), TGQ.busy, JSON.stringify(TGQ.all().map(x => x.text))]; }catch(e){ return String(e); } })()")
         await b.close()
-    ok = res['outbox_ok'] and res['buttons'] and res['a1'][1:] == ['resolved', 'theft', 'تليكرام: المدير', 'removal'] and res['a2'][1] == 'incident' and res['edited'] and res['report'] and not errs
+    ok = res['race_ok'] and res['outbox_ok'] and res['buttons'] and res['a1'][1:] == ['resolved', 'theft', 'تليكرام: المدير', 'removal'] and res['a2'][1] == 'incident' and res['edited'] and res['report'] and not errs
     print('PASS' if ok else 'FAIL', 'telegram buttons', res, errs); sys.exit(0 if ok else 1)
 asyncio.run(main())
