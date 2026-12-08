@@ -13,14 +13,28 @@ def archive():
     old, mid, new = day(100), day(30), day(5)
     for d in (old, mid, new, 'vid'): os.makedirs(os.path.join(root, d))
     def case(d, cid, truth):
-        json.dump({'id': cid, 'truth': truth}, open(os.path.join(root, d, 'case_%s.json' % cid), 'w'))
+        json.dump({'id': cid, 'truth': truth, 'cam': 'c1'}, open(os.path.join(root, d, 'case_%s.json' % cid), 'w'))
         open(os.path.join(root, d, 'clip_%s.mp4' % cid), 'wb').write(b'x')
     case(old, 'a1', 'removal'); case(old, 'a12', None); case(old, 'a2', 'false'); case(new, 'b', None); case(mid, 'm', None)
     real = B.shutil.disk_usage
     try:
         B.shutil.disk_usage = lambda p: type('u', (), {'free': 50e9})()
         B.CASEF[os.path.join(root, old, 'case_a12.json')] = {}
+        B.GONE['d'] = None
         g = B.archive_prune(now); assert g == [old], g
+        assert set(B.gone_ids()) == {'a1', 'a12', 'a2'} and B.gone_ids()['a12'] == [old, 'c1'], B.gone_ids()
+        assert os.path.exists(os.path.join(root, 'gone.json'))
+        # الكاميرا تعيد إرسال حالة مفتوحة انمسحت: الجسر يقول «انمسحت» وما يكتبها بمجلد اليوم
+        import urllib.request
+        srv = B.Srv(('127.0.0.1', 0), B.H); port = srv.server_address[1]; threading.Thread(target=srv.serve_forever, daemon=True).start()
+        op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        r = json.loads(op.open(urllib.request.Request('http://127.0.0.1:%d/backup?name=case_a12.json' % port, data=b'{"id":"a12","cam":"c1"}', method='POST'), timeout=5).read())
+        assert r == {'ok': True, 'gone': True}, r
+        assert not os.path.exists(os.path.join(root, time.strftime('%Y-%m-%d'), 'case_a12.json'))
+        B.IDX['ready'] = True
+        hv = json.loads(op.open('http://127.0.0.1:%d/cases/have?cam=c1' % port, timeout=5).read())['have']
+        assert hv.get('a12') == '*' and hv.get('a1') == '*', hv
+        srv.shutdown()
         assert not os.path.exists(os.path.join(root, old))
         k = os.path.join(root, 'مؤكدة', old)
         assert sorted(os.listdir(k)) == ['case_a1.json', 'clip_a1.mp4'], os.listdir(k)   # a12 (بلا حكم) ما ينسحب وياها

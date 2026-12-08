@@ -1384,6 +1384,14 @@ def _cases_refresh(days=31, old_every=300, pause=0.03):
     with CASES_LOCK:
         for f in [f for f in CASEF if os.path.dirname(f) not in keep]: del CASEF[f]
     IDX['ready'] = True
+GONE = {'d': None}
+def gone_ids():
+    """(مراجعة 2026-12-08) حالات انمسحت من «نسخة مرصاد» (أو انتقلت لـ«مؤكدة»): {id: [اليوم, الكاميرا]}. الكاميرات تعيد إرسال كل حالة مفتوحة
+    ما تلگاها عند الجسر، فبدون هالقائمة الحالة القديمة المنمسحة كانت ترجع تنكتب بمجلد اليوم (وتاخذ القرص) وتنمسح وترجع."""
+    if GONE['d'] is None:
+        d = json_read(os.path.join(HERE, 'نسخة مرصاد', 'gone.json'), {})
+        GONE['d'] = d if isinstance(d, dict) else {}
+    return GONE['d']
 def archive_prune(now=None):
     """(مراجعة 2026-12-08) «نسخة مرصاد» ما كانت تنمسح أبد: كل حالة بصورها + مقطعها (~1 ميگا)، 9 كاميرات بوضع الاختبار = 10-30 گيگا بالشهر،
     والقرص يتعبّى وكلشي يوگف بصمت. هسة: الأيام الأقدم من keep_days (افتراضياً 90) تنمسح، وإذا القرص باقي بيه أقل من 5 گيگا تنمسح
@@ -1407,6 +1415,7 @@ def archive_prune(now=None):
                 except Exception:
                     try: r = json.load(open(os.path.join(d, fn), encoding='utf-8'))
                     except Exception: continue
+                gone_ids()[fn[5:-5]] = [day, str(r.get('cam') or '')]
                 if r.get('truth') and r.get('truth') != 'false':
                     dst = os.path.join(root, 'مؤكدة', day); os.makedirs(dst, exist_ok=True); cid = fn[5:-5]
                     for g in os.listdir(d):
@@ -1419,6 +1428,11 @@ def archive_prune(now=None):
             for f in [f for f in CASEF if os.path.dirname(f) in dead]: del CASEF[f]
         for k in [k for k, f in CLIPF.items() if os.path.dirname(f) in dead]: CLIPF.pop(k, None)
         for k in [k for k in SCAN_T if k in dead]: SCAN_T.pop(k, None)
+        g = gone_ids()
+        if len(g) > 60000:
+            for k in sorted(g, key=lambda k: g[k][0])[:len(g) - 60000]: del g[k]
+        try: json_write(os.path.join(root, 'gone.json'), g)
+        except OSError: pass
         cam_log('[أرشيف] انمسحت أيام قديمة من «نسخة مرصاد»: %s (السرقات المؤكدة انحفظت بمجلد «مؤكدة»)' % ', '.join(gone))
     return gone
 def cases_loop():
@@ -2054,6 +2068,8 @@ class H(BaseHTTPRequestHandler):
             if n > 60 * 1024 * 1024: self.rfile.read(n); return self.jsend({'ok': False})
             body = self.rfile.read(n); name = (urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('name') or [''])[0]
             if not re.fullmatch(r'[\w-]{1,80}\.(json|webm|mp4)', name): return self.jsend({'ok': False})
+            gm = re.match(r'(case|clip)_([\w-]+)\.', name)
+            if gm and gm.group(2) in gone_ids(): return self.jsend({'ok': True, 'gone': True})   # انمسحت بالتنظيف: ما ترجع
             day = time.strftime('%Y-%m-%d'); d = os.path.join(HERE, 'نسخة مرصاد', day)
             if name.startswith('case_') and name.endswith('.json'):   # حالة انفتحت بيوم سابق تنحدّث بمكانها (ما تتكرر بمجلدين)
                 old = [r['_fp'] for r in cases_scan() if r['id'] == name[5:-5] and os.path.isfile(r['_fp'])]
@@ -2369,7 +2385,8 @@ class H(BaseHTTPRequestHandler):
             self.send_response(200); self.send_header('Content-Type', 'application/json; charset=utf-8'); self.send_header('Content-Length', str(len(body)))
             self.send_header('Content-Disposition', 'attachment; filename="mirsad-tashih-%s.json"' % time.strftime('%Y-%m-%d-%H%M')); self.send_header('Cache-Control', 'no-store'); self.end_headers(); self.wfile.write(body); return
         if path == 'cases/have':   # شنو محفوظ من حالات هذي الكاميرا: الإطار يعيد إرسال اللي ما وصل
-            cam = (qs.get('cam') or [''])[0]; return self.jsend({'ready': IDX['ready'], 'have': {r['id']: r.get('sig') or '' for r in cases_scan() if (r.get('cam') or '') == cam}})
+            cam = (qs.get('cam') or [''])[0]; have = {k: '*' for k, v in list(gone_ids().items()) if v[1] == cam}   # '*' = انمسحت، لا تعيدها
+            have.update({r['id']: r.get('sig') or '' for r in cases_scan() if (r.get('cam') or '') == cam}); return self.jsend({'ready': IDX['ready'], 'have': have})
         if path.startswith('clip/'):
             cid = path[5:].rsplit('.', 1)[0]; f = clip_path(cid) if CLIP_ID.fullmatch(cid) else None
             if not f: return self.plain(404)

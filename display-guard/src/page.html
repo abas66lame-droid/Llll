@@ -1127,7 +1127,7 @@ async function localResync(){
   const lim = now() - 86400; let n = 0;
   for(const e of S.events){
     if(e.demo || !(e.status === 'pending' || e.status === 'incident' || e.t_start >= lim)) continue;
-    if(LOCAL_OK[e.id] === syncSig(e) || now() - (LOCAL_T[e.id] || 0) < 30) continue;
+    if(LOCAL_OK[e.id] === syncSig(e) || LOCAL_OK[e.id] === '*' || now() - (LOCAL_T[e.id] || 0) < 30) continue;   // '*' = الجسر مسحها بتنظيف الأرشيف
     LOCAL[e.id] = ''; localBackup(e); if(++n >= 2) break;
   }
 }
