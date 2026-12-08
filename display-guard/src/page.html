@@ -260,12 +260,13 @@ const MOVE_SIM_HAND = 0.6;
 const NUDGE_SIM = 0.6; // إزاحة صغيرة: نفس القطعة قريبة من مكانها
 let DBG_CUR = null; // أرقام القرار تُحفظ مع الحدث لتحليل الأخطاء الميدانية // أخفّ عندما تتبّعت اليد الأخذ ثم الوضع (الدليل من الترتيب لا من البصمة وحدها)
 const fmtGrace = () => { const s = Math.round(grace() * 60); return s < 60 ? s + ' ثانية' : Math.round(s / 60) + ' دقيقة'; };
-function isNight(){
-  if(!S.cfg.night || isTest()) return false;
+// برّا الدوام حسب ساعات المحل (بغض النظر عن إنذار الليل ووضع الاختبار)
+function afterHours(){
   const d = new Date(), cur = d.getHours() * 60 + d.getMinutes(), m = s => { const [h, mm] = String(s || '0:0').split(':'); return (+h) * 60 + (+mm); };
   const o = m(S.cfg.open), c = m(S.cfg.close); if(o === c) return false;
   return !(o < c ? (cur >= o && cur < c) : (cur >= o || cur < c));
 }
+function isNight(){ return !!S.cfg.night && !isTest() && afterHours(); }
 
 /* =================== طبقة الذكاء الاصطناعي المحلية (MediaPipe) ===================
    نفس المكتبة والنماذج المستخدمة في ملف «تتبّع بعيني». تعمل داخل المتصفح بدون توكنات.
@@ -494,7 +495,20 @@ function setHold(on, live){ on = !!on; HOLD.t = now(); try{ if(S.bridgeHold) S.b
     q.forEach(e => { if(e.status === 'incident' && S.events.includes(e)) alertEv(e); });
     S.events.forEach(e => { if(e.alerted && !e.tgClip && CLIP.urls[e.id] && now() - e.t_start < 3600) tgClip(e); }); }, 1500); }
 setInterval(() => { if(HOLD.on && now() - HOLD.t > 15) setHold(false); }, 3000);
+// (مراجعة المحرك 2026-12-08) ساعة الحاسبة رجعت لورا (تصحيح الوقت، أو كانت متقدمة سنة): كل المواعيد صارت «بالمستقبل» فالتحليل يوگف
+// بقدر الرجعة والجدار يبقى أخضر. نقيسها بساعة ما ترجع (performance) ونزيح المواعيد بنفس المقدار. القفز لگدام (نوم الحاسبة) نتركه
+const CLK = { w: 0, m: 0 };
+function clockBack(){
+  const w = now(), m = performance.now() / 1000, d = CLK.m ? (w - CLK.w) - (m - CLK.m) : 0; CLK.w = w; CLK.m = m;
+  if(d > -5) return;
+  ['lastTick', 'poseAt', 'handAt', 'activeAt', 'touchAt', 'liveSince'].forEach(k => { if(S[k]) S[k] += d; });
+  if(HOLD.t) HOLD.t += d; if(HOLD.until) HOLD.until += d;
+  if(ENG.blindSince) ENG.blindSince += d;
+  for(const e of S.events) if(e.status === 'pending'){ if(e.deadline) e.deadline += d; if(e.busyAt) e.busyAt += d; }
+  console.warn('ساعة الحاسبة رجعت', Math.round(-d), 'ث');
+}
 function loop(){
+  clockBack();
   if(HOLD.on) return;
   if(now() >= HOLD.until) ENG.deadlines();
   VID.tick();
@@ -569,6 +583,7 @@ const ENG = {
     for(const z of S.zones){
       const r = DET.compareZone(B, F, z, [0, 0], { fine: fineDet(z) });
       if(r.changed > 0.5) continue; // تغيّر شامل للعارضة بعد الحركة: لا نستطيع الحكم بثقة
+      if(r.changed > 0.25 && this.litZone(F, z)) continue; // تغيّرت إضاءة المحل مع الحركة: مو شيل
       const opened = S.events.filter(e => e.zone === z.id && e.kind !== 'conceal' && (e.status === 'pending' || e.status === 'incident'));
       for(const cd of mergeCands(mergeNear(r.regions, 0.04).map(reg => this.cand(z, reg, F, [0, 0], now() - 60)), reg => this.cand(z, reg, F, [0, 0], now() - 60))){
         const reg = cd.reg; if((ppl || []).some(b => ix(grow(b, 0.08), grow(reg, 0.1)))) continue;
@@ -582,6 +597,11 @@ const ENG = {
     n = S.events.slice(0, S.events.length - before).filter(e => e.kind === 'removal' || e.kind === 'night').length;
     this.rebaseAll(F, c, ppl);
     return n;
+  },
+  // إضاءة المحل تغيّرت؟ الصورة كلها (نسبة الضوء أو اللون) + حواف العارضة بمكانها. محسوبة مرة لكل قراءة ومرجع
+  litZone(F, z){
+    if(this._litF !== F || this._litB !== this.base){ this._litF = F; this._litB = this.base; const L = DET.lightChange(this.base, F, { x: 0, y: 0, w: 1, h: 1 }); this._litL = DET.isLighting(L) ? L : null; }
+    if(!this._litL) return null; const Lz = DET.lightChange(this.base, F, z); return Lz.sz >= 0.45 ? Lz : null;
   },
   process(c, pplFn){
     // كشف الأشخاص والأيادي (MediaPipe) مكلف: لا نشغّله إلا عند الحاجة (حركة، أو تغيّر، أو شخص كان موجوداً) ومرة واحدة لكل قراءة
@@ -603,7 +623,7 @@ const ENG = {
     if(hl.mu < 12 || hl.tex < 0.3 * hb.tex || DET.coverLike(hb, hl)){
       const t = now(); if(!this.blindSince) this.blindSince = t;
       S.camState = 'blind'; S.zones.forEach(z => S.diag[z.id] = { state: 'blind' });
-      if(!this.blindEv && !(night && hl.mu < 12) && t - this.blindSince >= blindSec()) this.blindEv = this.newTamper('cover', c);
+      if(!this.blindEv && !(hl.mu < 12 && (night || afterHours())) && t - this.blindSince >= blindSec()) this.blindEv = this.newTamper('cover', c);
       this.settle = Math.max(this.settle, 2); this.prev = F; return;
     }
     if(this.blindSince){
@@ -668,6 +688,18 @@ const ENG = {
       let r = DET.compareZone(this.base, F, z, sh, { fine: fineDet(z) });
       if(!crowd && this.pre.length) r = this.rollback(z, r, F, c, sh) || r;
       S.diag[z.id] = { state: crowd ? 'person' : 'ok', changed: r.changed, r };
+      // (مراجعة المحرك 2026-12-08) تغيّرت إضاءة المحل (انطفت/اشتغلت الأضوية، الرؤية الليلية تشتغل أو تنطفي) بالليل أو بالنهار: الصورة كلها
+      // أظلم/أضوى أو راح/رجع لونها والحواف بمكانها. كان ينفحص بس بالليل وبس إذا ماكو مناطق شيل، فالصبح (أبيض وأسود → ألوان) وضوء الأشعة
+      // الخافت بالزوايا كانوا يفتحون شيل على العارضة كلها كل يوم. قراءتين متتاليتين ثم معلومة + مرجع جديد للعارضة. العارضة اللي انفرغت
+      // ما تتغيّر حوافها بمكانها (sz) فتبقى إنذار
+      if(!crowd && r.changed > 0.25 && this.litZone(F, z)){
+        zs.lit = (zs.lit || 0) + 1; if(zs.lit < 2){ S.diag[z.id] = { state: 'confirm', changed: r.changed, r }; continue; }
+        if(now() - (this.litInfoAt || 0) > 60){ this.litInfoAt = now(); const L = this.litZone(F, z);
+          DBG_CUR = { type: 'light', r: +L.ratio.toFixed(2), c: +L.chroma.toFixed(2), sf: +L.sf.toFixed(2), sz: +L.sz.toFixed(2) };
+          this.newInfo(z, { x: z.x, y: z.y, w: z.w, h: z.h }, 'major', c, 'تغيّرت إضاءة المحل (انطفت أو اشتغلت الأضوية أو الرؤية الليلية)'); DBG_CUR = null; }
+        zs.lit = 0; zs.big = 0; this.rebase(z, F, c); continue;
+      }
+      zs.lit = 0;
       if(crowd && r.changed > 0.5){ zs.crowdPrev = []; continue; }
       if(r.changed > 0.5){
         // تغيّر كبير في المنطقة (قطعة تملأ أغلب المربع، أو حجب): ننتظر 3 قراءات مستقرة ثم نعامله كالمعتاد
@@ -977,6 +1009,12 @@ const ENG = {
   },
   restored(e, c){ const t = e.ref && grayThumb(c, e.box); return !!t && t.length === e.ref.length && thumbDiff(e.ref, t) < 0.25; },
   returned(e, c, reg){
+    // (مراجعة المحرك 2026-12-08) إنذار قديم (نص ساعة؛ 40 ث بالاختبار) وقطعة مثلها رجعت لمكانها = غالباً تعبئة، مو نفس القطعة: ما نسكّر
+    // السرقة وحدنا (كانت تنسكر «رجعت» وتضيع من تقرير اليوم). نكتب ملاحظة والحكم إلك
+    if(e.status === 'incident' && now() - (e.deadline || e.t_start) > (isTest() ? 40 : 1800)){
+      if(!/تعبئة/.test(e.note || '')){ e.img_r = this.shot(c, e.box, '#38a169'); e.note = ((e.note || '') + ' رجعت قطعة مشابهة لمكانها بعد مدة طويلة (تعبئة؟) — الإنذار يبقى لك تحكم عليه.').trim(); putEvent(e); }
+      return;
+    }
     // (تجربة ميدانية) 4 قطع في حالة واحدة طويلة، رجعت قطعة واحدة فأُغلقت كلها: الحالة تُغلق فقط حين يغطي الراجع أغلب مكانها
     if(reg && e.box){ const ix = Math.max(0, Math.min(reg.x + reg.w, e.box.x + e.box.w) - Math.max(reg.x, e.box.x)), iy = Math.max(0, Math.min(reg.y + reg.h, e.box.y + e.box.h) - Math.max(reg.y, e.box.y));
       e.retFrac = Math.min(1, (e.retFrac || 0) + ix * iy / Math.max(1e-9, e.box.w * e.box.h));
@@ -1546,12 +1584,19 @@ function occl(bcv, acv, r){
   return { bg: +toBg.toFixed(1), prev: +toBefore.toFixed(1) };
 }
 // أماكن «مو منتج» (مروحة، إعلان يتحرك…): تغيّر داخلها ما يفتح حالة. تُعلَّم من «✗ خطأ ← مو منتج» مرتين بنفس المكان
-const ignRects = z => (z && z.ign ? z.ign.filter(g => g.n >= 2) : []);
-const ignoredAt = (zid, box) => { const z = zoneOf(zid); return !!(z && z.ign && box && z.ign.some(g => g.n >= 2 && DET.overlap(box, g) > 0.6)); };
+// (مراجعة المحرك 2026-12-08) مكان كبير (أكثر من ربع العارضة) ما يتعلَّم «مو منتج»: جواب على إنذار كبير (الصورة كلها) كان يعمي الكاميرا للأبد
+const ignOk = (z, g) => g.n >= 2 && g.w * g.h <= 0.25 * z.w * z.h + 1e-9;
+const ignRects = z => (z && z.ign ? z.ign.filter(g => ignOk(z, g)) : []);
+// الحالة تنهمل بس إذا أغلبها داخل المكان المعلَّم (مو العكس): قطعة مشالة مربعها يحتوي الشاشة الصغيرة تبقى إنذار
+const inShare = (b, g) => { const w = Math.min(b.x + b.w, g.x + g.w) - Math.max(b.x, g.x), h = Math.min(b.y + b.h, g.y + g.h) - Math.max(b.y, g.y); return w > 0 && h > 0 ? w * h / Math.max(1e-9, b.w * b.h) : 0; };
+const ignoredAt = (zid, box) => { const z = zoneOf(zid); return !!(z && z.ign && box && z.ign.some(g => ignOk(z, g) && inShare(box, g) > 0.6)); };
 function markNotProd(e){
   const z = S.zones.find(q => q.id === e.zone); if(!z || !e.box) return;
+  if(e.box.w * e.box.h > 0.25 * z.w * z.h){ toast('المكان كبير (أغلب العارضة)، ما يتعلّمه «مو منتج» حتى ما تعمى الكاميرا. انحفظ جوابك ✗ بس', 6000); return; }
   z.ign = z.ign || []; let g = z.ign.find(q => DET.overlap(e.box, q) > 0.5);
-  if(g){ const x0 = Math.min(g.x, e.box.x), y0 = Math.min(g.y, e.box.y); g.w = Math.max(g.x + g.w, e.box.x + e.box.w) - x0; g.h = Math.max(g.y + g.h, e.box.y + e.box.h) - y0; g.x = x0; g.y = y0; g.n++; }
+  const big = g && (Math.max(g.x + g.w, e.box.x + e.box.w) - Math.min(g.x, e.box.x)) * (Math.max(g.y + g.h, e.box.y + e.box.h) - Math.min(g.y, e.box.y)) > 1.5 * (g.a0 || g.w * g.h);
+  if(g && big){ g.n++; }   // ما يكبر أكثر من مرة ونص من أول مربع
+  else if(g){ g.a0 = g.a0 || g.w * g.h; const x0 = Math.min(g.x, e.box.x), y0 = Math.min(g.y, e.box.y); g.w = Math.max(g.x + g.w, e.box.x + e.box.w) - x0; g.h = Math.max(g.y + g.h, e.box.y + e.box.h) - y0; g.x = x0; g.y = y0; g.n++; }
   else{ g = Object.assign({ n: 1 }, e.box); z.ign.push(g); if(z.ign.length > 12) z.ign.shift(); }
   saveZones();
   toast(g.n >= 2 ? 'تعلّم مِرصاد: هذا المكان بـ«' + z.name + '» مو منتج، راح يتجاهل حركته' : 'انحفظ. إذا تكرر بنفس المكان، النظام يتجاهله', 6000);

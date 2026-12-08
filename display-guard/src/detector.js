@@ -110,7 +110,7 @@ const DET = (() => {
     const zx0 = Math.round(z.x * W), zy0 = Math.round(z.y * H), zx1 = Math.round((z.x + z.w) * W), zy1 = Math.round((z.y + z.h) * H);
     return { ratio: b / Math.max(1e-6, a), chroma: cb / Math.max(1e-6, ca), sf: ncc(0, 0, W, H, 4), sz: ncc(zx0, zy0, zx1, zy1, 2) };
   }
-  function isLighting(L){ return !!L && (L.ratio < 0.7 || L.ratio > 1.43 || L.chroma < 0.45) && L.sf >= 0.5 && L.sz >= 0.45; }
+  function isLighting(L){ return !!L && (L.ratio < 0.7 || L.ratio > 1.43 || L.chroma < 0.45 || L.chroma > 2.2) && L.sf >= 0.5 && L.sz >= 0.45; }   // اللون يروح (الأشعة) أو يرجع (الصبح)
   // العدسة المغطاة: الملمس صار متساوياً تقريباً في كل الخانات (ضجيج الحساس فقط) وأقل بوضوح من المرجع.
   // شيل قطعة يغيّر خانة أو اثنتين فيبقى التفاوت بين الخانات كبيراً
   function coverLike(base, cur){ if(!base || !base.cells || !cur || !cur.cells) return false;

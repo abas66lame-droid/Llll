@@ -492,6 +492,14 @@ def review8():
     seq += [f(nored, hover[k % 4], R) for k in range(84)]
     seq += [f(nored, (240, 330), R)] * 2 + [f(shelf, (240, 330), None)] * 2 + [f(shelf, (240, 470), None)] * 2 + [f(shelf) for _ in range(170)]
     write_y4m('comeback.y4m', seq)
+    # restock (مراجعة المحرك 2026-12-08): العلبة الحمراء تنشال وتصير إنذار، وبعد مدة طويلة الموظف يحط علبة مثلها بنفس المكان (تعبئة)
+    #   — يُفترض: إنذار السرقة يبقى (كان ينسكر «رجعت» ويضيع من تقرير اليوم)
+    seq = [f(shelf) for _ in range(24)]
+    for pt, col, sc in path: seq += [f(sc, pt, col)] * 2
+    seq += [f(nored) for _ in range(240)]
+    for pt, col, sc in [((240, 520), R, nored), ((240, 420), R, nored), ((240, 330), R, nored), ((240, 330), None, shelf), ((240, 470), None, shelf)]: seq += [f(sc, pt, col)] * 2
+    seq += [f(shelf) for _ in range(300)]
+    write_y4m('restock.y4m', seq)
     # adscreen: شاشة إعلان صغيرة داخل العارضة تتغيّر كل لحظة، والمستخدم علّمها «مو منتج» مرتين؛ يد تاخذ العلبة الحمراء
     #   — يُفترض: شيل وتنبيه (الشاشة كانت تخلي العارضة كلها «تتحرك» فما تنفحص أبداً)
     rng = np.random.default_rng(89)
@@ -540,6 +548,18 @@ def daynight():
     # ضابط عكسي: العارضة كلها تنفرغ بالليل (نفس الإضاءة) — يُفترض تنبيه فوري، مو «إضاءة»
     write_y4m('nightempty.y4m', [day(items) for _ in range(24)] + [day([]) for _ in range(170)])
     write_y4m('irempty.y4m', [ir(items) for _ in range(24)] + [ir([]) for _ in range(170)])
+    # (مراجعة المحرك 2026-12-08) الصبح الأشعة تنطفي والألوان ترجع بلا ظلام بالنص (أو الظلام يفوت بين قراءتين): أبيض وأسود → ألوان
+    # كان يطلع شيل على الصورة كلها لأن «الإضاءة» تنفحص بس بالليل وبس إذا ماكو مناطق شيل/إضافة. يُفترض: لا شيل ولا عبث
+    write_y4m('lightson2.y4m', [ir(items) for _ in range(24)] + [day(items, 0.8)] + [day(items) for _ in range(170)])
+    # ضوء الأشعة الحقيقي يخفت بقوة بالزوايا: المربعات الصغيرة تطلع بيها مناطق «شيل» وتغيّرها أقل من النص. يُفترض: لا شيل ولا عبث
+    glow2 = 0.3 + 1.0 * np.exp(-(((xx - SW / 2) / 190) ** 2 + ((yy - SH / 2) / 150) ** 2))
+    def irv(it):
+        g = np.asarray(hand_scene(it).convert('L')).astype(np.float32)
+        g = np.clip(((g - 128) * 0.65 + 118) * glow2 + rng.normal(0, 7, g.shape), 0, 255).astype(np.uint8)
+        return Image.fromarray(np.stack([g, g, g], 2))
+    write_y4m('lightsoffv.y4m', [day(items) for _ in range(24)] + off + [irv(items) for _ in range(170)])
+    # الأضوية تنطفي والكاميرا تبقى ظلام 20 ث قبل ما تشتغل الأشعة (أو بلا أشعة): بوضع الاختبار وإنذار الليل مطفي كان يطلع «عبث: العدسة مغطاة» كل سكرة
+    write_y4m('lightsdark.y4m', [day(items) for _ in range(24)] + off + [day(items, 0.04) for _ in range(90)] + [irv(items) for _ in range(110)])
 
 
 if __name__ == '__main__':

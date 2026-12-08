@@ -48,6 +48,7 @@ MOCK_HAND = r"""(()=>{MP.state='ready';MP.obj={detect:()=>({detections:[]})};
   if(n<4)return {landmarks:[]};const cx=sx/n/W,cy=sy/n/H;return {landmarks:[[[-.05,-.05],[.05,-.05],[.05,.05],[-.05,.05],[0,0]].map(([a,b])=>({x:cx+a,y:cy+b}))]};}};})();"""
 
 # لا حالة نقص مفتوحة أو منبَّه عليها (النقل أو التدوير ليس شيلاً)
+Z4 = [{'id': 'q%d' % i, 'name': 'ربع %d' % i, 'section': '', 'x': 0.04 + 0.48 * (i % 2), 'y': 0.1 + 0.44 * (i // 2), 'w': 0.28, 'h': 0.36} for i in range(4)]
 NIGHT = {'test': False, 'night': True, 'open': '00:00', 'close': '00:01'}
 NO_ALARM = lambda ev: not [1 for _, k, st in ev if k in ('removal', 'night') and st in ('pending', 'incident')]
 
@@ -77,7 +78,7 @@ SCENARIOS = {
     'reach': ('reach.y4m', [GUM, MOUSE], 32, lambda ev: {z for z, k, _ in ev if k == 'removal'} == {'العلكة'}, None),
     'bumpsteal': ('bumpsteal.y4m', [GUM, MOUSE], 32, lambda ev: {z for z, k, _ in ev if k == 'removal'} == {'العلكة'}, None),
     # العبث بالكاميرا: تغطية العدسة مع أخذ قطعة تحتها، أو توجيهها لمكان آخر
-    'cover': ('cover.y4m', [GUM, MOUSE], 44, lambda ev: any(k == 'tamper' for _, k, _ in ev) and {z for z, k, _ in ev if k == 'removal'} == {'العلكة'}, None, {'mp': False}),
+    'cover': ('cover.y4m', [GUM, MOUSE], 44, lambda ev: any(k == 'tamper' for _, k, _ in ev) and {z for z, k, _ in ev if k == 'removal'} == {'العلكة'}, None, {'mp': False, 'open': '00:00', 'close': '23:59'}),
     # نقل القطعة لرف تحته (نفس العارضة، أو من عارضة لأخرى) أو إدارة زاويتها: لا إنذار
     'move': ('move.y4m', [{'id': 'all', 'name': 'الستاند', 'section': '', 'x': .08, 'y': .2, 'w': .62, 'h': .65}], 32, NO_ALARM, None),
     'move2': ('move.y4m', [{'id': 'up', 'name': 'الرف العلوي', 'section': '', 'x': .1, 'y': .2, 'w': .45, 'h': .33}, {'id': 'dn', 'name': 'الرف السفلي', 'section': '', 'x': .1, 'y': .56, 'w': .55, 'h': .3}], 32, NO_ALARM, None),
@@ -149,10 +150,18 @@ SCENARIOS = {
     # لا تنبيه أبداً (CB = حالة نبّهت). شاشة إعلان تتحرك داخل العارضة ومعلَّمة «مو منتج»: العارضة تبقى تنفحص والشيل يطلع تنبيه
     'comeback': ('comeback.y4m', [ZALL], 45, lambda ev: [(k, s) for _, k, s in ev if k in ('removal', 'weak')] == [('removal', 'returned')] and not [1 for _, k, _ in ev if k == 'CB'], MOCK_HAND),
     'adscreen': ('adscreen.y4m', [dict(ZALL, ign=[{'x': .8, 'y': .17, 'w': .15, 'h': .2, 'n': 2}])], 32, lambda ev: [s for _, k, s in ev if k == 'removal'] == ['incident'], MOCK_HAND),
+    # (مراجعة المحرك 2026-12-08) «مو منتج» ما يعمي: مكان متعلَّم بحجم العارضة كلها (جواب على إنذار كبير) يُهمل، ومكان صغير داخل مربع
+    # العلبة (المربع يحتوي المكان، مو العكس) ما يبلع شيلها — كانوا يبلعون الشيل بصمت
+    # (مراجعة المحرك 2026-12-08) ساعة الحاسبة ترجع ساعة لورا (تصحيح الوقت) بعد 3 ث: التحليل كان يوگف ساعة كاملة والجدار أخضر
+    # (مراجعة المحرك 2026-12-08) علبة مثلها ترجع لمكان سرقة قديمة (40 ث بالاختبار، نص ساعة عادي): الإنذار يبقى
+    'restock': ('restock.y4m', [ZALL], 75, lambda ev: [s for _, k, s in ev if k == 'removal'] == ['incident'], MOCK_HAND),
+    'clockback': ('adscreen.y4m', [dict(ZALL, ign=[{'x': .8, 'y': .17, 'w': .15, 'h': .2, 'n': 2}])], 32, lambda ev: [s for _, k, s in ev if k == 'removal'] == ['incident'], MOCK_HAND + "setTimeout(()=>{const o=Date.now.bind(Date);Date.now=()=>o()-3600e3;},3000);"),
+    'adscreen_big': ('adscreen.y4m', [dict(ZALL, ign=[{'x': .8, 'y': .17, 'w': .15, 'h': .2, 'n': 2}, {'x': .05, 'y': .15, 'w': .9, 'h': .75, 'n': 2}])], 32, lambda ev: [s for _, k, s in ev if k == 'removal'] == ['incident'], MOCK_HAND),
+    'adscreen_inbox': ('adscreen.y4m', [dict(ZALL, ign=[{'x': .8, 'y': .17, 'w': .15, 'h': .2, 'n': 2}, {'x': .34, 'y': .48, 'w': .06, 'h': .1, 'n': 2}])], 32, lambda ev: [s for _, k, s in ev if k == 'removal'] == ['incident'], MOCK_HAND),
     # ذاكرة الأغلاط: الانعكاس الأول ينعلّم «✗ ظل أو ضوء» (تلقائياً بالاختبار)، الثاني بنفس الشكل = «غير مؤكد» مو تنبيه، والشيل الحقيقي بعده ينبّه
     'repeatfalse': ('repeatfalse.y4m', [ZALL], 85, lambda ev: [(k, s) for _, k, s in ev if k in ('removal', 'weak')] == [('removal', 'incident'), ('weak', 'info'), ('removal', 'resolved')] and len([1 for _, k, _ in ev if k == 'FM']) == 1,
                     "setInterval(() => { const e = S.events.find(e => ['removal', 'weak'].includes(e.kind) && !e.truth && !e.fmem); if(e && !window._taught){ window._taught = 1; teach(e.id, false, 'light'); } if(window._taught) ENG.pre.length = 0; }, 500);", {'ai': False, 'mp': False}),
-    'personbase': ('personbase.y4m', [ZALL], 50, lambda ev: any(k == 'tamper' for _, k, _ in ev) and not [1 for _, k, _ in ev if k in ('removal', 'night')], MOCK_PERSON),
+    'personbase': ('personbase.y4m', [ZALL], 50, lambda ev: any(k == 'tamper' for _, k, _ in ev) and not [1 for _, k, _ in ev if k in ('removal', 'night')], MOCK_PERSON, {'open': '00:00', 'close': '23:59'}),
     'swallow': ('swallow.y4m', [ZALL], 50, lambda ev: len([1 for _, k, s in ev if k == 'removal' and s == 'incident']) >= 2, MOCK_HAND),
     # الجلسة الميدانية 8: المقطع يجب أن يحتوي لحظة الأخذ (يبدأ قبل أول ظهور لليد) حتى لو بقيت اليد عند العارضة طويلاً
     # الجلسة الميدانية 9: يد أخذت القطعة (دليل اليد «أخذ») لكن النموذج الخاص القديم (HARIS_MODEL، مدرَّب على أمثلة الجلسة الأولى) خفّضه «غير مؤكد».
@@ -176,6 +185,15 @@ SCENARIOS = {
     'nightempty': ('nightempty.y4m', [ZALL], 40, lambda ev: [s for _, k, s in ev if k == 'night'][:1] == ['incident'], None, dict(NIGHT, ai=False)),
     'irempty': ('irempty.y4m', [ZALL], 40, lambda ev: [s for _, k, s in ev if k == 'night'][:1] == ['incident'], None, dict(NIGHT, ai=False)),
     'lightson': ('lightson.y4m', [ZALL], 45, lambda ev: NO_ALARM(ev) and not [1 for _, k, s in ev if k == 'tamper' and s == 'incident'], None, {'ai': False}),
+    # (مراجعة المحرك 2026-12-08) الصورة الكاملة التلقائية بالدقة العالية (مثل المحل)، الأشعة → ألوان بلا ظلام بالنص
+    'lightson_auto': ('lightson2.y4m', [], 45, lambda ev: NO_ALARM(ev) and not [1 for _, k, s in ev if k == 'tamper' and s == 'incident'], None, {'ai': False, 'fine': True}),
+    # ضوء أشعة يخفت بالزوايا + 4 مربعات صغيرة، بالليل وبالنهار (إعداد المحل: إنذار الليل مطفي)
+    'lightsoff_vig': ('lightsoffv.y4m', Z4, 45, lambda ev: NO_ALARM(ev) and not [1 for _, k, s in ev if k == 'tamper' and s == 'incident'], None, dict(NIGHT, ai=False, fine=True)),
+    'lightsoff_vig_day': ('lightsoffv.y4m', Z4, 45, lambda ev: NO_ALARM(ev) and not [1 for _, k, s in ev if k == 'tamper' and s == 'incident'], None, {'ai': False, 'fine': True}),
+    # ظلام 20 ث بعد السكرة بإعداد المحل (وضع الاختبار، إنذار الليل مطفي): لا «عبث»
+    'lightsdark': ('lightsdark.y4m', [ZALL], 50, lambda ev: NO_ALARM(ev) and not [1 for _, k, s in ev if k == 'tamper' and s == 'incident'], None, {'ai': False, 'open': '00:00', 'close': '00:01'}),
+    # نفس الظلام وقت الدوام: «عبث» (أحد غطّى الكاميرا أو گطع الضوء)
+    'lightsdark_open': ('lightsdark.y4m', [ZALL], 50, lambda ev: [1 for _, k, s in ev if k == 'tamper' and s == 'incident'] and NO_ALARM(ev), None, {'ai': False, 'open': '00:00', 'close': '23:59'}),
     'crowdstill': ('crowdstill.y4m', [], 40, NO_EVENT, MOCK_PERSON),
 }
 
