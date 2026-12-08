@@ -139,9 +139,10 @@ jobs:
           if (-not $p2.WaitForExit(40000)) { $p2.Kill(); throw 'a second Mirsad.exe kept running next to the first' }
           Invoke-WebRequest -Uri http://127.0.0.1:8765/health.json -UseBasicParsing | Out-Null
           # التشغيل التلقائي بسجل ويندوز (مو ملف cmd يخرب بالمسار العربي)
-          Invoke-WebRequest -Uri http://127.0.0.1:8765/autostart -Method Post -Body 'on=1' -UseBasicParsing | Out-Null
+          $ar = Invoke-WebRequest -Uri http://127.0.0.1:8765/autostart -Method Post -Body 'on=1' -UseBasicParsing
+          Write-Host ('autostart answer: ' + $ar.Content)
           $rv = (Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name Mirsad -ErrorAction SilentlyContinue).Mirsad
-          if (-not ($rv -match 'Mirsad\.exe')) { throw "autostart not in the Run key: $rv" }
+          if (-not ($rv -match 'Mirsad\.exe')) { reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run'; Get-ChildItem dist -Filter *.log | ForEach-Object { Write-Host $_.Name; Get-Content $_.FullName -Tail 8 }; throw "autostart not in the Run key: $rv" }
           Invoke-WebRequest -Uri http://127.0.0.1:8765/autostart -Method Post -Body 'on=0' -UseBasicParsing | Out-Null
           if ((Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name Mirsad -ErrorAction SilentlyContinue)) { throw 'autostart off did not remove the Run key' }
           $ffn = @(Get-Process -Name ffmpeg -ErrorAction SilentlyContinue).Count
