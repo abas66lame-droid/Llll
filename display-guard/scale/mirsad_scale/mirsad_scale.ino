@@ -22,7 +22,7 @@
 #include <WiFiUdp.h>
 #include <Preferences.h>
 
-#define FW 4
+#define FW 5
 const int PIN_SCK = 4, PIN_BOOT = 0, UDP_PORT = 47800, NMAX = 8;
 const int DT_PINS[NMAX] = {16, 17, 18, 19, 21, 22, 23, 25};
 const int RING = 256;   // آخر 25 ثانية (معدّل كل 100 ms؛ مِرصاد يسحبها كل ثلث ثانية، فما تضيع قراءة)
@@ -179,7 +179,8 @@ void setup() {
   String ssid = prefs.getString("ssid", ""), pass = prefs.getString("pass", "");
   if (ssid.length()) {
     WiFi.mode(WIFI_STA); WiFi.setSleep(false); WiFi.begin(ssid.c_str(), pass.c_str());
-    for (int i = 0; i < 60 && WiFi.status() != WL_CONNECTED; i++) delay(500);
+    // (FW 5) بعد انقطاع الكهرباء الراوتر ياخذ دقيقة أو ثنتين حتى يشتغل: كانت القطعة تنتظر 30 ث بس وتروح لشبكة الإعداد
+    for (int i = 0; i < 240 && WiFi.status() != WL_CONNECTED; i++) delay(500);
   }
   if (WiFi.status() != WL_CONNECTED) startAP();
   web.on("/", []() { if (apMode) handleSetup(); else web.send(200, "text/plain; charset=utf-8", "mirsad scale " + devId); });
@@ -204,6 +205,11 @@ void loop() {
     bool phone = WiFi.softAPgetStationNum() > 0;
     if (phone && !staPaused) { staPaused = true; WiFi.disconnect(false, false); }
     else if (!phone && staPaused) { staPaused = false; String ss = prefs.getString("ssid", ""), pw = prefs.getString("pass", ""); if (ss.length()) WiFi.begin(ss.c_str(), pw.c_str()); }
+    // (FW 5) ماكو موبايل بشبكة الإعداد: نرجع نجرّب الراوتر المحفوظ كل 20 ث (ما ننتظر 10 دقايق إذا الراوتر رجع متأخر)
+    if (!phone && WiFi.status() != WL_CONNECTED && millis() - lastWifi > 20000) {
+      lastWifi = millis(); String ss = prefs.getString("ssid", ""), pw = prefs.getString("pass", "");
+      if (ss.length()) { WiFi.disconnect(false, false); WiFi.begin(ss.c_str(), pw.c_str()); }
+    }
   }
   int n = udp.parsePacket();   // مِرصاد يدوّر على القطع بالشبكة: «MIRSAD_SCALE?» ← نجاوبه برقمنا
   if (n > 0) {
