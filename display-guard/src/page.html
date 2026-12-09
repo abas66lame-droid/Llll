@@ -580,7 +580,17 @@ const ENG = {
     // ونفس الشي «انزاحت الكاميرا» (الصورة كلها اختلفت) 30 ث، حتى لا يرجع يطابق بالقراءة الجاية. يرجّع -1
     const tol = 0.006 * F.w;
     if(T && Math.abs(T.e) < tol && Math.abs(T.f) < tol && Math.abs(T.a - 1) < 0.01 && Math.abs(T.d - 1) < 0.01 && Math.abs(T.b) < 0.01 && Math.abs(T.c) < 0.01){ this.noBumpUntil = now() + 30; return -1; }
-    if(!T){ if(gb > 0.5) this.newTamper('turn', c); this.rebaseAll(F, c, ppl); return 0; } // المشهد كله تغيّر ولا يمكن مطابقته: الكاميرا وُجّهت لمكان آخر
+    // (بحث وتطوير 2026-12-09، glaresteal) واحد يوجّه ضوء تلفونه على الكاميرا: البقعة البيضاء تمحي التفاصيل فالمطابقة تفشل، كان ينحسب «وُجّهت
+    // الكاميرا لمكان آخر» ويتجدد المرجع على صورة الضوء ثم على الصورة بعده، فالعلبة اللي انشالت تحت الضوء تضيع. صورة ملمسها أقل بوضوح من
+    // المرجع = مغسولة (ضوء أو غطاء جزئي) مو مشهد ثاني: ما نجدد المرجع ونبقى ننتظر، وإذا طوّل أكثر من مهلة التغطية = إنذار عبث مرة وحدة.
+    // من يروح الضوء المطابقة تنجح والطريق العادي يلگه الشيل
+    if(!T){ const hl = DET.health(F);
+      if(hl.tex < 0.7 * (this.hb || hl).tex){ const t = now(); if(!this.washSince) this.washSince = t;
+        if(!this.washEv && t - this.washSince >= blindSec()){ this.washEv = this.newTamper('cover', c); this.washEv.note = 'ضوء قوي أو شي مغطي جزء من العدسة: التفاصيل ممسوحة.'; putEvent(this.washEv); }
+        this.settle = 2; return -1; }
+      this.washSince = 0; this.washEv = null;
+      if(gb > 0.5) this.newTamper('turn', c); this.rebaseAll(F, c, ppl); return 0; }
+    this.washSince = 0; this.washEv = null; // المشهد كله تغيّر ولا يمكن مطابقته: الكاميرا وُجّهت لمكان آخر
     const wc = document.createElement('canvas'); wc.width = c.width; wc.height = c.height;
     const wx = wc.getContext('2d', { willReadFrequently: true }); wx.drawImage(c, 0, 0); wx.setTransform(T.a, T.b, T.c, T.d, T.e, T.f); wx.drawImage(this.baseCv, 0, 0); wx.setTransform(1, 0, 0, 1, 0, 0);
     const B = DET.frameFromCanvas(wc);

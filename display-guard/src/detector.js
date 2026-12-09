@@ -116,7 +116,18 @@ const DET = (() => {
     const R = b / Math.max(1e-6, a), Cr = cb / Math.max(1e-6, ca); let same = 0;
     for(let k = 0; k < 9; k++){ const r = pb[k] / Math.max(1e-6, pa[k]), c = qb[k] / Math.max(1e-6, qa[k]);
       if((R < 0.7 && r < 0.85) || (R > 1.43 && r > 1.18) || (Cr < 0.45 && c < 0.7) || (Cr > 2.2 && c > 1.5)) same++; }
-    return { ratio: R, chroma: Cr, sf: ncc(0, 0, W, H, 4), sz: ncc(zx0, zy0, zx1, zy1, 2), spread: same / 9 };
+    // (بحث وتطوير 2026-12-09، lightsoff_vig_day) بزاوية الرؤية الليلية الخافتة نويز الحساس قد حواف القطع، فمطابقة الحواف بكل بكسل تنزل
+    // تحت 0.45 والعارضة تنحسب «انشالت». نطابق الحواف هم على صورة مصغّرة (معدل كل 4×4) اللي تشيل النويز وتخلّي شكل القطع؛ العارضة
+    // اللي انفرغت يتغيّر شكلها بالحالتين
+    const blk = F => { const x0 = Math.max(0, zx0), y0 = Math.max(0, zy0), bw = Math.floor((Math.min(W, zx1) - x0) / 4), bh = Math.floor((Math.min(H, zy1) - y0) / 4);
+      if(bw < 6 || bh < 6) return null; const o = new Float32Array(bw * bh), g = new Float32Array(bw * bh);
+      for(let by = 0; by < bh; by++) for(let bx = 0; bx < bw; bx++){ let t = 0; for(let yy = 0; yy < 4; yy++){ const r = (y0 + by * 4 + yy) * W + x0 + bx * 4; t += F.g[r] + F.g[r + 1] + F.g[r + 2] + F.g[r + 3]; } o[by * bw + bx] = t / 16; }
+      for(let y = 1; y < bh - 1; y++) for(let x = 1; x < bw - 1; x++){ const i = y * bw + x; g[i] = Math.hypot(o[i + 1] - o[i - 1], o[i + bw] - o[i - bw]); }
+      return { g, bw, bh }; };
+    const nccB = () => { const A = blk(ref), B = blk(cur); if(!A || !B) return 0; let sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0, m = 0;
+      for(let y = 1; y < A.bh - 1; y++) for(let x = 1; x < A.bw - 1; x++){ const i = y * A.bw + x, p = A.g[i], q = B.g[i]; sa += p; sb += q; saa += p * p; sbb += q * q; sab += p * q; m++; }
+      if(m < 20) return 0; const va = saa - sa * sa / m, vb = sbb - sb * sb / m; return va > 1e-6 && vb > 1e-6 ? (sab - sa * sb / m) / Math.sqrt(va * vb) : 0; };
+    return { ratio: R, chroma: Cr, sf: ncc(0, 0, W, H, 4), sz: Math.max(ncc(zx0, zy0, zx1, zy1, 2), nccB()), spread: same / 9 };
   }
   function isLighting(L){ return !!L && (L.ratio < 0.7 || L.ratio > 1.43 || L.chroma < 0.45 || L.chroma > 2.2) && L.sf >= 0.5 && L.sz >= 0.45 && (L.spread === undefined || L.spread >= 0.7); }   // اللون يروح (الأشعة) أو يرجع (الصبح)
   // العدسة المغطاة: الملمس صار متساوياً تقريباً في كل الخانات (ضجيج الحساس فقط) وأقل بوضوح من المرجع.

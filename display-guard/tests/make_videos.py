@@ -610,6 +610,7 @@ def redteam():
         return Image.fromarray(np.clip(a + k * 420 * np.exp(-r2)[..., None], 0, 255).astype(np.uint8))
     g_on = lambda it: [glared(it, 0.5)] + [glared(it, 1.0) for _ in range(12)]
     write_y4m('glaresteal.y4m', [day(items) for _ in range(24)] + g_on(items) + [glared(less, 1.0) for _ in range(12)] + [glared(less, 0.5)] + [day(less) for _ in range(140)])
+    write_y4m('glarelong.y4m', [day(items) for _ in range(24)] + g_on(items) + [glared(items, 1.0) for _ in range(70)] + [glared(items, 0.5)] + [day(items) for _ in range(80)])   # 20 ث ضوء: يُفترض إنذار عبث، لا شيل
     write_y4m('glare.y4m', [day(items) for _ in range(24)] + g_on(items) + [glared(items, 1.0) for _ in range(12)] + [glared(items, 0.5)] + [day(items) for _ in range(140)])
     write_y4m('irtake.y4m', [day(items) for _ in range(24)] + [day(items, 0.7), day(items, 0.3), day(less, 0.06), day(less, 0.06), day(less, 0.06)] + [ir(less) for _ in range(170)])
 

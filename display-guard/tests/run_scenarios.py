@@ -185,6 +185,7 @@ SCENARIOS = {
     'creep': ('creep.y4m', [ZBOX], 70, lambda ev: [s for _, k, s in ev if k == 'removal' and s == 'incident'] == ['incident'] and [1 for _, k, s in ev if k == 'tamper' and s == 'info'], None, {'ai': False, 'mp': False}),
     'creepok': ('creepok.y4m', [ZBOX], 70, lambda ev: NO_ALARM(ev) and [1 for _, k, s in ev if k == 'tamper' and s == 'info'] and not [1 for _, k, s in ev if k == 'tamper' and s == 'incident'], None, {'ai': False, 'mp': False}),
     'glaresteal': ('glaresteal.y4m', [ZALL], 46, lambda ev: [s for _, k, s in ev if k == 'removal' and s == 'incident'] == ['incident'], None, {'ai': False, 'mp': False}),
+    'glarelong': ('glarelong.y4m', [ZALL], 45, lambda ev: NO_ALARM(ev) and [1 for _, k, s in ev if k == 'tamper' and s == 'incident'], None, {'ai': False, 'mp': False}),
     'glare': ('glare.y4m', [ZALL], 46, NO_ALARM, None, {'ai': False, 'mp': False}),
     'cutsteal': ('cutsteal.y4m', [ZALL], 44, lambda ev: [s for _, k, s in ev if k == 'removal' and s == 'incident'] == ['incident'], None, {'ai': False, 'mp': False}),
     'cut': ('cut.y4m', [ZALL], 44, lambda ev: NO_ALARM(ev) and not [1 for _, k, s in ev if k == 'tamper' and s == 'incident'], None, {'ai': False, 'mp': False}),
