@@ -234,7 +234,7 @@ async def run_one(p, name):
     if name == 'repeatfalse': ev = [x for x in ev] + [['', 'FM', '']] * await pg.evaluate("S.events.filter(e => e.fmem).length")
     if name == 'comeback': ev = [x for x in ev] + [['', 'CB', 'alerted']] * await pg.evaluate("S.events.filter(e => e.alerted).length")
     if os.environ.get('DBGRT'): print('  rt', await pg.evaluate("JSON.stringify((window.__rt||[]).filter((x,i,a)=>x[0]!=='f'||!a[i-1]||a[i-1][2]!==x[2]||a[i-1][3]!==x[3]||a[i-1][4]!==x[4]))"))
-    if os.environ.get('DBGEV'): print('  dbg', await pg.evaluate("JSON.stringify(S.events.map(e => [e.kind, e.status, e.resolution, e.resolved_by, e.dbg, e.note, e.box && +(e.box.w * e.box.h).toFixed(5)]))"))
+    if os.environ.get('DBGEV'): print('  dbg', await pg.evaluate("JSON.stringify(S.events.map(e => [e.kind, e.status, e.resolution, e.resolved_by, e.dbg, e.note, e.box && +(e.box.w * e.box.h).toFixed(5), e.box && [e.box.x, e.box.y, e.box.w, e.box.h].map(v => +v.toFixed(3)), e.t_start]))"))
     if name == 'lingerclip':  # أول ظهور لليد مقابل بداية مقطع الشيل
         ck = await pg.evaluate("(() => { const h = (S.handLog || [])[0], e = S.events.filter(e => e.kind === 'removal').pop(); return { h: h && h.t, c: e && e.clip }; })()")
         print('  clip', ck)

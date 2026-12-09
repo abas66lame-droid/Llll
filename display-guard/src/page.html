@@ -574,6 +574,12 @@ const ENG = {
     const grow = (b, m) => ({ x: b.x - b.w * m, y: b.y - b.h * m, w: b.w * (1 + 2 * m), h: b.h * (1 + 2 * m) });
     // نطابق المرجع القديم على الصورة الحالية (إزاحة + دوران + تقريب). إذا تعذّر القياس بثقة لا نفتح حالات (تفادياً للإنذار الكاذب)
     const T = DET.estimateAffine(this.base, F, sh);
+    // (بحث وتطوير 2026-12-09، lightsoff_vig_day كان يفشل بثلثين التشغيلات) الأضوية انطفت بالنهار والرؤية الليلية اشتغلت بزوايا خافتة: الصورة
+    // كلها تغيّرت بلحظة فانحسبت «الكاميرا تتحرك»، وبعد الثبات المطابقة فتحت شيل كاذب على الزوايا. بعد الثبات والكاميرا ما تحركت فعلاً
+    // (التحويل ≈ بلا إزاحة ولا تقريب) ما نطابق ولا نجدد المرجع: الطريق العادي يحكم (الإضاءة لكل عارضة، والقطعة المشالة تبقى شيل).
+    // ونفس الشي «انزاحت الكاميرا» (الصورة كلها اختلفت) 30 ث، حتى لا يرجع يطابق بالقراءة الجاية. يرجّع -1
+    const tol = 0.006 * F.w;
+    if(T && Math.abs(T.e) < tol && Math.abs(T.f) < tol && Math.abs(T.a - 1) < 0.01 && Math.abs(T.d - 1) < 0.01 && Math.abs(T.b) < 0.01 && Math.abs(T.c) < 0.01){ this.noBumpUntil = now() + 30; return -1; }
     if(!T){ if(gb > 0.5) this.newTamper('turn', c); this.rebaseAll(F, c, ppl); return 0; } // المشهد كله تغيّر ولا يمكن مطابقته: الكاميرا وُجّهت لمكان آخر
     const wc = document.createElement('canvas'); wc.width = c.width; wc.height = c.height;
     const wx = wc.getContext('2d', { willReadFrequently: true }); wx.drawImage(c, 0, 0); wx.setTransform(T.a, T.b, T.c, T.d, T.e, T.f); wx.drawImage(this.baseCv, 0, 0); wx.setTransform(1, 0, 0, 1, 0, 0);
@@ -638,15 +644,15 @@ const ENG = {
     // 2) بعد اللمس أو الاهتزاز: ننتظر قراءتين مستقرتين ثم نعتمد الصورة الحالية مرجعاً (إذا تغيّرت الصورة عموماً)
     if(this.settle > 0){
       S.camState = 'settle'; S.zones.forEach(z => S.diag[z.id] = { state: 'settle' });
-      if(gm < 0.03 && --this.settle === 0){ const gb = DET.motion(this.base, F, FULL)[0]; if(gb > 0.04){ const n = this.realign(F, c, sh, P(), night, gb); toast(n ? 'تحرك الموبايل؛ أُعيد ضبط الصورة، ورُصد نقص في ' + n + ' موضع' : 'تحرك الموبايل؛ أُعيد ضبط الصورة تلقائياً', 3500); } S.camState = 'ok'; }
+      if(gm < 0.03 && --this.settle === 0){ const gb = DET.motion(this.base, F, FULL)[0]; if(gb > 0.04){ const n = this.realign(F, c, sh, P(), night, gb); if(n >= 0) toast(n ? 'تحرك الموبايل؛ أُعيد ضبط الصورة، ورُصد نقص في ' + n + ' موضع' : 'تحرك الموبايل؛ أُعيد ضبط الصورة تلقائياً', 3500); } S.camState = 'ok'; }
       this.prev = F; return;
     }
     S.camState = 'ok';
     // 3) انزياح الكاميرا بدون لمس: الصورة كلها اختلفت عن المرجع مع إزاحة واضحة (الشيل يغيّر جزءاً صغيراً فقط)
     const gBase = DET.motion(this.base, F, FULL)[0], moved = Math.abs(sh[0]) >= 4 || Math.abs(sh[1]) >= 4;
-    if(gBase > 0.22 && (moved || gBase > 0.6) && gm < 0.03 && !P().length){
+    if(gBase > 0.22 && (moved || gBase > 0.6) && gm < 0.03 && now() > (this.noBumpUntil || 0) && !P().length){
       S.camState = 'bumped'; S.zones.forEach(z => S.diag[z.id] = { state: 'camera' });
-      if(++this.camBump >= 2){ const n = this.realign(F, c, sh, P(), night, gBase); this.camBump = 0; S.camState = 'ok'; toast(n ? 'انزاحت الكاميرا؛ أُعيد ضبط الصورة، ورُصد نقص في ' + n + ' موضع' : 'انزاحت الكاميرا قليلاً؛ أُعيد ضبط الصورة تلقائياً بدون احتسابها شيلاً', 4000); }
+      if(++this.camBump >= 2){ const n = this.realign(F, c, sh, P(), night, gBase); this.camBump = 0; S.camState = 'ok'; if(n >= 0) toast(n ? 'انزاحت الكاميرا؛ أُعيد ضبط الصورة، ورُصد نقص في ' + n + ' موضع' : 'انزاحت الكاميرا قليلاً؛ أُعيد ضبط الصورة تلقائياً بدون احتسابها شيلاً', 4000); }
       this.prev = F; return;
     }
     this.camBump = 0;
@@ -840,6 +846,9 @@ const ENG = {
     const oc = occl(this.baseCv, c, reg); if(DBG_CUR) DBG_CUR.occ = oc;
     // محجوب: المكان صار شي جديد (بعيد عن الرف حوله وعن المنتج)، والتغيّر «نقص» بلا يد تسحب القطعة. نهاراً بس: بالليل كل تغيّر إنذار
     const dc = DBG_CUR || {}, pulled = (dc.carry && (dc.carry.take > 0 || dc.carry.v === 'take')) || (dc.hand && dc.pol < -0.3);
+    // (بحث وتطوير 2026-12-09، lightsoff_vig_day كان يفشل أحياناً) نويز الرؤية الليلية: بقعة صغيرة جداً (أقل من 0.05% من الصورة، 11×5 بكسل)
+    // لونها ومعدلها نفس اللي قبل (occ.prev 8) وبلا اتجاه ولا يد = مو قطعة انشالت. قطعة حقيقية حتى لو صغيرة تغيّر لون مكانها (prev ≥ 30)
+    if(oc && oc.prev < 12 && reg.w * reg.h < 0.0005 && Math.abs(dc.pol || 0) < 0.1 && !pulled) return;
     // (الاختبار الكامل) بالفيديوهات الحقيقية سرقات فعلية تعطي نفس الأرقام تقريباً (37–53)، فما نلغي الإنذار: تلميح بس، والحالة تنسكر وحدها لما ينشال الحاجز ويرجع المنتج يبين
     const maybeBlocked = !night && oc && oc.bg > 30 && oc.prev > 60 && reg.type === 'rem' && !pulled;
     if(maybeBlocked) why = ((why || '') + ' 🙈 ممكن المنتج موجود بس شي واقف قدامه، تأكد بعينك.').trim();
