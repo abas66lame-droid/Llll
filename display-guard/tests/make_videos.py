@@ -569,5 +569,51 @@ def daynight():
     write_y4m('lightsdark.y4m', [day(items) for _ in range(24)] + off + [day(items, 0.04) for _ in range(90)] + [irv(items) for _ in range(110)])
 
 
+def redteam():
+    """(بحث وتطوير 2026-12-09) حيل سرقة جديدة: بالعراق الكهرباء تنقطع وتتحول للمولّدة عدة مرات باليوم، والمحل يظلم ثواني
+    (الكاميرات والمسجّل على الـUPS فتبقى تصوّر). الحرامي يستغل الظلام: يشيل علبة وهو ظلام والضوء يرجع والعلبة ناقصة.
+    cutsteal: انقطاع 4 ث نهاراً وبيه تنشال العلبة — يُفترض شيل (incident)؛ cut: نفس الانقطاع بلا شيل — يُفترض لا شيل ولا عبث.
+    dimsteal: ضوء واحد ينطفي (الصورة 60%) بنفس لحظة الشيل ويبقى خافت — يُفترض شيل، مو «تغيّرت إضاءة».
+    irtake: بالليل الضوء ينطفي والعلبة تنشال بثانية الظلام قبل الأشعة — يُفترض إنذار ليل."""
+    rng = np.random.default_rng(909)
+    items = [('phone', 180, 240), ('box', 330, 250), ('book', 480, 250)]
+    less = items[:1] + items[2:]
+    yy, xx = np.mgrid[0:SH, 0:SW].astype(np.float32)
+    day = lambda it, gain=1.0: noisy(rng, hand_scene(it), 4, gain)
+    dark = lambda it: [day(it, gn) for gn in (0.5, 0.15)] + [day(it, 0.05) for _ in range(5)]
+    back = lambda it: [day(it, gn) for gn in (0.3, 0.7)]
+    write_y4m('cutsteal.y4m', [day(items) for _ in range(24)] + dark(items) + [day(less, 0.05) for _ in range(7)] + back(less) + [day(less) for _ in range(150)])
+    write_y4m('cut.y4m', [day(items) for _ in range(24)] + dark(items) + [day(items, 0.05) for _ in range(7)] + back(items) + [day(items) for _ in range(150)])
+    # brownsteal: الكهرباء تضعف (المولّدة) والضوء يخفت لربع 8 ث، تنشال العلبة وهو خافت، وبعدين يرجع — يُفترض شيل
+    write_y4m('brownsteal.y4m', [day(items) for _ in range(24)] + [day(items, 0.6)] + [day(items, 0.25) for _ in range(12)] + [day(less, 0.25) for _ in range(20)] + [day(less, 0.6)] + [day(less) for _ in range(150)])
+    write_y4m('dimsteal.y4m', [day(items) for _ in range(24)] + [day(less, 0.6) for _ in range(170)])
+    yy, xx = np.mgrid[0:SH, 0:SW].astype(np.float32)
+    glow = 0.75 + 0.45 * np.exp(-(((xx - SW / 2) / 260) ** 2 + ((yy - SH / 2) / 210) ** 2))
+    def ir(it):
+        g = np.asarray(hand_scene(it).convert('L')).astype(np.float32)
+        g = np.clip(((g - 128) * 0.65 + 118) * glow + rng.normal(0, 7, g.shape), 0, 255).astype(np.uint8)
+        return Image.fromarray(np.stack([g, g, g], 2))
+    # creep: الحرامي (أو حمّالة الكاميرا المرتخية) يدفع الكاميرا شوية شوية: 3 بكسل كل ثانية لحد 120 بكسل، وبعدين يشيل العلبة.
+    # مربع العارضة مرسوم على العلبة بمكانها الأصلي؛ بعد الزحف العلبة صارت برّه المربع. يُفترض: المربعات تمشي ويّه الصورة والشيل ينتبه له
+    def shifted(it, dx):
+        a = np.asarray(day(it)); b = np.concatenate([a[:, dx:], a[:, SW - dx:][:, ::-1]], 1) if dx else a
+        return Image.fromarray(np.ascontiguousarray(b))
+    seq = [shifted(items, 0) for _ in range(24)]
+    for k in range(1, 41): seq += [shifted(items, 3 * k) for _ in range(4)]
+    seq += [shifted(items, 120) for _ in range(20)] + [shifted(less, 120) for _ in range(80)]
+    write_y4m('creep.y4m', seq)
+    write_y4m('creepok.y4m', seq[:204] + [shifted(items, 120) for _ in range(80)])   # نفس الزحف بلا شيل: يُفترض معلومة بس، لا شيل
+    # glaresteal: واحد يوجّه ضوء تلفونه (فلاش) على الكاميرا 6 ث: بقعة بيضاء تغسل نص العارضة، وتنشال العلبة تحتها — يُفترض شيل
+    # glare: نفس الضوء بلا شيل — يُفترض لا شيل
+    def glared(it, k):
+        a = np.asarray(day(it)).astype(np.float32); r2 = ((xx - 330) ** 2 + (yy - 250) ** 2) / 150.0 ** 2
+        return Image.fromarray(np.clip(a + k * 420 * np.exp(-r2)[..., None], 0, 255).astype(np.uint8))
+    g_on = lambda it: [glared(it, 0.5)] + [glared(it, 1.0) for _ in range(12)]
+    write_y4m('glaresteal.y4m', [day(items) for _ in range(24)] + g_on(items) + [glared(less, 1.0) for _ in range(12)] + [glared(less, 0.5)] + [day(less) for _ in range(140)])
+    write_y4m('glare.y4m', [day(items) for _ in range(24)] + g_on(items) + [glared(items, 1.0) for _ in range(12)] + [glared(items, 0.5)] + [day(items) for _ in range(140)])
+    write_y4m('irtake.y4m', [day(items) for _ in range(24)] + [day(items, 0.7), day(items, 0.3), day(less, 0.06), day(less, 0.06), day(less, 0.06)] + [ir(less) for _ in range(170)])
+
+
 if __name__ == '__main__':
-    live(); gum(); user(); focus(); steal(); tamper(); relocate(); stock(); conceal(); hands(); carry(); field7(); review8(); daynight()
+    if sys.argv[1:]: [globals()[f]() for f in sys.argv[1:]]; sys.exit()
+    live(); gum(); user(); focus(); steal(); tamper(); relocate(); stock(); conceal(); hands(); carry(); field7(); review8(); daynight(); redteam()

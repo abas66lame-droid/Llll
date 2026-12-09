@@ -20,6 +20,7 @@ ZL = {'id': 'zl', 'name': 'عارضة يسار', 'section': '', 'x': 0.08, 'y': 
 ZR = {'id': 'zr', 'name': 'عارضة يمين', 'section': '', 'x': 0.54, 'y': 0.2, 'w': 0.38, 'h': 0.6}
 ZALL = {'id': 'za', 'name': 'العارضة', 'section': '', 'x': 0.05, 'y': 0.15, 'w': 0.9, 'h': 0.75}
 SHELF = {'id': 'sh', 'name': 'رف الشيبس والشوكولا', 'section': 'مواد غذائية', 'mode': 'stock', 'x': 0.0, 'y': 0.17, 'w': 0.66, 'h': 0.75}
+ZBOX = {'id': 'zb', 'name': 'علبة الوسط', 'section': '', 'x': 0.40, 'y': 0.30, 'w': 0.24, 'h': 0.45}
 MOUSE = {'id': 'mouse', 'name': 'الماوس', 'section': '', 'x': 0.7166, 'y': 0.2577, 'w': 0.2492, 'h': 0.2233}
 # كاشف أشخاص وهمي (يحاكي MediaPipe): يعتبر البكسلات الخضراء (كمّ الذراع) شخصاً
 MOCK_PERSON = r"""(()=>{MP.state='ready';MP.hand=null;
@@ -181,6 +182,15 @@ SCENARIOS = {
     'crowdtake': ('crowdtake.y4m', [], 40, lambda ev: len([1 for _, k, s in ev if k == 'removal' and s in ('pending', 'incident')]) == 1 and len(ev) == 1, MOCK_PERSON),
     # (مراجعة 2026-12-08) وكت السكر الضوء ينطفي والكاميرا تتحول للرؤية الليلية (أبيض وأسود)، والصبح بالعكس: بالليل التنبيه فوري، فلازم
     # التحوّل نفسه ما يطلع شيل ولا «عبث»، والشيل الحقيقي بعد التحوّل يطلع. NIGHT = ليل طول اليوم (بلا وضع الاختبار)
+    'creep': ('creep.y4m', [ZBOX], 70, lambda ev: [s for _, k, s in ev if k == 'removal' and s == 'incident'] == ['incident'] and [1 for _, k, s in ev if k == 'tamper' and s == 'info'], None, {'ai': False, 'mp': False}),
+    'creepok': ('creepok.y4m', [ZBOX], 70, lambda ev: NO_ALARM(ev) and [1 for _, k, s in ev if k == 'tamper' and s == 'info'] and not [1 for _, k, s in ev if k == 'tamper' and s == 'incident'], None, {'ai': False, 'mp': False}),
+    'glaresteal': ('glaresteal.y4m', [ZALL], 46, lambda ev: [s for _, k, s in ev if k == 'removal' and s == 'incident'] == ['incident'], None, {'ai': False, 'mp': False}),
+    'glare': ('glare.y4m', [ZALL], 46, NO_ALARM, None, {'ai': False, 'mp': False}),
+    'cutsteal': ('cutsteal.y4m', [ZALL], 44, lambda ev: [s for _, k, s in ev if k == 'removal' and s == 'incident'] == ['incident'], None, {'ai': False, 'mp': False}),
+    'cut': ('cut.y4m', [ZALL], 44, lambda ev: NO_ALARM(ev) and not [1 for _, k, s in ev if k == 'tamper' and s == 'incident'], None, {'ai': False, 'mp': False}),
+    'brownsteal': ('brownsteal.y4m', [ZALL], 49, lambda ev: [s for _, k, s in ev if k == 'removal' and s == 'incident'] == ['incident'], None, {'ai': False, 'mp': False}),
+    'dimsteal': ('dimsteal.y4m', [ZALL], 45, lambda ev: [s for _, k, s in ev if k == 'removal' and s == 'incident'] == ['incident'], None, {'ai': False, 'mp': False}),
+    'irtake': ('irtake.y4m', [ZALL], 46, lambda ev: [s for _, k, s in ev if k in ('removal', 'night') and s == 'incident'][:1] == ['incident'], None, dict(NIGHT, ai=False)),
     'lightsoff': ('lightsoff.y4m', [ZALL], 45, lambda ev: NO_ALARM(ev) and not [1 for _, k, s in ev if k == 'tamper' and s == 'incident'], None, dict(NIGHT, ai=False)),
     'irsteal': ('irsteal.y4m', [ZALL], 45, lambda ev: [s for _, k, s in ev if k in ('removal', 'night') and s == 'incident'] == ['incident'], None, dict(NIGHT, ai=False)),
     'nightempty': ('nightempty.y4m', [ZALL], 40, lambda ev: [s for _, k, s in ev if k == 'night'][:1] == ['incident'], None, dict(NIGHT, ai=False)),
@@ -223,7 +233,8 @@ async def run_one(p, name):
     ev = await pg.evaluate("S.events.map(e => [zoneOf(e.zone).name, e.kind, e.status])")
     if name == 'repeatfalse': ev = [x for x in ev] + [['', 'FM', '']] * await pg.evaluate("S.events.filter(e => e.fmem).length")
     if name == 'comeback': ev = [x for x in ev] + [['', 'CB', 'alerted']] * await pg.evaluate("S.events.filter(e => e.alerted).length")
-    if os.environ.get('DBGEV'): print('  dbg', await pg.evaluate("JSON.stringify(S.events.map(e => [e.kind, e.dbg, e.note, e.box && +(e.box.w * e.box.h).toFixed(5)]))"))
+    if os.environ.get('DBGRT'): print('  rt', await pg.evaluate("JSON.stringify((window.__rt||[]).filter((x,i,a)=>x[0]!=='f'||!a[i-1]||a[i-1][2]!==x[2]||a[i-1][3]!==x[3]||a[i-1][4]!==x[4]))"))
+    if os.environ.get('DBGEV'): print('  dbg', await pg.evaluate("JSON.stringify(S.events.map(e => [e.kind, e.status, e.resolution, e.resolved_by, e.dbg, e.note, e.box && +(e.box.w * e.box.h).toFixed(5)]))"))
     if name == 'lingerclip':  # أول ظهور لليد مقابل بداية مقطع الشيل
         ck = await pg.evaluate("(() => { const h = (S.handLog || [])[0], e = S.events.filter(e => e.kind === 'removal').pop(); return { h: h && h.t, c: e && e.clip }; })()")
         print('  clip', ck)
