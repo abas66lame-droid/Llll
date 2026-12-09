@@ -182,8 +182,18 @@ SCENARIOS = {
     'crowdtake': ('crowdtake.y4m', [], 40, lambda ev: len([1 for _, k, s in ev if k == 'removal' and s in ('pending', 'incident')]) == 1 and len(ev) == 1, MOCK_PERSON),
     # (مراجعة 2026-12-08) وكت السكر الضوء ينطفي والكاميرا تتحول للرؤية الليلية (أبيض وأسود)، والصبح بالعكس: بالليل التنبيه فوري، فلازم
     # التحوّل نفسه ما يطلع شيل ولا «عبث»، والشيل الحقيقي بعد التحوّل يطلع. NIGHT = ليل طول اليوم (بلا وضع الاختبار)
-    'creep': ('creep.y4m', [ZBOX], 70, lambda ev: [s for _, k, s in ev if k == 'removal' and s == 'incident'] == ['incident'] and [1 for _, k, s in ev if k == 'tamper' and s == 'info'], None, {'ai': False, 'mp': False}),
+    'creep': ('creep.y4m', [ZBOX], 85, lambda ev: [s for _, k, s in ev if k == 'removal' and s == 'incident'] == ['incident'] and [1 for _, k, s in ev if k == 'tamper' and s == 'info'], None, {'ai': False, 'mp': False}),
     'creepok': ('creepok.y4m', [ZBOX], 70, lambda ev: NO_ALARM(ev) and [1 for _, k, s in ev if k == 'tamper' and s == 'info'] and not [1 for _, k, s in ev if k == 'tamper' and s == 'incident'], None, {'ai': False, 'mp': False}),
+    # سحب كيبل الكاميرا دقيقة (الصورة تتجمّد)، شيل، رجوع الكيبل (إطارات رمادية + ضبط إضاءة): شيل؛ وبلا شيل: لا إنذار
+    'cablesteal': ('cablesteal.y4m', [ZBOX], 95, lambda ev: [s for _, k, s in ev if k == 'removal' and s == 'incident'] == ['incident'], None, {'ai': False, 'mp': False}),
+    'cable': ('cable.y4m', [ZBOX], 95, lambda ev: NO_ALARM(ev) and not [1 for _, k, s in ev if k == 'tamper' and s == 'incident'], None, {'ai': False, 'mp': False}),
+    # جنطة تنحط قدّام العلبة دقيقة وتنشال العلبة من وراها: شيل؛ والجنطة بلا شيل: لا إنذار
+    'bagsteal': ('bagsteal.y4m', [ZBOX], 95, lambda ev: [s for _, k, s in ev if k == 'removal' and s == 'incident'] == ['incident'], None, {'ai': False, 'mp': False}),
+    'bag': ('bag.y4m', [ZBOX], 95, lambda ev: NO_ALARM(ev), None, {'ai': False, 'mp': False}),
+    # تبديل العلبة بقطعة رخيصة بنفس المكان: الأصلية راحت = شيل
+    'swapsteal': ('swapsteal.y4m', [ZBOX], 46, lambda ev: [s for _, k, s in ev if k == 'removal' and s == 'incident'] == ['incident'], None, {'ai': False, 'mp': False}),
+    'swapbox': ('swapbox.y4m', [ZBOX], 60, lambda ev: [s for _, k, s in ev if k in ('removal', 'swap') and s == 'incident'] == ['incident'], None, {'ai': False, 'mp': False}),
+    'swapback': ('swapback.y4m', [ZBOX], 60, lambda ev: NO_ALARM(ev), None, {'ai': False, 'mp': False}),
     'glaresteal': ('glaresteal.y4m', [ZALL], 46, lambda ev: [s for _, k, s in ev if k == 'removal' and s == 'incident'] == ['incident'], None, {'ai': False, 'mp': False}),
     'glarelong': ('glarelong.y4m', [ZALL], 45, lambda ev: NO_ALARM(ev) and [1 for _, k, s in ev if k == 'tamper' and s == 'incident'], None, {'ai': False, 'mp': False}),
     'glare': ('glare.y4m', [ZALL], 46, NO_ALARM, None, {'ai': False, 'mp': False}),

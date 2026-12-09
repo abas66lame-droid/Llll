@@ -275,6 +275,7 @@ def hand_scene(items, hand=None, marker=True, cloth=False):
             w, h, a = 38, 70, math.radians(14); pts = [(cx + x * math.cos(a) - y * math.sin(a), cy + x * math.sin(a) + y * math.cos(a)) for x, y in [(-w, -h), (w, -h), (w, h), (-w, h)]]
             d.polygon(pts, fill=(48, 46, 54), outline=(95, 95, 105)); d.polygon([(cx + x * .8 * math.cos(a) - y * .82 * math.sin(a), cy + x * .8 * math.sin(a) + y * .82 * math.cos(a)) for x, y in [(-w, -h), (w, -h), (w, h), (-w, h)]], fill=(60, 64, 76))
         elif kind == 'box': d.rectangle([cx - 50, cy - 82, cx + 50, cy + 82], fill=(230, 40, 50)); [d.line([cx - 50, cy - 82 + k * 12, cx + 50, cy - 70 + k * 12], fill=(250, 230, 60), width=4) for k in range(14)]  # تغطي كل ما وراء الموبايل
+        elif kind == 'boxB': d.rectangle([cx - 50, cy - 82, cx + 50, cy + 82], fill=(40, 70, 200)); [d.line([cx - 50, cy - 82 + k * 12, cx + 50, cy - 70 + k * 12], fill=(235, 235, 240), width=4) for k in range(14)]  # علبة بنفس القياس بس منتج ثاني (تبديل)
         elif kind == 'book': d.rectangle([cx - 70, cy - 50, cx + 70, cy + 50], fill=(200, 160, 60)); d.rectangle([cx - 70, cy - 50, cx + 70, cy - 30], fill=(120, 80, 30)); [d.line([cx - 55, cy - 15 + k * 12, cx + 40, cy - 15 + k * 12], fill=(90, 60, 30), width=3) for k in range(5)]
         elif kind == 'metal': d.rectangle([cx - 45, cy - 18, cx + 45, cy + 18], fill=(150, 152, 158), outline=(90, 92, 98), width=3)
         elif kind == 'paper': d.polygon([(cx - 50, cy - 40), (cx + 45, cy - 30), (cx + 50, cy + 40), (cx - 40, cy + 35)], fill=(245, 245, 248)); [d.line([cx - 35, cy - 20 + k * 14, cx + 30, cy - 10 + k * 14], fill=(40, 60, 160), width=2) for k in range(4)]
@@ -600,9 +601,30 @@ def redteam():
         return Image.fromarray(np.ascontiguousarray(b))
     seq = [shifted(items, 0) for _ in range(24)]
     for k in range(1, 41): seq += [shifted(items, 3 * k) for _ in range(4)]
-    seq += [shifted(items, 120) for _ in range(20)] + [shifted(less, 120) for _ in range(80)]
+    seq += [shifted(items, 120) for _ in range(20)] + [shifted(less, 120) for _ in range(160)]   # 160: الإنذار يحتاج ~12 ث بعد الشيل (51 ث)، فالفيديو لازم أطول من السيناريو
     write_y4m('creep.y4m', seq)
     write_y4m('creepok.y4m', seq[:204] + [shifted(items, 120) for _ in range(80)])   # نفس الزحف بلا شيل: يُفترض معلومة بس، لا شيل
+    # cablesteal: الحرامي يسحب كيبل الكاميرا دقيقة: الجسر يبقى يعرض آخر صورة (نفس الصورة بالضبط، بلا نويز)، يشيل العلبة،
+    # يرجّع الكيبل: إطارين رماديين من فك الترميز وبعدين الكاميرا تضبط إضاءتها (أفتح ثم طبيعي) والعلبة ناقصة — يُفترض شيل
+    # cable: نفس الانقطاع والرجوع بلا شيل — يُفترض لا شيل
+    still = day(items); gray = Image.new('RGB', (SW, SH), (128, 128, 128))
+    ramp = lambda it: [day(it, gn) for gn in (1.7, 1.45, 1.25, 1.1)]
+    write_y4m('cablesteal.y4m', [day(items) for _ in range(24)] + [still] * 240 + [gray, gray] + ramp(less) + [day(less) for _ in range(130)])
+    write_y4m('cable.y4m', [day(items) for _ in range(24)] + [still] * 240 + [gray, gray] + ramp(items) + [day(items) for _ in range(130)])
+    # bagsteal: الحرامي يحط جنطة قدّام العلبة (تغطيها كلها) دقيقة، يشيل العلبة من وراها، ويشيل الجنطة — يُفترض شيل
+    # bag: نفس الجنطة تنحط وتنشال والعلبة بمكانها — يُفترض لا شيل
+    def bagged(it):
+        im = hand_scene(it); d = ImageDraw.Draw(im); d.rounded_rectangle([262, 148, 398, 352], radius=18, fill=(34, 40, 66), outline=(20, 22, 30), width=4)
+        for k in range(6): d.line([270, 170 + k * 30, 390, 178 + k * 30], fill=(58, 66, 98), width=3)
+        d.rectangle([300, 135, 360, 150], fill=(15, 15, 20)); return noisy(rng, im, 4)
+    write_y4m('bagsteal.y4m', [day(items) for _ in range(24)] + [bagged(items) for _ in range(120)] + [bagged(less) for _ in range(120)] + [day(less) for _ in range(130)])
+    write_y4m('bag.y4m', [day(items) for _ in range(24)] + [bagged(items) for _ in range(240)] + [day(items) for _ in range(130)])
+    # swapsteal: الحرامي يبدّل العلبة الحمرة بقطعة رخيصة (معدن) بنفس المكان بحركة وحدة (اليد ما تبين) — العلبة الأصلية راحت
+    write_y4m('swapsteal.y4m', [day(items) for _ in range(24)] + [day(less + [('metal', 330, 250)]) for _ in range(170)])
+    # swapbox: التبديل بعلبة بنفس القياس لمنتج أرخص (لون ثاني) — الأصلية راحت
+    write_y4m('swapbox.y4m', [day(items) for _ in range(24)] + [day(less + [('boxB', 330, 250)]) for _ in range(240)])
+    # swapback: بدّلها 20 ث ورجّع الأصلية (زبون يقارن علبتين) — يُفترض لا إنذار
+    write_y4m('swapback.y4m', [day(items) for _ in range(24)] + [day(less + [('boxB', 330, 250)]) for _ in range(80)] + [day(items) for _ in range(160)])
     # glaresteal: واحد يوجّه ضوء تلفونه (فلاش) على الكاميرا 6 ث: بقعة بيضاء تغسل نص العارضة، وتنشال العلبة تحتها — يُفترض شيل
     # glare: نفس الضوء بلا شيل — يُفترض لا شيل
     def glared(it, k):
