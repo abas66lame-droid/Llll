@@ -60,13 +60,14 @@ canvas{width:100%;height:60px;display:block;margin-top:8px}
  <button data-t="cams"><i>📷</i>الكاميرات</button>
  <button data-t="set"><i>⚙️</i>الإعدادات</button>
 </nav></div>
-<div id="dlg" class="hide"><form class="card" id="dlgf"><div id="dlgq"></div><input id="dlgi" autocomplete="off"><div class="row" style="margin-top:12px"><button class="b" id="dlgok">تمام</button><button class="b s" type="button" id="dlgno">إلغاء</button></div></form></div>
+<div id="dlg" class="hide"><form class="card" id="dlgf"><div id="dlgq"></div><input id="dlgi" autocomplete="off" list="dlgl"><datalist id="dlgl"></datalist><div class="row" style="margin-top:12px"><button class="b" id="dlgok">تمام</button><button class="b s" type="button" id="dlgno">إلغاء</button></div></form></div>
 <div id="toast"></div>
 <script>
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let ST=null,TAB='scales',busy=0,editing=false;
 const U=window.MZ_URLS||{img:f=>'/api/img?f='+encodeURIComponent(f),clip:f=>'/api/clip?f='+encodeURIComponent(f),snap:id=>'/api/cam.jpg?id='+encodeURIComponent(id)+'&t='+Date.now()};
-function ask(q,def,conf){return new Promise(res=>{$('#dlgq').textContent=q;const i=$('#dlgi');i.classList.toggle('hide',!!conf);i.value=def??'';$('#dlg').classList.remove('hide');if(!conf)setTimeout(()=>i.focus(),50);
+function ask(q,def,conf,list){return new Promise(res=>{$('#dlgq').textContent=q;const i=$('#dlgi');i.classList.toggle('hide',!!conf);i.value=def??'';
+ $('#dlgl').innerHTML=(list||[]).map(x=>`<option value="${esc(x)}">`).join('');$('#dlg').classList.remove('hide');if(!conf)setTimeout(()=>i.focus(),50);
  const done=v=>{$('#dlg').classList.add('hide');$('#dlgf').onsubmit=$('#dlgno').onclick=null;res(v)};$('#dlgf').onsubmit=e=>{e.preventDefault();done(conf?true:i.value)};$('#dlgno').onclick=()=>done(conf?false:null)})}
 function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',3200)}
 async function post(u,b){busy++;try{const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{}),credentials:'same-origin'});const j=await r.json().catch(()=>({}));if(r.status==401){show(false);throw new Error('سجّل دخول')}if(!r.ok)throw new Error(j.error||('خطأ '+r.status));return j}finally{busy--}}
@@ -83,7 +84,7 @@ async function load(){
 }
 function render(force){
  if(!ST)return;$('#site').textContent=ST.cfg.site||'';
- const al=ST.feed.filter(e=>e.sale=='alert').length+ST.feed.filter(e=>e.kind=='unsure').length;$('#nb').textContent=al;$('#nb').classList.toggle('hide',!al);
+ const al=ST.feed.filter(e=>e.sale=='alert').length+ST.feed.filter(e=>e.kind=='unsure').length+ST.feed.filter(e=>e.viol&&!e.fine).length;$('#nb').textContent=al;$('#nb').classList.toggle('hide',!al);
  if(editing&&!force)return;   // المستخدم يكتب بحقل: لا نعيد الرسم
  ({scales:rScales,feed:rFeed,cams:rCams,set:rSet})[TAB](force);
 }
@@ -129,6 +130,7 @@ $('#t-scales').addEventListener('click',async e=>{const b=e.target.closest('butt
   load()}catch(x){toast('❌ '+x.message)}});
 // ---------- التنبيهات ----------
 const WHY={sold:'✓ انباعت',move:'🚚 نقل',service:'🔧 صيانة',back:'↩ رجعت'};
+const VIOL={restock:'تعبئة بدون «📦 راح أعبّي»',move:'نقل بدون «🚚 شيل للنقل»',service:'صيانة بدون «🔧 شيل للصيانة»'};
 const KIND={taken:'طلعت',returned:'رجعت',unsure:'❓ مو متأكد',restock:'📦 تعبئة',touch:'لمسة'};
 let FK='';
 function rFeed(force){
@@ -141,18 +143,24 @@ function rFeed(force){
    rs=Object.keys(WHY).filter(k=>W[k]).map(k=>`<span class="tag k">${WHY[k]}${n>1?' '+W[k]:''}${k=='sold'&&e.by?' ('+esc(e.by)+')':''}</span>`).join(' ')||(e.sale=='sold'?`<span class="tag k">✓ انباعت${e.by?' ('+esc(e.by)+')':''}</span>`:''),
    st=(e.staff?'<span class="tag">🧑‍🔧 موظف</span> ':'')+rs+(e.sale=='alert'?` <span class="tag a">🚨 ما انباعت${left<n?' '+left:''}</span>`:e.sale=='wait'?` <span class="tag w">⏳ تنتظر البيع${left<n?' '+left:''}</span>`:'');
   const t=e.kind=='unsure'?'❓ مو متأكد كم علبة':`${KIND[e.kind]||e.kind} ${n} علبة`;
-  h+=`<div class="card ${e.sale=='alert'?'alert':e.kind=='unsure'?'ask':''}" data-e="${esc(e.id)}"><div class="row"><b>${t}</b><span class="sp"></span><span class="mut">${day(e.t)} ${hm(e.t)}</span></div>
-  <div class="row mut">${esc(e.name)} ${st}${e.shut?' <span class="tag a">🌙 بعد الدوام</span>':''}${e.tg=='sent'?' <span class="tag">📨 وصل تلگرام</span>':e.tg=='fail'?' <span class="tag w">📨 ما وصل، يعيد</span>':''}</div>
+  const F_=e.fine,vt=e.viol?(F_?(F_.st=='fined'?` <span class="tag a">💸 غرامة ${(+F_.iqd).toLocaleString('en')} د.ع: ${esc(F_.who)}</span>`:' <span class="tag k">✓ مو مخالفة</span>'):` <span class="tag w">⚠️ ${esc(VIOL[e.viol]||e.viol)}</span>`):'';
+  h+=`<div class="card ${e.sale=='alert'?'alert':e.kind=='unsure'||(e.viol&&!F_)?'ask':''}" data-e="${esc(e.id)}"><div class="row"><b>${t}</b><span class="sp"></span><span class="mut">${day(e.t)} ${hm(e.t)}</span></div>
+  <div class="row mut">${esc(e.name)} ${st}${vt}${e.shut?' <span class="tag a">🌙 بعد الدوام</span>':''}${e.tg=='sent'?' <span class="tag">📨 وصل تلگرام</span>':e.tg=='fail'?' <span class="tag w">📨 ما وصل، يعيد</span>':''}</div>
   ${e.kind=='unsure'?`<div class="mut" style="margin-top:6px">كم علبة طلعت؟</div><div class="nums">${[0,1,2,3,4,5].map(k=>`<button class="b s" data-n="${k}">${k}</button>`).join('')}</div>`:''}
   ${e.clip||e.img||e.img_a?`<details data-e="${esc(e.id)}" ${open.has(e.id)?'open':''}><summary class="mut" style="margin-top:8px">🎬 المقطع والصور</summary>
    ${e.clip?`<video controls playsinline preload="metadata" src="${esc(U.clip(e.clip))}#t=0.1"></video>`:e.clip_done?'':'<div class="mut">⏳ المقطع ينقص…</div>'}
    <div class="ph2">${e.img?`<img src="${esc(U.img(e.img))}" alt="لحظة الإيد">`:''}${e.img_a?`<img src="${esc(U.img(e.img_a))}" alt="بعد">`:''}</div></details>`:''}
-  <div class="row" style="margin-top:8px">${e.sale=='wait'||e.sale=='alert'?`<button class="b g" data-a="sold" data-l="${left}">✓ انباعت</button><button class="b s" data-a="move" data-l="${left}">🚚 نقل</button><button class="b s" data-a="service" data-l="${left}">🔧 صيانة</button><button class="b s" data-a="back" data-l="${left}">↩ رجعت</button>`:''}${e.sale=='wait'?`<button class="b r" data-a="no">🚨 ما انباعت</button>`:''}<span class="sp"></span><button class="b s" data-a="fix">✏️ صحّح</button></div></div>`}
+  <div class="row" style="margin-top:8px">${e.sale=='wait'||e.sale=='alert'?`<button class="b g" data-a="sold" data-l="${left}">✓ انباعت</button><button class="b s" data-a="move" data-l="${left}">🚚 نقل</button><button class="b s" data-a="service" data-l="${left}">🔧 صيانة</button><button class="b s" data-a="back" data-l="${left}">↩ رجعت</button>`:''}${e.sale=='wait'?`<button class="b r" data-a="no">🚨 ما انباعت</button>`:''}<span class="sp"></span><button class="b s" data-a="fix">✏️ صحّح</button></div>
+  ${e.viol?`<div class="row" style="margin-top:8px">${F_?`<button class="b s" data-a="fine-undo">↺ رجّعها للمراجعة</button>`:`<span class="mut sp">شوف المقطع وقرّر:</span><button class="b r" data-a="fine">💸 غرامة ${(+ST.cfg.fine_iqd||0).toLocaleString('en')}</button><button class="b s" data-a="excuse">✓ مو مخالفة</button>`}</div>`:''}</div>`}
  $('#t-feed').innerHTML=h;
 }
 $('#t-feed').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;const eid=b.closest('[data-e]').dataset.e;
  try{if(b.dataset.n!==undefined)await post('/api/fix',{eid,n:+b.dataset.n});
   else if(['sold','move','service','back'].includes(b.dataset.a)){const L=+b.dataset.l||1;let q=L;if(L>1){const v=await ask(`كم علبة ${WHY[b.dataset.a]}؟ (من 1 لـ ${L})`,String(L));if(v===null)return;q=parseInt(v)}await post('/api/sold',{eid,why:b.dataset.a,qty:q})}
+  else if(b.dataset.a=='fine'){const N=ST.cfg.staff_names||[];const w=await ask('منو الموظف؟ (شوف المقطع)','',false,N);if(!w||!w.trim())return;
+   if(N.length&&!N.includes(w.trim())&&!await ask('«'+w.trim()+'» مو بقائمة الموظفين. تكمل؟',null,true))return;await post('/api/fine',{eid,act:'fine',who:w.trim()})}
+  else if(b.dataset.a=='excuse')await post('/api/fine',{eid,act:'excuse'});
+  else if(b.dataset.a=='fine-undo')await post('/api/fine',{eid,act:'undo'});
   else if(b.dataset.a=='no')await post('/api/sold',{eid,no:1}),toast('🚨 راح ينبّه هسة');
   else if(b.dataset.a=='fix'){const v=await ask('كم علبة طلعت بالضبط؟ (رجعت = بالسالب، مثلاً -1. ولا شي = 0. تعبئة = t)');if(v===null)return;if(v.trim()=='t')await post('/api/fix',{eid,restock:1});else await post('/api/fix',{eid,n:parseInt(v)})}
   toast('✓ انحفظ');load()}catch(x){toast('❌ '+x.message)}});
@@ -187,8 +195,13 @@ function rSet(force){
   <label>رمز البوت</label><input name="tg_token" type="password" dir="ltr" placeholder="${c.tg?'محفوظ (اتركه فارغ حتى يبقى)':'من @BotFather'}">
   <label>رقم المحادثة (chat id)</label><input name="tg_chat" dir="ltr" value="${esc(c.tg_chat)}">
   <div class="row" style="margin-top:10px"><button class="b">احفظ</button><button class="b s" type="button" id="tgt">جرّب رسالة</button></div>
+  <h3 style="margin-top:16px">💸 الغرامات</h3><label>غرامة التعبئة أو النقل بدون ضغط الزر (دينار)</label><input name="fine_iqd" inputmode="numeric" value="${esc(c.fine_iqd)}">
+  <label>أسماء الموظفين (كل اسم بسطر)</label><textarea name="staff_names" rows="4" style="width:100%;background:#071531;color:var(--tx);border:1px solid var(--line);border-radius:10px;padding:10px;font:inherit">${esc((c.staff_names||[]).join('\n'))}</textarea>
+  <div class="mut">الغرامة ما تنحسب وحدها: قسطاس يعلّم «⚠️ مخالفة محتملة»، والمدير يشوف المقطع ويختار الموظف.</div>
   <h3 style="margin-top:16px">⚖️ قطع الميزان</h3><label>عناوين القطع إذا ما انلگت وحدها (فارزة بيناتها)</label><input name="scales" dir="ltr" value="${esc((c.scales||[]).join(', '))}" placeholder="192.168.1.50">
   </form>
+  <div class="card"><h3>💸 غرامات هالشهر (${esc(ST.fines.month)})</h3>${ST.fines.open?`<div class="warn">⚠️ ${ST.fines.open} مخالفة تنتظر قرارك بـ🔔 التنبيهات</div>`:''}
+  ${ST.fines.people.length?ST.fines.people.map(p=>`<div class="row" style="margin:6px 0"><span class="sp">${esc(p.who)}</span><span class="mut">${p.count} مرة</span><b>${p.iqd.toLocaleString('en')} د.ع</b></div>`).join('')+`<div class="row" style="border-top:1px solid var(--line);padding-top:6px"><span class="sp">المجموع</span><b>${ST.fines.total.toLocaleString('en')} د.ع</b></div>`:'<div class="mut">ماكو غرامات هالشهر.</div>'}</div>
   <div class="card"><h3>🧪 وضع التجربة</h3><div class="mut">ميزان وكاميرا وهميات داخل البرنامج، حتى تجرّب كلشي من الهاتف قبل ما توصل القطع.</div>
   <p><button class="b ${ST.demo?'r':''}" type="button" id="demo">${ST.demo?'طفّي وضع التجربة':'🧪 شغّل وضع التجربة'}</button></p></div>
   <div class="card"><h3>🧾 مبيعات الكاشير</h3><div class="mut">ارفع ملف CSV من برنامج الكاشير (عمود باركود، وعدد، ووقت). كل علبة انباعت تنشال من «تنتظر البيع».</div><input type="file" id="sales" accept=".csv,.txt,text/csv" style="margin-top:8px"></div>

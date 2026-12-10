@@ -305,6 +305,13 @@ class Scales:
                 if total >= 3 and (total > cap or any(p['kind'] == 'restock' for p in chain)):
                     for p in chain: p['kind'] = 'restock'; self._uncover(p); self._emit('update', p)
                 else: self._cover(e)
+            if e['kind'] == 'restock' and not self._restocking(sid):   # (قرار المستخدم 2026-12-10) تعبئة بلا «📦 راح أعبّي» = مخالفة محتملة
+                chain, tn = [], e['t']
+                for p in reversed(self.ev):
+                    if p['sid'] != sid: continue
+                    if p['kind'] != 'restock' or tn - p['t'] > self.RESTOCK_GAP: break
+                    chain.append(p); tn = p['t']
+                if not any(p.get('viol') for p in chain): self._flag(chain[-1], 'restock')
         self.save(); return e
     # ---------- الدليل: مقطع + صورة بعد ----------
     def evidence(self, eid, cam, t0, t1):
@@ -364,6 +371,32 @@ class Scales:
             p['sold'] = max(0, (p.get('sold') or 0) - m)
             if p.get('sale') == 'sold' and self._left(p): p['sale'] = 'alert' if p.get('alert_t') else 'wait'
             self._emit('update', p)
+    # ---------- 💸 المخالفات (قرار المستخدم 2026-12-10: «غرامة على الموظف الي يعبي او ينقل بدون ما يضغط 100 الف») ----------
+    # النظام يعلّم «مخالفة محتملة» بس؛ المدير يشوف المقطع ويختار الموظف، وبعدين تنحسب الغرامة. ما تنحسب غرامة وحدها أبداً.
+    VIOL = {'restock': 'تعبئة بدون «📦 راح أعبّي»', 'move': 'نقل بدون «🚚 شيل للنقل»', 'service': 'صيانة بدون «🔧 شيل للصيانة»'}
+    on_flag = None
+    def _flag(self, e, kind):
+        if e.get('viol'): return
+        e['viol'] = kind; self._emit('violation', e)
+        if self.on_flag: threading.Thread(target=self.on_flag, args=(dict(e),), daemon=True).start()
+    def fines(self):
+        return jread(self.p('fines.json'), []) or []
+    def fine(self, j, iqd):
+        """المدير قرّر: act=fine (who = اسم الموظف) أو excuse (مو مخالفة) أو undo (يرجع للمراجعة)."""
+        eid, act, who = str(j.get('eid') or ''), str(j.get('act') or ''), str(j.get('who') or '').strip()[:60]
+        with self.lock:
+            e = self.find(eid)
+            if not e or not e.get('viol'): raise ValueError('الحدث مو مخالفة')
+            L = [f for f in self.fines() if f['eid'] != eid]
+            if act == 'fine':
+                if not who: raise ValueError('اختار اسم الموظف')
+                e['fine'] = {'st': 'fined', 'who': who, 'iqd': int(iqd), 't': time.time()}
+                L.append({'eid': eid, 'who': who, 'iqd': int(iqd), 't': time.time(), 'ev_t': e['t'], 'viol': e['viol'], 'hook': (self.cfg.get(e['sid']) or {}).get('name') or e['sid']})
+            elif act == 'excuse': e['fine'] = {'st': 'excused', 't': time.time()}
+            elif act == 'undo': e.pop('fine', None)
+            else: raise ValueError('القرار غير صالح')
+            jwrite(self.p('fines.json'), L[-20000:]); self._emit('update', e)
+        self.save(); return e.get('fine')
     def staff_mode(self, j):
         """موظف راح يشيل علب للنقل أو الصيانة: اللي يطلع من هالعلّاگة بالدقايق الجاية ما ينتظر بيع."""
         sid, why = str(j.get('id') or ''), str(j.get('why') or '')
@@ -384,6 +417,7 @@ class Scales:
                 if not 1 <= q <= self._left(e): raise ValueError('العدد لازم من 1 لـ %d' % self._left(e))
                 self._acc(e, why, q)
                 if why == 'sold': e['by'] = 'يدوي'
+                if why in ('move', 'service') and not e.get('staff'): self._flag(e, why)   # نقل/صيانة بلا ما يدوس الزر قبل الشيل
         self.save(); return e.get('sale')
     def sales(self, j): return sum(r['covered'] for r in self.sales_detail(j.get('items') or []))
     def sales_detail(self, items):

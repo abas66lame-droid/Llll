@@ -119,7 +119,7 @@ try:
     check('عدد أكثر من الباقي مرفوض', req('/api/sold', {'eid': eid5, 'why': 'service', 'qty': 9})[0] == 400)
     req('/api/sold', {'eid': eid5, 'why': 'service', 'qty': 1})
     wait(lambda: E().get('tg') == 'sent', 25)
-    msg = next((x for x in TG[n_tg:] if x[0] in ('sendVideo', 'sendPhoto', 'sendMessage')), None)
+    msg = next((x for x in TG[n_tg:] if x[0] in ('sendVideo', 'sendPhoto', 'sendMessage') and 'مخالفة'.encode() not in x[2]), None)
     check('الإنذار على العلب الباقية بس (طلعت 2 من 5)', msg and 'طلعت 2 علبة'.encode() in msg[2], msg and msg[2][:400])
     time.sleep(16); sc.put(1)   # بعد 20 ث (مو «شالها ورجّعها»): علبة رجعت للعلّاگة
     check('علبة رجعت تنحسب «رجعت» وتنقص الباقية', wait(lambda: (E().get('why') or {}).get('back') == 1, 15), E())
@@ -160,11 +160,24 @@ try:
     r6 = wait(lambda: next((e for e in state()['feed'] if e['id'] not in before and e['kind'] in ('returned', 'restock')), None), 15)
     e1_ = next((e for e in state()['feed'] if e['id'] == e1), {})
     check('تعبئة أكثر من الطالعة (6 بعد سرقة 1) = تعبئة وما تمسح السرقة', r6 and r6['kind'] == 'restock' and e1_.get('sale') in ('wait', 'alert') and not e1_.get('sold'), (r6, e1_))
+    check('تعبئة بلا زر = «⚠️ مخالفة محتملة»', r6 and r6.get('viol') == 'restock', r6)
+    check('مخالفة: رسالة تلگرام للمدير', wait(lambda: any('مخالفة'.encode() in x[2] for x in TG[-5:]), 10), [x[0] for x in TG[-5:]])
+    check('نقل بلا زر = مخالفة', E10().get('viol') == 'move', E10())
+    check('أسماء الموظفين والغرامة من الإعدادات', req('/api/settings', {'fine_iqd': '100,000', 'staff_names': 'أحمد\nعلي\n'})[0] == 200 and state()['cfg']['staff_names'] == ['أحمد', 'علي'])
+    check('غرامة بلا اسم مرفوضة', req('/api/fine', {'eid': r6['id'], 'act': 'fine'})[0] == 400)
+    check('💸 غرامة على أحمد', req('/api/fine', {'eid': r6['id'], 'act': 'fine', 'who': 'أحمد'})[0] == 200)
+    req('/api/fine', {'eid': e10, 'act': 'fine', 'who': 'علي'})
+    fs = state()['fines']
+    check('غرامات الشهر: أحمد 100,000 وعلي 100,000', fs['total'] == 200000 and {p['who']: p['iqd'] for p in fs['people']} == {'أحمد': 100000, 'علي': 100000}, fs)
+    req('/api/fine', {'eid': e10, 'act': 'excuse'})
+    check('«✓ مو مخالفة» يشيل الغرامة', state()['fines']['total'] == 100000 and next(e for e in state()['feed'] if e['id'] == e10)['fine']['st'] == 'excused')
+    check('حدث عادي ما ينغرّم', req('/api/fine', {'eid': e1, 'act': 'fine', 'who': 'أحمد'})[0] == 400)
     check('زر «📦 راح أعبّي»', req('/api/staff', {'id': sid, 'why': 'restock', 'min': 3})[0] == 200)
     time.sleep(2); before = ids(); sc.put(1)
     r1 = wait(lambda: next((e for e in state()['feed'] if e['id'] not in before and e['kind'] in ('returned', 'restock')), None), 15)
     e1_ = next((e for e in state()['feed'] if e['id'] == e1), {})
     check('بوضع التعبئة: حتى علبة وحدة = تعبئة، وما تغطي السرقة', r1 and r1['kind'] == 'restock' and not e1_.get('sold'), (r1, e1_))
+    check('التعبئة بالزر مو مخالفة', r1 and not r1.get('viol'), r1)
     req('/api/staff', {'id': sid, 'why': 'off'}); check('«↩ رجعت» بالزر', req('/api/sold', {'eid': e1, 'why': 'back'})[0] == 200 and next(e for e in state()['feed'] if e['id'] == e1)['why'] == {'back': 1})
     # 🔌 الربط (API): مفتاح، مبيعات بالفاتورة، أحداث، webhook موقّع
     import hmac, hashlib
@@ -224,6 +237,8 @@ try:
     else: check('API: المقطع بالمفتاح (Range)', False, 'ماكو حدث بمقطع')
     check('API: المقطع بلا مفتاح مرفوض', ev3 and req(ev3['clip'], op=no)[0] == 401)
     check('API: الكاميرات بلا كلمات سر', api('/api/v1/cameras')[0] == 200)
+    st, fz = api('/api/v1/fines')
+    check('API: غرامات الشهر', st == 200 and fz['total'] == 100000 and fz['list'][0]['who'] == 'أحمد', fz)
     req('/api/webhooks', {'delete': W.get('id')})
     check('حذف المفتاح يوقفه', req('/api/keys', {'delete': json.load(open(os.path.join(tmp, 'qistas.json')))['api_keys'][0]['id']})[0] == 200 and api('/api/v1/ping')[0] == 401)
     st, b, _ = req('/api/keys', {'name': 'الكاميرات'}); AK = {'Authorization': 'Bearer ' + json.loads(b)['r']['key']}
