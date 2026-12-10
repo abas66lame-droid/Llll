@@ -1426,7 +1426,9 @@ const ENG = {
         // (بحث وتطوير 2026-12-09، swapbox) تبديل المنتج بعلبة ثانية بنفس الحجم (أرخص أو فارغة بلون ثاني) كان «إضافة» وبس: الحرامي يطلع بالأصلية.
         // المكان اللي تغيّر كان قطعة واضحة تختلف عن اللي حواليها (bo عالي: 0.23 بالتبديل، 0.09–0.11 لقطعة تنحط قدّام أو جنطة)، والقطعة الجديدة
         // ما تشبهها: حالة شيل بمهلة أطول (5 د، 40 ث بالاختبار)؛ إذا انشالت الجديدة ورجعت الأصلية تنسكر «رجعت» وحدها
-        if(!night && a.bo >= 0.18 && DET.sigSim(a.before, a.after) < 0.3){ this.newRemoval(a.z, a.reg, c, night, a.before, '🔁 قطعة ثانية صارت مكان المنتج (تبديل؟): تأكد إن المنتج الأصلي بعده موجود.', isTest() ? 40 : Math.max(300, grace() * 60)); continue; }
+        // (repeatfalse) لمعة ضوء بيضاء على العلبة تروح فترجع العلبة تبين: «الجديدة» هي نفس اللي كان بالمكان قبل حالة سابقة هنا = رجوع، مو تبديل
+        const restores = () => S.events.some(e => e.zone === a.z.id && e.ref && e.box && now() - e.t_start < 7200 && bIoU(a.reg, e.box) > 0.4 && (g => g && g.length === e.ref.length && thumbDiff(e.ref, g) < 0.15)(grayThumb(c, e.box)));
+        if(!night && a.bo >= 0.18 && DET.sigSim(a.before, a.after) < 0.3 && !restores()){ this.newRemoval(a.z, a.reg, c, night, a.before, '🔁 قطعة ثانية صارت مكان المنتج (تبديل؟): تأكد إن المنتج الأصلي بعده موجود.', isTest() ? 40 : Math.max(300, grace() * 60)); continue; }
         this.newInfo(a.z, a.reg, 'added', c, 'ظهرت قطعة جديدة أمام ما خلفها.'); continue; }
       // (أمثلة معلّمة) تغيّر بلا يد قطبيته تميل للنقص (≤ -0.15) كان يُسجَّل «إضافة» وهو شيل: يُعامل شيلاً بمهلة
       if(a.reg.type === 'rem' || a.pol < -0.15) this.newRemoval(a.z, a.reg, c, night, a.before);
