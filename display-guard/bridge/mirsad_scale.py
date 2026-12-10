@@ -8,7 +8,7 @@
 #     بنص الطريق = «❓ كم علبة طلعت؟». شيل ورجوع بنفس الثواني (لمسة) = ولا شي
 #   • ميلان بطيء (حرارة، زحف الخلية) ينبلع بهدوء، فما يصير حدث
 #   • كل حدث وياه صورة الكاميرا المربوطة لحظة ما الإيد كانت على العلّاگة
-import json, os, shutil, socket, statistics, threading, time, urllib.request, collections
+import json, os, re, shutil, socket, statistics, subprocess, threading, time, urllib.request, collections
 
 def jread(fp, d=None):
     for f in (fp, fp + '.bak'):   # (مراجعة 2026-12-08) ملف انقطع وقت الحفظ (كهرباء) ينقرا من النسخة الاحتياطية: قبل كانت المعايرة تروح بصمت
@@ -74,30 +74,94 @@ class Det:
         self.base, self.cand, self.moving = m, None, False
         return ev
 
+class Rec:
+    """(قرار المستخدم 2026-12-10: «الوزن هو الحَكَم والكاميرا تلتقط لحظة نقص الوزن») مسجّل آخر 80 ثانية لكل كاميرا مربوطة بميزان:
+    مقاطع 2 ث من البث الرئيسي بلا إعادة ترميز (-c copy، ما يتعب المعالج)، ومنها نقص مقطع الحدث: 5 ث قبل ما الإيد توصل للعلّاگة لحد 10 ث بعد النقص.
+    src(cam) -> (المدخل، ملف؟) أو None."""
+    SEG, WRAP = 2, 40
+    def __init__(self, d, ff, src, log=lambda m: None):
+        self.D, self.FF, self.src, self.log = d, ff, src, log; self.run = {}; self.lock = threading.Lock(); self.restarts = 0
+    def dir(self, cam): return os.path.join(self.D, 'ring', re.sub(r'[^\w-]', '_', cam)[:60])
+    def want(self, cams):
+        with self.lock:
+            for c in cams:
+                if c and c not in self.run:
+                    self.run[c] = True; threading.Thread(target=self.loop, args=(c,), daemon=True).start()
+            for c in list(self.run):
+                if c not in cams: self.run[c] = False; self.run.pop(c, None)
+    def loop(self, cam):
+        rd = self.dir(cam); os.makedirs(rd, exist_ok=True)
+        while self.run.get(cam):
+            cc = self.src(cam)
+            if not cc or not self.FF: time.sleep(5); continue
+            for f in os.listdir(rd):
+                try: os.remove(os.path.join(rd, f))
+                except OSError: pass
+            inp = ['-re', '-stream_loop', '-1', '-i', cc[0]] if cc[1] else ['-rtsp_transport', 'tcp', '-timeout', '10000000', '-i', cc[0]]
+            args = [self.FF, '-nostdin', '-loglevel', 'error', *inp, '-map', '0:v:0', '-c', 'copy', '-f', 'segment', '-segment_time', str(self.SEG),
+                    '-segment_wrap', str(self.WRAP), '-reset_timestamps', '1', '-segment_format', 'mpegts', os.path.join(rd, 's%02d.ts')]
+            t0 = time.time()
+            try: p = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            except Exception as e: self.log('[ميزان] تسجيل الكاميرا %s ما اشتغل: %s' % (cam, e)); time.sleep(10); continue
+            while p.poll() is None and self.run.get(cam):
+                time.sleep(3)
+                fs = [os.path.getmtime(os.path.join(rd, f)) for f in os.listdir(rd) if f.endswith('.ts')]
+                if time.time() - max(fs or [t0]) > 30: self.log('[ميزان] تسجيل الكاميرا %s متجمّد 30 ث، أعيد تشغيله' % cam); break
+            try: p.kill(); p.wait(5)
+            except Exception: pass
+            if self.run.get(cam): self.restarts += 1; time.sleep(3)
+    def clip(self, cam, t0, t1, out):
+        """مقطع من t0 لحد t1 (وقت الحاسبة). المقطع اللي ينكتب هسة ما ندخله. يرجّع True إذا انكتب."""
+        rd = self.dir(cam)
+        try: fs = sorted(((os.path.getmtime(os.path.join(rd, f)), os.path.join(rd, f)) for f in os.listdir(rd) if f.endswith('.ts')))
+        except OSError: return False
+        fs = fs[:-1]   # الأحدث بعده ينكتب
+        pick = [f for m, f in fs if m >= t0 and m - self.SEG - 0.5 <= t1]
+        if not pick: return False
+        lst = out + '.txt'
+        with open(lst, 'w', encoding='utf-8') as f:
+            for x in pick: f.write("file '%s'\n" % x.replace('\\', '/').replace("'", "'\\''"))
+        try:
+            r = subprocess.run([self.FF, '-nostdin', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', lst, '-c', 'copy', '-movflags', '+faststart', out],
+                               capture_output=True, timeout=60, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            return r.returncode == 0 and os.path.exists(out) and os.path.getsize(out) > 1000
+        except Exception: return False
+        finally:
+            try: os.remove(lst)
+            except OSError: pass
+
 class Scales:
     CALIB_S, RESTOCK_GAP = 180, 60
-    def __init__(self, d, snap=None, log=lambda m: None, hosts=lambda: [], tick=0.3):
-        self.D = d; os.makedirs(os.path.join(d, 'img'), exist_ok=True)
+    SALE_WAIT = int(os.environ.get('MIRSAD_SALE_WAIT') or 1800)   # (قرار المستخدم 2026-12-10) العلبة اللي طلعت وما انباعت خلال نص ساعة = إنذار
+    CLIP_PRE, CLIP_POST = 5, 10
+    def __init__(self, d, snap=None, log=lambda m: None, hosts=lambda: [], tick=0.3, rec=None, alert=None, is_open=lambda: True):
+        self.D = d; os.makedirs(os.path.join(d, 'img'), exist_ok=True); os.makedirs(os.path.join(d, 'clip'), exist_ok=True)
         self.snap, self.log, self.hosts, self.tick = snap, log, hosts, tick
+        self.rec, self.alert, self.is_open = rec, alert, is_open
         self.cfg = jread(self.p('scales.json'), {}) or {}; self.ev = jread(self.p('events.json'), []) or []
         self.dev = {}; self.lock = threading.RLock(); self.det = {}; self.live = {}; self.hand = {}; self.calib = {}   # الميزان ← وقت ضغط «عرّفه وزن العلبة»
-        threading.Thread(target=self.discover_loop, daemon=True).start()
+        threading.Thread(target=self.discover_loop, daemon=True).start(); threading.Thread(target=self.sale_loop, daemon=True).start()
+        self.rec_sync()
     def p(self, *a): return os.path.join(self.D, *a)
     def save(self):
         with self.lock:
             drop = self.ev[:-3000]; self.ev = self.ev[-3000:]
             jwrite(self.p('scales.json'), self.cfg); jwrite(self.p('events.json'), self.ev)
-        for e in drop:   # صور الأحداث القديمة تنمسح وياها (مئات العلّاگات = گيگات)
-            if e.get('img'):
-                try: os.remove(self.p('img', e['img']))
-                except OSError: pass
+        for e in drop:   # صور ومقاطع الأحداث القديمة تنمسح وياها (مئات العلّاگات = گيگات)
+            for k, sub in (('img', 'img'), ('img_a', 'img'), ('clip', 'clip')):
+                if e.get(k):
+                    try: os.remove(self.p(sub, e[k]))
+                    except OSError: pass
     def clean_img(self, days=40):
         old = time.time() - days * 86400
-        try:
-            for f in os.listdir(self.p('img')):
-                fp = self.p('img', f)
-                if os.path.getmtime(fp) < old: os.remove(fp)
-        except OSError: pass
+        for sub in ('img', 'clip'):
+            try:
+                for f in os.listdir(self.p(sub)):
+                    fp = self.p(sub, f)
+                    if os.path.getmtime(fp) < old: os.remove(fp)
+            except OSError: pass
+    def rec_sync(self):
+        if self.rec: self.rec.want({c.get('cam') for c in self.cfg.values() if c.get('cam')} - {''})
 
     # ---------- إيجاد القطع ----------
     def discover(self, extra=()):
@@ -198,6 +262,7 @@ class Scales:
         if sid in self.calib and ev['t0'] >= self.calib[sid] - 0.5 and abs(ev['d']) >= 20 * nz and not (u and ev['d'] * u < 0):   # «شيل علبة وحدة هسة»: أول تغيير بعد الضغطة = علبة وحدة
             self.calib.pop(sid, None); c['unit_d'] = ev['d']; c['samples'] = [ev['d']]; c['alt'] = []; self.det[sid].unit_d = ev['d']
             e.update(n=1, x=1.0, kind='taken', calib=True); self.log('[ميزان] %s: عرفنا وزن العلبة' % c['name'])
+            if getattr(self, 'on_calib', None): threading.Thread(target=self.on_calib, daemon=True).start()   # أول ميزان جاهز: وضع الوزن ينشغل
         elif u:   # وقت المعايرة: تغيير ما ينفع معايرة (بالاتجاه المعاكس) ينحسب بوزن العلبة القديم
             x = ev['d'] / u; n = round(x); e['x'] = round(x, 2)
             if n <= -3 or x < -2.5: e.update(n=min(n, -3), kind='restock')   # علّگوا علب جديدة (تعبئة): مو «رجعت»، وما تنقص عدد اليوم
@@ -209,6 +274,9 @@ class Scales:
                     and 0 <= ev['t'] - last['t'] < 20 and e['n'] == -last['n']:
                 last['kind'] = e['kind'] = 'touch'; last['undo'] = e['id']   # شالها ورجّعها بنفس الثواني: ولا شي
             self.ev.append(e)
+            if e['kind'] == 'taken' and (e['n'] or 0) > 0 and not e.get('calib'): self.sale_wait(e, ev['t'])
+            cam = c.get('cam')
+            if cam and (self.rec or self.snap): threading.Thread(target=self.evidence, args=(e['id'], cam, ev['t0'], ev['t']), daemon=True).start()
             if e['kind'] == 'returned':   # (مراجعة 2026-12-08) تعبئة علبة علبة (3 ث بين كل وحدة) كانت تطلع «رجعت 1» ×10 وتنقص عدد اليوم 10
                 chain, tn = [], e['t']
                 for p in reversed(self.ev):
@@ -218,6 +286,79 @@ class Scales:
                 if -sum(p['n'] or 0 for p in chain) >= 3:
                     for p in chain: p['kind'] = 'restock'
         self.save(); return e
+    # ---------- الدليل: مقطع + صورة بعد ----------
+    def evidence(self, eid, cam, t0, t1):
+        if self.snap:
+            try: jpg = self.snap(cam)
+            except Exception: jpg = None
+            if jpg:
+                f = '%s_a.jpg' % eid; open(self.p('img', f), 'wb').write(jpg)
+                with self.lock:
+                    e = self.find(eid)
+                    if e: e['img_a'] = f
+        if not self.rec: return
+        end = t1 + self.CLIP_POST; time.sleep(max(0, end - time.time()) + self.rec.SEG + 1.5)   # المقطع اللي يغطي آخر ثانية لازم يتسكّر أول
+        f = '%s.mp4' % eid; ok = self.rec.clip(cam, t0 - self.CLIP_PRE, end, self.p('clip', f))
+        with self.lock:
+            e = self.find(eid)
+            if e: e['clip'] = f if ok else ''; e['clip_done'] = True
+        if not ok: self.log('[ميزان] مقطع الحدث %s ما انقص (الكاميرا %s ما كانت تسجّل)' % (eid, cam))
+        self.save()
+    def find(self, eid): return next((x for x in reversed(self.ev) if x['id'] == eid), None)
+
+    # ---------- البيع: كل علبة تطلع تنتظر بيعها، وإلا إنذار ----------
+    def sale_wait(self, e, t):
+        shut = not self.is_open()   # بعد الدوام ماكو بيع: إنذار فوري
+        e.update(sale='wait', due=t + (0 if shut else self.SALE_WAIT), shut=shut or None, sold=0)
+    def sold(self, j):
+        """زر «✓ انباعت» (أو «✗ ما انباعت = إنذار هسة») من الصفحة."""
+        with self.lock:
+            e = self.find(str(j.get('eid') or ''))
+            if not e or e.get('sale') not in ('wait', 'alert', 'sold'): raise ValueError('الحدث ما ينتظر بيع')
+            if j.get('no'): e.update(due=time.time()) if e['sale'] == 'wait' else None
+            else: e.update(sale='sold', sold=e.get('n') or 1, by='يدوي')
+        self.save(); return e.get('sale')
+    def sales(self, j):
+        """مبيعات الكاشير: [{"code": "123", "qty": 1, "t": وقت}]. كل علّاگة إلها رمز منتج (code)؛ البيع يغطي أقدم علب طالعة من نفس الرمز
+        طلعت قبل البيع أو بعده بنص ساعة."""
+        n = 0
+        with self.lock:
+            for it in (j.get('items') or [])[:2000]:
+                code, q = str(it.get('code') or '').strip(), int(it.get('qty') or 1); t = float(it.get('t') or time.time())
+                if not code or q <= 0: continue
+                hooks = {sid for sid, c in self.cfg.items() if str(c.get('code') or '').strip() == code}
+                for e in self.ev:
+                    if q <= 0: break
+                    if e['sid'] in hooks and e.get('sale') in ('wait', 'alert') and abs(e['t'] - t) <= self.SALE_WAIT:
+                        k = min(q, (e.get('n') or 1) - (e.get('sold') or 0)); e['sold'] = (e.get('sold') or 0) + k; q -= k; n += k
+                        if e['sold'] >= (e.get('n') or 1): e.update(sale='sold', by='الكاشير')
+        self.save(); return n
+    def sale_loop(self):
+        while True:
+            time.sleep(min(5, max(0.5, self.SALE_WAIT / 10)))
+            try:
+                now, go = time.time(), []
+                with self.lock:
+                    for e in self.ev[-500:]:
+                        if e.get('sale') == 'wait':
+                            if e['kind'] != 'taken' or (e.get('n') or 0) <= 0: e['sale'] = None; continue   # صارت «لمسة» أو صحّحتها
+                            if now < e['due']: continue
+                            if not e.get('clip_done') and self.rec and self.cfg[e['sid']].get('cam') and now < e['due'] + 60: continue   # ننتظر المقطع شوية
+                            e['sale'] = 'alert'; e['alert_t'] = now; go.append(dict(e))
+                        elif e.get('sale') == 'alert' and e.get('tg') == 'fail' and now - (e.get('tg_t') or 0) > 60 and now - e['alert_t'] < 12 * 3600:
+                            go.append(dict(e))   # الإنترنت كان مقطوع: نعيد كل دقيقة لحد 12 ساعة
+                if go: self.save()
+                for e in go:
+                    ok = False
+                    if self.alert:
+                        try: ok = bool(self.alert(e, dict(self.cfg.get(e['sid']) or {}), self.p('clip', e['clip']) if e.get('clip') else None,
+                                                  self.p('img', e['img']) if e.get('img') else None, self.p('img', e['img_a']) if e.get('img_a') else None))
+                        except Exception as x: self.log('[ميزان] الإنذار ما وصل: %s' % x)
+                    with self.lock:
+                        f = self.find(e['id'])
+                        if f: f['tg'] = 'sent' if ok else 'fail'; f['tg_t'] = time.time()
+                    self.save()
+            except Exception as x: self.log('[ميزان] فحص البيع: %s' % x)
     def fix(self, j):
         """المستخدم يصحّح حدث: n = كم علبة طلعت (سالب = رجعت، 0 = ولا شي)، أو restock = علّگوا علب جديدة. وزن العلبة يتعدّل من تصحيحاتك."""
         eid = str(j.get('eid') or '')
@@ -230,6 +371,8 @@ class Scales:
             n = int(j.get('n'))
             if not -200 <= n <= 200: raise ValueError('العدد غير صالح')
             e.update(n=n, fixed=True, kind='taken' if n > 0 else 'returned' if n < 0 else 'touch')
+            if n > 0 and not e.get('sale'): self.sale_wait(e, e['t'])
+            elif n <= 0 and e.get('sale') in ('wait', 'alert'): e['sale'] = None
             if n and (not u or abs(e['d'] / n / u - 1) < 0.15):   # بس التصحيح اللي يطابق وزن العلبة يعدّله (علبة أثقل من نوع ثاني ما تخربه)
                 c['samples'] = (c.get('samples') or [])[-19:] + [e['d'] / n]; c['unit_d'] = statistics.median(c['samples']); self.det[e['sid']].unit_d = c['unit_d']; c['alt'] = []
             elif n:   # ما يطابق: إذا 3 تصحيحات ورا بعض متفقة بينها، فوزن العلبة المحفوظ هو الغلط (معايرة خربانة) ← ناخذ الجديد
@@ -245,7 +388,8 @@ class Scales:
         if sid not in self.cfg: raise ValueError('الميزان مو موجود')
         c = self.cfg[sid]
         if 'name' in j: c['name'] = str(j['name'])[:40] or c['name']
-        if 'cam' in j: c['cam'] = str(j['cam'])[:80]
+        if 'cam' in j: c['cam'] = str(j['cam'])[:80]; self.rec_sync()
+        if 'code' in j: c['code'] = str(j['code']).strip()[:40]   # رمز المنتج بالكاشير (باركود) حتى المبيعات تنطابق
         if j.get('calib'):   # (مراجعة 2026-12-08) معايرة جديدة تنسى وزن العلبة القديم وقتها (لو كان غلط، مثلاً 3 علب، الشيل الوحد كان ينبلع كميلان)
             self.calib[sid] = time.time(); self.det[sid].unit_d = None
         if 'now' in j:   # «كم علبة بيها هسة؟»: منها نعرف وزن العلّاگة فارغة
@@ -279,10 +423,11 @@ class Scales:
             tn = time.time(); online = bool(d.get('ok') and tn - d['ok'] < 5); sensor = online and tn - (d.get('new') or 0) < 5
             now = round((det.level - c['empty']) / -u) if det and det.level is not None and u and c.get('empty') is not None else None
             lv = list(self.live.get(sid) or [])[-120:]; base = det.base if det and det.base is not None else (lv[-1][1] if lv else 0)
-            out.append({'id': sid, 'name': c['name'], 'cam': c.get('cam') or '', 'online': online, 'err': d.get('err') or '', 'fill': fill,
+            out.append({'id': sid, 'name': c['name'], 'cam': c.get('cam') or '', 'code': c.get('code') or '', 'online': online,
+                        'wait': sum(1 for e in E if e.get('sale') == 'wait'), 'alerts': sum(1 for e in E if e.get('sale') == 'alert'), 'err': d.get('err') or '', 'fill': fill,
                         'sensor': (sensor and tn - ((d.get('dead_h') or {}).get(sid) or 0) > 5) or not online, 'sat': bool(tn - ((d.get('sat_h') or {}).get(sid) or 0) < 30), 'board': self.parent(sid), 'hook': int(sid.split(':h')[1]) if ':h' in sid else 1,
                         'addr': d.get('addr') or '', 'fw': d.get('fw'), 'calibrated': bool(u), 'calibrating': sid in self.calib, 'moving': bool(det and det.moving),
                         'out': taken - back, 'taken': taken, 'back': back, 'ask': sum(1 for e in E if e['kind'] == 'unsure'), 'now': now,
                         'live': [[t, round((v - base) / -u, 2) if u else round(v - base)] for t, v in lv[::2]],
                         'events': [dict(e) for e in sorted(E, key=lambda e: -e['t'])[:100]]})
-        return {'day': day, 'scales': out}
+        return {'day': day, 'scales': out, 'sale_wait': self.SALE_WAIT}

@@ -1975,14 +1975,15 @@ class H(BaseHTTPRequestHandler):
             except Exception: return self.plain(400)
             with open(os.path.join(HERE, 'g2r_on.json'), 'w') as fh: json.dump({'on': on}, fh)
             cam_log('العرض بلا إعادة ترميز (go2rtc): %s باليد' % ('تشغّل' if on else 'انطفى')); return self.plain(200, {'ok': True, 'on': on})
-        if route in ('scale/set', 'scale/fix'):
+        if route in ('scale/set', 'scale/fix', 'scale/sold', 'scale/sales', 'scale/mode'):
             n = int(self.headers.get('Content-Length', 0) or 0)
-            if n > 16 * 1024 or not self.local_host(): self.rfile.read(n); return self.plain(403)
+            if n < 0 or n > (4 * 1024 * 1024 if route == 'scale/sales' else 16 * 1024) or not self.local_host() or not self.own_page(): self.rfile.read(max(0, n)); return self.plain(403)
             try: j = json.loads(self.rfile.read(n).decode('utf-8') or '{}')
             except Exception: return self.plain(400)
             if not isinstance(j, dict): return self.plain(400)   # (مراجعة 2026-12-08) جسم «[]» كان يطيّح الطلب
             if not SCALES: return self.plain(503, {'error': 'الميزان ما اشتغل'})
-            try: return self.plain(200, {'ok': True, 'r': SCALES.set(j) if route == 'scale/set' else SCALES.fix(j)})
+            if route == 'scale/mode': return self.plain(200, {'ok': True, 'r': weight_mode(bool(j.get('weight')), True)})
+            try: return self.plain(200, {'ok': True, 'r': {'scale/set': SCALES.set, 'scale/fix': SCALES.fix, 'scale/sold': SCALES.sold, 'scale/sales': SCALES.sales}[route](j)})
             except (ValueError, TypeError) as e: return self.plain(400, {'error': str(e)})
         if route.startswith('count/'):
             n = int(self.headers.get('Content-Length', 0) or 0)
@@ -2351,11 +2352,15 @@ class H(BaseHTTPRequestHandler):
             if not self.local_host(): return self.plain(403)
             if path == 'scale': self.head(200, 'text/html; charset=utf-8'); self.wfile.write(bundled('scale.html')); return
             if not SCALES: return self.plain(503, {'error': 'الميزان ما اشتغل'})
-            if path == 'scale/state.json': return self.plain(200, SCALES.state() | {'cams': [{'id': c['id'], 'name': c.get('name', c['id']), 'wall': c['id'] in (CFG.get('wall') or [])} for c in CFG.get('cameras', [])]})
+            if path == 'scale/state.json': return self.plain(200, SCALES.state() | {'weight': weight_mode(), 'tg': bool(tg_cfg()[0]), 'cams': [{'id': c['id'], 'name': c.get('name', c['id']), 'wall': c['id'] in (CFG.get('wall') or [])} for c in CFG.get('cameras', [])]})
             if path == 'scale/img':
                 f = (qs.get('f') or [''])[0]
-                if not re.fullmatch(r'e\d+\.jpg', f) or not os.path.exists(SCALES.p('img', f)): return self.plain(404)
+                if not re.fullmatch(r'e\d+(_a)?\.jpg', f) or not os.path.exists(SCALES.p('img', f)): return self.plain(404)
                 self.head(200, 'image/jpeg'); self.wfile.write(open(SCALES.p('img', f), 'rb').read()); return
+            if path == 'scale/clip':   # مقطع الحدث (من 5 ث قبل الإيد لحد 10 ث بعد النقص)
+                f = (qs.get('f') or [''])[0]
+                if not re.fullmatch(r'e\d+\.mp4', f) or not os.path.exists(SCALES.p('clip', f)): return self.plain(404)
+                self.head(200, 'video/mp4'); self.wfile.write(open(SCALES.p('clip', f), 'rb').read()); return
             return self.plain(404)
         if path == 'store/wait':   # انتظار طويل: يرجع فوراً أول ما إطار ثاني يغيّر شي
             if not self.local_host(): return self.plain(403)
@@ -2610,7 +2615,7 @@ addEventListener('message',ev=>{ if(ev.source!==parent||!/^http:\/\/k[a-z0-9]+\.
 let n=0, gap=0, last=performance.now(); const raf=()=>{ const t=performance.now(); gap=Math.max(gap,t-last); last=t; n++; requestAnimationFrame(raf); }; requestAnimationFrame(raf);
 setInterval(()=>{ try{ const v=gon()&&G.el.video; parent.postMessage({mirsadView:1,w:v?v.videoWidth:a.naturalWidth,fw:v?v.videoWidth:b.naturalWidth,full:full&&(!!v||!b.hidden),held:held&&!c.hidden,gap:Math.round(gap),n:n,vw:innerWidth,vh:innerHeight,mode:v?'g2r':'mjpeg'},'*'); }catch(e){} gap=0; },1000);
 </script></body></html>'''
-UI_VER, UI_RE, APP = 10, re.compile(rb'<meta name="mirsad-ui" content="(\d+)"'), {'fp': '', 'old': False}
+UI_VER, UI_RE, APP = 11, re.compile(rb'<meta name="mirsad-ui" content="(\d+)"'), {'fp': '', 'old': False}
 def ui_ver(fp):
     try:
         m = UI_RE.search(open(fp, 'rb').read(4096)); return int(m.group(1)) if m else 0
@@ -2794,10 +2799,65 @@ def scale_snap(cid):
     cam = next((x for x in CFG.get('cameras', []) if x.get('id') == cid), None)
     if not cam: return None
     THUMB.pop(cid, None); return thumb(CFG, cam)
+def page_cfg():
+    try: return json.loads(STORE['d'].get('haris_cfg') or '{}') or {}
+    except Exception: return {}
+def shop_open():
+    """نفس «بعد الدوام» مال الصفحة: ساعات الدوام من إعداداتها (افتراضي 09:00–23:00)."""
+    c = page_cfg(); m = lambda x: (lambda h: int(h[0]) * 60 + int(h[1]))((str(x or '0:0') + ':0').split(':')[:2])
+    try: o, cl = m(c.get('open') or '09:00'), m(c.get('close') or '23:00')
+    except ValueError: return True
+    if o == cl: return True
+    lt = time.localtime(); cur = lt.tm_hour * 60 + lt.tm_min
+    return (o <= cur < cl) if o < cl else (cur >= o or cur < cl)
+def tg_cfg():
+    c = page_cfg(); return str(c.get('tgToken') or '').strip(), str(c.get('tgChat') or '').strip()
+TG_API = os.environ.get('MIRSAD_TG_API') or 'https://api.telegram.org'
+def tg_send(method, fields, files=()):
+    """(2026-12-10) الجسر يدز للتلگرام بنفسه (إنذارات الميزان ما تنتظر صفحة كاميرا). files: [(الحقل، اسم، bytes، نوع)]. يرجّع True إذا Telegram قبلها."""
+    tok, chat = tg_cfg()
+    if not tok or not chat: return False
+    b = '----mirsad%d' % int(time.time() * 1000); body = b''
+    for k, v in dict(fields, chat_id=chat).items():
+        body += ('--%s\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n' % (b, k, v)).encode('utf-8')
+    for k, name, data, ct in files:
+        body += ('--%s\r\nContent-Disposition: form-data; name="%s"; filename="%s"\r\nContent-Type: %s\r\n\r\n' % (b, k, name, ct)).encode('utf-8') + data + b'\r\n'
+    body += ('--%s--\r\n' % b).encode()
+    rq = urllib.request.Request('%s/bot%s/%s' % (TG_API, tok, method), data=body, headers={'Content-Type': 'multipart/form-data; boundary=' + b})
+    try:
+        with urllib.request.urlopen(rq, timeout=60) as r: return bool(json.loads(r.read().decode('utf-8', 'replace')).get('ok'))
+    except Exception: return False
+def scale_alert(e, c, clip, img, img_a):
+    """علبة طلعت من العلّاگة وما انباعت: رسالة تلگرام بالمقطع (أو الصور إذا ماكو مقطع)."""
+    site = page_cfg().get('site') or 'الفرع'; n = e.get('n') or 1; left = n - (e.get('sold') or 0)
+    cam = next((x.get('name') or x['id'] for x in CFG.get('cameras', []) if x.get('id') == c.get('cam')), '')
+    txt = ('🌙 بعد الدوام: ' if e.get('shut') else '⚖️ ') + 'طلعت %d علبة من «%s»%s الساعة %s' % (left, c.get('name') or e['sid'], (' (كاميرا %s)' % cam) if cam else '', time.strftime('%H:%M', time.localtime(e['t'])))
+    txt += ('' if e.get('shut') else ' وما انباعت خلال %d دقيقة' % max(1, round(mirsad_scale.Scales.SALE_WAIT / 60))) + ' — %s' % site
+    if e.get('tg') == 'fail': txt = '⏰ متأخرة (الإنترنت كان مقطوع): ' + txt
+    if clip and os.path.exists(clip) and os.path.getsize(clip) < 48 * 1024 * 1024:
+        if tg_send('sendVideo', {'caption': txt, 'supports_streaming': 'true'}, [('video', 'mirsad.mp4', open(clip, 'rb').read(), 'video/mp4')]): return True
+    for f in (img, img_a):
+        if f and os.path.exists(f) and tg_send('sendPhoto', {'caption': txt}, [('photo', 'mirsad.jpg', open(f, 'rb').read(), 'image/jpeg')]): return True
+    return tg_send('sendMessage', {'text': txt})
+def weight_mode(on=None, by_user=False):
+    """(قرار المستخدم 2026-12-10 «بدل الكاميرا الذكية نعتمد الوزن») وضع الوزن: الكاميرا الذكية تنطفي بالكامل (البلاطات تعرض وتسجّل بس، ما تحلل
+    ولا تنذر) والإنذار من الميزان. ينشغل وحده أول ما ميزان يتعرّف على وزن العلبة، إلا إذا المستخدم طفّاه بيده."""
+    c = page_cfg()
+    if on is None: return bool(c.get('weightOnly'))
+    if not by_user and c.get('weightSet'): return bool(c.get('weightOnly'))
+    c['weightOnly'] = bool(on)
+    if by_user: c['weightSet'] = True
+    store_put('bridge', {'haris_cfg': json.dumps(c, ensure_ascii=False)}); cam_log('وضع الوزن: %s%s' % ('شغّال (الكاميرا الذكية طافية)' if on else 'طافي (الكاميرا الذكية تشتغل)', ' باليد' if by_user else ''))
+    return bool(on)
 def scale_start():
     global SCALES
     if not mirsad_scale: return
-    try: SCALES = mirsad_scale.Scales(os.path.join(HERE, 'scale'), snap=scale_snap, log=cam_log, hosts=lambda: CFG.get('scales') or [])
+    def src(cam):
+        cc = count_cam(cam, 1); return (cc[1], cc[2]) if cc else None   # البث الرئيسي (الصورة الكاملة) للمقاطع
+    try:
+        SCALES = mirsad_scale.Scales(os.path.join(HERE, 'scale'), snap=scale_snap, log=cam_log, hosts=lambda: CFG.get('scales') or [],
+                                     rec=mirsad_scale.Rec(os.path.join(HERE, 'scale'), FFMPEG, src, cam_log), alert=scale_alert, is_open=shop_open)
+        SCALES.on_calib = lambda: weight_mode(True)
     except Exception as e: print('الميزان ما اشتغل: %s' % e, flush=True)
 def bundled(name):
     for fp in [os.path.join(HERE, name)] + ([os.path.join(BUNDLE, name)] if BUNDLE else []):

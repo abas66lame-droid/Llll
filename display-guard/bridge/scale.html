@@ -13,7 +13,7 @@ button.b2{background:var(--p2);color:var(--ink);border:1px solid var(--ln);font-
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .big{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}.big div{flex:1;min-width:140px;background:var(--p2);border-radius:12px;padding:10px;text-align:center}.big b{display:block;font-size:34px;line-height:1.2}
 .dot{width:10px;height:10px;border-radius:50%;display:inline-block;background:var(--bad)}.dot.on{background:var(--ok)}
-.warn{background:#3a2c05;border:1px solid var(--gold);border-radius:12px;padding:12px;margin:10px 0}
+.warn,.tgw{background:#3a2c05;border:1px solid var(--gold);border-radius:12px;padding:12px;margin:10px 0}
 canvas{width:100%;height:90px;background:#081633;border-radius:10px;display:block}
 .q{border:2px solid var(--gold);border-radius:12px;padding:12px;margin:10px 0}.q img,.ev img{max-width:100%;border-radius:8px;background:#000}
 .nb{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.nb button{min-width:54px}
@@ -25,7 +25,7 @@ select,input{font:inherit;background:#081633;color:#fff;border:1px solid var(--l
 <main><div id="none" class="card" hidden><h2>ماكو ميزان متصل بعد</h2>
 <ol><li>شغّل قطعة الميزان (شاحن موبايل عادي).</li><li>أول مرة: من الموبايل اتصل بالواي فاي «Mirsad-Scale-…» (الرمز 12345678) واختار واي فاي المحل.</li>
 <li>خلي هالحاسبة على نفس الواي فاي/الشبكة. مِرصاد يلكَه وحده خلال ثواني.</li></ol><p class="mut" id="nonet"></p></div>
-<div id="list"></div></main><div id="toast"></div>
+<div id="mode" class="card" hidden></div><div id="list"></div></main><div id="toast"></div>
 <script>
 const $=s=>document.querySelector(s),E=x=>String(x==null?'':x).replace(/[<>&"]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c]));
 let ST=null,OPEN={};
@@ -33,6 +33,10 @@ function toast(t){const e=$('#toast');e.textContent=t;e.style.display='block';cl
 async function post(u,j){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(j)});const o=await r.json().catch(()=>({}));if(!r.ok)throw new Error(o.error||r.status);return o}
 const tm=t=>new Date(t*1000).toLocaleTimeString('ar-IQ',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
 const what=e=>e.kind==='taken'?'<b class="good">طلعت '+e.n+'</b>':e.kind==='returned'?'<b>رجعت '+(-e.n)+'</b>':e.kind==='touch'?'<span class="mut">لمسة (ولا شي)</span>':e.kind==='restock'?'<b>📦 تعبئة: انضافت '+(-e.n)+'</b>':'<b class="flag">❓ مو متأكد</b>';
+const left=e=>Math.max(0,Math.ceil((e.due-Date.now()/1000)/60));
+const sale=e=>!e.sale?'':e.sale==='wait'?'<div class="row" style="margin-top:4px"><b class="flag">⏳ تنتظر البيع'+(e.shut?'':' (باقي '+left(e)+' د)')+'</b><button class="b" data-sold="'+E(e.id)+'">✓ انباعت</button><button class="b b2" data-nosale="'+E(e.id)+'">🚨 ما انباعت، نبّه هسة</button></div>'
+ :e.sale==='sold'?'<div class="good">✓ انباعت'+(e.by?' ('+E(e.by)+')':'')+'</div>':'<div class="bad"><b>🚨 '+(e.shut?'طلعت بعد الدوام':'طلعت وما انباعت')+'</b> · '+(e.tg==='sent'?'الإنذار وصل للتلگرام':e.tg==='fail'?'الإنذار ما وصل بعد (يعيد كل دقيقة)':'يدز الإنذار…')+' <button class="b b2" data-sold="'+E(e.id)+'">طلعت انباعت</button></div>';
+const media=e=>(e.clip?'<video src="/scale/clip?f='+E(e.clip)+'" controls preload="none" style="width:260px;border-radius:8px;background:#000"></video>':'')+(e.img?'<img src="/scale/img?f='+E(e.img)+'" alt="" title="لحظة الإيد">':'')+(e.img_a?'<img src="/scale/img?f='+E(e.img_a)+'" alt="" title="بعد">':'');
 const nums=(e)=>'<div class="nb">'+[[-2,'رجعت 2'],[-1,'رجعت 1'],[0,'ولا شي'],[1,'1'],[2,'2'],[3,'3'],[4,'4'],[5,'5']].map(([n,l])=>'<button class="b'+(n<=0?' b2':'')+'" data-e="'+E(e.id)+'" data-n="'+n+'">'+l+'</button>').join('')+
  '<button class="b b2" data-e="'+E(e.id)+'" data-fill="1">📦 علّگوا علب جديدة (تعبئة)</button></div>';   // التعبئة ما تنقص «طلعت اليوم»
 function card(s){const q=s.events.find(e=>e.kind==='unsure'),cams=ST.cams.map(c=>'<option value="'+E(c.id)+'"'+(c.id===s.cam?' selected':'')+'>'+E(c.name)+'</option>').join('');
@@ -46,12 +50,18 @@ function card(s){const q=s.events.find(e=>e.kind==='unsure'),cams=ST.cams.map(c=
  (s.calibrated&&!s.calibrating?'<p class="mut" style="margin:0">العدّ غلط من البداية؟ <button class="b b2" data-calib>⚖️ أعد تعريف وزن العلبة</button></p>':s.calibrating&&s.calibrated?'<div class="warn">⏳ <b>هسة شيل علبة وحدة بس من العلّاگة، وانتظر ثانيتين.</b></div>':'')+
  '<canvas data-cv></canvas><p class="mut" style="margin:4px 0 0">الخط: الوزن آخر دقيقة '+(s.calibrated?'بالعلب (نزل = طلعت)':'(قبل المعايرة)')+'</p>'+
  (q?'<div class="q"><b>❓ كم علبة طلعت؟</b> <span class="mut">'+tm(q.t)+(q.x!=null?' · الوزن يكول تقريباً '+q.x:'')+'</span>'+(q.img?'<br><img src="/scale/img?f='+E(q.img)+'" alt="">':'')+nums(q)+'</div>':'')+
- '<h2 style="margin-top:10px">الأحداث اليوم</h2>'+(s.events.map(e=>'<div class="ev">'+(e.img?'<img src="/scale/img?f='+E(e.img)+'" alt="">':'')+'<div style="flex:1"><span class="mut">'+tm(e.t)+'</span> '+what(e)+(e.fixed?' <span class="mut">(صحّحتها)</span>':'')+(e.calib?' <span class="mut">(وزن العلبة)</span>':'')+
-  ' <button class="b b2" data-open="'+E(e.id)+'">✏️ صحّح</button>'+(OPEN[e.id]?nums(e):'')+'</div></div>').join('')||'<p class="mut">بعد ماكو أحداث اليوم.</p>')+'</div>'}
+ '<p class="mut" style="margin:6px 0 0">رمز المنتج بالكاشير (باركود) حتى المبيعات تنطابق: <input data-code value="'+E(s.code)+'" style="width:160px" dir="ltr"> <button class="b b2" data-codeb>حفظ</button>'+(s.wait?' · <b class="flag">⏳ '+s.wait+' تنتظر البيع</b>':'')+(s.alerts?' · <b class="bad">🚨 '+s.alerts+' ما انباعت</b>':'')+'</p>'+
+ '<h2 style="margin-top:10px">الأحداث اليوم</h2>'+(s.events.map(e=>'<div class="ev">'+media(e)+'<div style="flex:1"><span class="mut">'+tm(e.t)+'</span> '+what(e)+(e.fixed?' <span class="mut">(صحّحتها)</span>':'')+(e.calib?' <span class="mut">(وزن العلبة)</span>':'')+
+  ' <button class="b b2" data-open="'+E(e.id)+'">✏️ صحّح</button>'+sale(e)+(OPEN[e.id]?nums(e):'')+'</div></div>').join('')||'<p class="mut">بعد ماكو أحداث اليوم.</p>')+'</div>'}
 function spark(cv,L){const r=cv.getBoundingClientRect();cv.width=r.width*devicePixelRatio;cv.height=r.height*devicePixelRatio;const x=cv.getContext('2d');if(L.length<2)return;
  const vs=L.map(p=>p[1]),lo=Math.min(...vs,-1),hi=Math.max(...vs,1),t0=L[0][0],t1=L[L.length-1][0]||t0+1;x.strokeStyle='#35c8ff';x.lineWidth=2*devicePixelRatio;x.beginPath();
  L.forEach((p,i)=>{const X=(p[0]-t0)/Math.max(1,t1-t0)*cv.width,Y=cv.height-(p[1]-lo)/(hi-lo)*cv.height*0.9-cv.height*0.05;i?x.lineTo(X,Y):x.moveTo(X,Y)});x.stroke()}
 async function load(){try{ST=await (await fetch('/scale/state.json',{cache:'no-store'})).json()}catch(e){return}
+ const M=$('#mode');M.hidden=false;const mh='<div class="row"><h2>'+(ST.weight?'⚖️ وضع الوزن شغّال':'📷 الكاميرا الذكية شغّالة')+'</h2><span class="mut">'+(ST.weight?'الإنذار من الميزان بس: العلبة اللي تطلع وما تنباع خلال '+Math.round(ST.sale_wait/60)+' دقيقة (وبعد الدوام فوراً) توصلك بالتلگرام ويّا مقطعها. الكاميرات تعرض وتسجّل بس.':'الكاميرات تحلل الصورة وتنذر بنفسها.')+'</span>'+
+  '<button class="b b2" data-mode="'+(ST.weight?0:1)+'" style="margin-inline-start:auto">'+(ST.weight?'رجّع الكاميرا الذكية':'شغّل وضع الوزن')+'</button></div>'+
+  (ST.tg?'':'<div class="tgw">⚠ التلگرام مو مضبوط بإعدادات مِرصاد، فالإنذار يبقى بهالصفحة بس.</div>')+
+  '<div class="row" style="margin-top:8px"><span class="mut">مبيعات الكاشير (ملف CSV فيه رمز المنتج والكمية والوقت):</span><input type="file" id="sales" accept=".csv,.txt"></div>';
+ if(M._h!==mh&&document.activeElement!==$('#sales')){M._h=mh;M.innerHTML=mh}
  $('#none').hidden=!!ST.scales.length;const h=ST.scales.map(card).join('');const L=$('#list');
  const a=document.activeElement;if(L._h!==h&&!(a&&a.tagName==='INPUT'&&L.contains(a))){L._h=h;L.innerHTML=h}   // بس وقت تكتب رقم ما نعيد الرسم
  ST.scales.forEach(s=>{const cv=L.querySelector('[data-s="'+CSS.escape(s.id)+'"] [data-cv]');if(cv)spark(cv,s.live)})}
@@ -59,9 +69,20 @@ $('#list').onclick=async e=>{const c=e.target.closest('[data-s]');if(!c)return;c
  try{if(b.dataset.calib!=null){await post('/scale/set',{id,calib:1});toast('هسة شيل علبة وحدة')}
   else if(b.dataset.e){await post('/scale/fix',b.dataset.fill?{eid:b.dataset.e,restock:1}:{eid:b.dataset.e,n:+b.dataset.n});delete OPEN[b.dataset.e];toast('✓ انحفظ')}
   else if(b.dataset.open){OPEN[b.dataset.open]=!OPEN[b.dataset.open]}
+  else if(b.dataset.sold){await post('/scale/sold',{eid:b.dataset.sold});toast('✓ انحسبت مباعة')}
+  else if(b.dataset.nosale){await post('/scale/sold',{eid:b.dataset.nosale,no:1});toast('🚨 يدز الإنذار')}
+  else if(b.dataset.codeb!=null){await post('/scale/set',{id,code:c.querySelector('[data-code]').value});toast('✓ انحفظ الرمز')}
   else if(b.dataset.ren!=null){const v=prompt('اسم العلّاگة (مثلاً: سماعات بيض):');if(!v)return;await post('/scale/set',{id,name:v});toast('✓ انحفظ')}
   else if(b.dataset.nowb!=null){const v=c.querySelector('[data-now]').value;if(v==='')return toast('اكتب كم علبة بيها هسة');await post('/scale/set',{id,now:+v});toast('✓ انحفظ')}
   else return;}catch(x){toast('❌ '+x.message)}$('#list')._h='';load()};
 $('#list').onchange=async e=>{const c=e.target.closest('[data-s]');if(!c||e.target.dataset.cam==null)return;await post('/scale/set',{id:c.dataset.s,cam:e.target.value});toast('✓ انربطت الكاميرا');$('#list')._h='';load()};
+$('#mode').onclick=async e=>{const b=e.target.closest('[data-mode]');if(!b)return;
+ if(b.dataset.mode==='0'&&!confirm('ترجّع الكاميرا الذكية تحلل وتنذر؟'))return;try{await post('/scale/mode',{weight:b.dataset.mode==='1'});toast('✓ انحفظ')}catch(x){toast('❌ '+x.message)}$('#mode')._h='';load()};
+// ملف مبيعات الكاشير: نلگه عمود الرمز (باركود/رمز/code/sku/item) والكمية (qty/الكمية/عدد) والوقت (time/date/الوقت/التاريخ) من السطر الأول
+function parseSales(txt){const L=txt.replace(/^\ufeff/,'').split(/\r?\n/).filter(l=>l.trim());if(L.length<2)return[];const sp=L[0].includes(';')?';':L[0].includes('\t')?'\t':',';
+ const H=L[0].split(sp).map(h=>h.trim().toLowerCase()),f=re=>H.findIndex(h=>re.test(h));
+ const ci=f(/barcode|code|sku|item|باركود|رمز|كود/),qi=f(/qty|quantity|كمية|الكمية|عدد/),ti=f(/time|date|وقت|الوقت|تاريخ|التاريخ/);if(ci<0)throw new Error('ما لگيت عمود الرمز (باركود) بالسطر الأول');
+ return L.slice(1).map(l=>{const c=l.split(sp),t=ti>=0?Date.parse(String(c[ti]||'').trim().replace(' ','T')):NaN;return{code:String(c[ci]||'').trim(),qty:qi>=0?Math.max(1,parseInt(c[qi])||1):1,t:isNaN(t)?Date.now()/1000:t/1000}}).filter(x=>x.code)}
+$('#mode').onchange=async e=>{if(e.target.id!=='sales'||!e.target.files[0])return;try{const it=parseSales(await e.target.files[0].text());const r=await post('/scale/sales',{items:it});toast('✓ '+it.length+' سطر مبيعات، انطابقت '+r.r+' علبة')}catch(x){toast('❌ '+x.message)}e.target.value='';load()};
 load();setInterval(load,700);
 </script></body></html>

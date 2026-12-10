@@ -106,6 +106,8 @@ SCENARIOS = {
     'handmove2': ('handmove2.y4m', [ZL, ZR], 34, ONE_MOVE, MOCK_HAND),
     'movenohand': ('movenohand.y4m', [ZL, ZR], 34, ONE_MOVE, None, {'ai': False}),
     'handtake': ('handtake.y4m', [ZL, ZR], 30, lambda ev: [(z, s) for z, k, s in ev if k == 'removal'] == [('عارضة يسار', 'incident')], MOCK_HAND),
+    # وضع الوزن (قرار المستخدم 2026-12-10): نفس الشيل باليد، والكاميرا الذكية طافية = ولا حدث
+    'weightonly': ('handtake.y4m', [ZL, ZR], 30, lambda ev: not ev, MOCK_HAND, {'weightOnly': True}),
     'reveal': ('reveal.y4m', [ZL, ZR], 30, lambda ev: [(z, s) for z, k, s in ev if k == 'removal'] == [('عارضة يسار', 'incident')], MOCK_HAND),
     'handswap': ('handswap.y4m', [ZL, ZR], 34, lambda ev: [(z, s) for z, k, s in ev if k == 'removal'] == [('عارضة يسار', 'incident')] and not [1 for _, k, s in ev if k == 'moved' or s == 'moved'], MOCK_HAND),
     'putthentake': ('putthentake.y4m', [ZL, ZR], 34, lambda ev: [(z, s) for z, k, s in ev if k == 'removal'] == [('عارضة يمين', 'incident')] and not [1 for _, k, s in ev if k == 'moved' or s == 'moved'], MOCK_HAND),
