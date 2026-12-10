@@ -15,8 +15,8 @@ function scene(n,hand,t){   // صورة كاميرا مرسومة: لوح ثقو
 function img(n,hand,t){const k='i'+(++M.n)+'.jpg';M.imgs[k]=scene(n,hand,t);return k}
 function acc(e,w,m){if(m<=0)return 0;e.why=Object.assign({},e.why);e.why[w]=(e.why[w]||0)+m;e.sold=(e.sold||0)+m;if(e.sold>=e.n)e.sale='sold';return m}
 function add(n,t,extra){const before=M.packs+n;const e=Object.assign({id:'e'+Math.round(t*1000),sid:M.sc.id,t,d:-n,n,x:n,kind:n>0?'taken':'returned',fixed:false,img:img(before,true,t-1),img_a:img(before-n,false,t+2),clip_done:true},extra||{});
- if(n>0&&!e.sale){if(M.staff&&T()<M.staff[1]){e.staff=M.staff[0];e.sold=0;acc(e,M.staff[0],n)}else Object.assign(e,{sale:'wait',due:t+M.wait,sold:0})}
- if(n<0&&!extra){let k=-n;for(const p of M.ev.slice().reverse()){if(k<=0)break;if(p.kind=='taken'&&['wait','alert'].includes(p.sale))k-=acc(p,'back',Math.min(k,p.n-(p.sold||0)))}}
+ if(n>0&&!e.sale){if(M.staff&&T()<M.staff[1]&&M.staff[0]!='restock'){e.staff=M.staff[0];e.sold=0;acc(e,M.staff[0],n)}else Object.assign(e,{sale:'wait',due:t+M.wait,sold:0})}
+ if(n<0&&!extra&&M.staff&&T()<M.staff[1]&&M.staff[0]=='restock')e.kind='restock';else if(n<0&&!extra){let k=-n;for(const p of M.ev.slice().reverse()){if(k<=0)break;if(p.kind=='taken'&&['wait','alert'].includes(p.sale))k-=acc(p,'back',Math.min(k,p.n-(p.sold||0)))}}
  M.ev.push(e);return e}
 // أمثلة قبل ما يدخل: وحدة انباعت بالكاشير، ووحدة ما انباعت (تنبيه)
 add(1,T()-2600,{sale:'sold',sold:1,by:'الكاشير',why:{sold:1}});add(2,T()-1500,{sale:'alert',tg:'sent',alert_t:T()-1440});M.packs=20;
@@ -41,7 +41,7 @@ const API={
   if(j.calib)return err('بالتجربة الميزان معاير من قبل. بالحقيقي: تدوس هنا وتشيل علبة وحدة');return R({ok:true})},
  '/api/sold':j=>{const e=find(j.eid);if(!e||!['wait','alert','sold'].includes(e.sale))return err('الحدث ما ينتظر بيع');if(j.no){if(e.sale=='wait')e.due=T()}else if(e.sale!='sold'){const w=j.why||'sold',L=e.n-(e.sold||0),q=j.qty==null?L:parseInt(j.qty);
   if(!['sold','move','service','back'].includes(w))return err('السبب غير صالح');if(!(q>=1&&q<=L))return err('العدد لازم من 1 لـ '+L);acc(e,w,q);if(w=='sold')e.by='يدوي'}return R({ok:true})},
- '/api/staff':j=>{if(j.why=='off'){M.staff=null;return R({ok:true})}if(!['move','service'].includes(j.why))return err('السبب غير صالح');M.staff=[j.why,T()+(+j.min||3)*60];return R({ok:true,r:3})},
+ '/api/staff':j=>{if(j.why=='off'){M.staff=null;return R({ok:true})}if(!['move','service','restock'].includes(j.why))return err('السبب غير صالح');M.staff=[j.why,T()+(+j.min||3)*60];return R({ok:true,r:3})},
  '/api/fix':j=>{const e=find(j.eid);if(!e)return err('الحدث مو موجود');if(j.restock){Object.assign(e,{kind:'restock',fixed:true,sale:null});return R({ok:true})}
   const n=parseInt(j.n);if(isNaN(n)||Math.abs(n)>200)return err('العدد غير صالح');Object.assign(e,{n,fixed:true,kind:n>0?'taken':n<0?'returned':'touch'});
   if(n>0&&!e.sale)Object.assign(e,{sale:'wait',due:T()+M.wait});if(n<=0&&['wait','alert'].includes(e.sale))e.sale=null;return R({ok:true})},

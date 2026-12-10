@@ -271,19 +271,23 @@ class Scales:
             if getattr(self, 'on_calib', None): threading.Thread(target=self.on_calib, daemon=True).start()   # أول ميزان جاهز: وضع الوزن ينشغل
         elif u:   # وقت المعايرة: تغيير ما ينفع معايرة (بالاتجاه المعاكس) ينحسب بوزن العلبة القديم
             x = ev['d'] / u; n = round(x); e['x'] = round(x, 2)
-            if n <= -3 or x < -2.5: e.update(n=min(n, -3), kind='restock')   # علّگوا علب جديدة (تعبئة): مو «رجعت»، وما تنقص عدد اليوم
-            elif n != 0 and abs(x - n) <= 0.25: e.update(n=n, kind='taken' if n > 0 else 'returned')
+            if n <= -3 or x < -2.5:   # 3 علب أو أكثر انحطت سوا: تعبئة، إلا إذا عدد العلب الطالعة المنتظرة يغطيها (زبون رجّع 5 من 10)
+                n = min(n, -3)
+                back = abs(x - n) <= 0.25 and -n <= self._pending(sid) and not self._restocking(sid)
+                e.update(n=n, kind='returned' if back else 'restock')
+            elif n != 0 and abs(x - n) <= 0.25: e.update(n=n, kind='taken' if n > 0 else 'restock' if self._restocking(sid) else 'returned')
             elif n == 0 and abs(x) < 0.25: e.update(n=0, kind='touch')
         with self.lock:
             last = next((p for p in reversed(self.ev) if p['sid'] == sid), None)
             if last and e['kind'] in ('taken', 'returned') and last['kind'] in ('taken', 'returned') and not last.get('calib') and not last.get('fixed') \
                     and 0 <= ev['t'] - last['t'] < 20 and e['n'] == -last['n']:
                 last['kind'] = e['kind'] = 'touch'; last['undo'] = e['id']   # شالها ورجّعها بنفس الثواني: ولا شي
+                if last.get('cov'): self._uncover(last)   # رجّعها وشالها مرة ثانية: العلب الطالعة رجعت تنتظر
             self.ev.append(e)
             if last and last.get('undo') == e['id']: self._emit('update', last)
             if e['kind'] == 'taken' and (e['n'] or 0) > 0 and not e.get('calib'):
                 st = self.staff.get(sid)
-                if st and time.time() < st[0]: e['staff'] = st[1]; self._acc(e, st[1], e['n'])   # موظف داس «شيل للنقل/الصيانة» قبل ما يشيل: ما تنتظر بيع
+                if st and time.time() < st[0] and st[1] in ('move', 'service'): e['staff'] = st[1]; self._acc(e, st[1], e['n'])   # موظف داس «شيل للنقل/الصيانة» قبل ما يشيل: ما تنتظر بيع
                 else: self.sale_wait(e, ev['t'])
             if e['kind'] != 'touch': self._emit('event', e)   # بعد ما ينحسب انتظار البيع (أو وضع الموظف)
             cam = c.get('cam')
@@ -294,7 +298,11 @@ class Scales:
                     if p['sid'] != sid: continue
                     if p['kind'] not in ('returned', 'restock') or p.get('fixed') or tn - p['t'] > self.RESTOCK_GAP: break
                     chain.append(p); tn = p['t']
-                if -sum(p['n'] or 0 for p in chain) >= 3:
+                # (اختبار المستخدم 2026-12-10: 10 طلعت، 2 نقل، 2 بيع، 1 صيانة، 5 رجعن ورا بعض = كانت تنحسب «تعبئة» وتنبّه على 5)
+                # سلسلة رجوع 3 أو أكثر تبقى «رجعت» إذا ما تتجاوز العلب الطالعة المنتظرة؛ إذا أكثر منها فهي تعبئة وما تغطي شي
+                total = -sum(p['n'] or 0 for p in chain)
+                cap = self._pending(sid) + sum(m for p in chain if p is not e for _, m in (p.get('cov') or []))
+                if total >= 3 and (total > cap or any(p['kind'] == 'restock' for p in chain)):
                     for p in chain: p['kind'] = 'restock'; self._uncover(p); self._emit('update', p)
                 else: self._cover(e)
         self.save(); return e
@@ -326,6 +334,12 @@ class Scales:
     # والإنذار بس على اللي بقت بلا سبب. sold = كم علبة انحسبت، why = {السبب: العدد}
     WHY = {'sold': 'انباعت', 'move': 'نقل', 'service': 'صيانة', 'back': 'رجعت'}
     def _left(self, e): return max(0, (e.get('n') or 1) - (e.get('sold') or 0))
+    def _pending(self, sid):
+        """كم علبة طالعة من هالعلّاگة بعدها بمهلة البيع وبلا سبب. اللي نبّهت ما تنحسب: رجوع كبير بعد التنبيه أغلب الظن تعبئة،
+        وتنبيهات قديمة ما لازم تخلّي تعبئة تنحسب «رجعت» وتمسح سرقة جديدة."""
+        return sum(self._left(p) for p in self.ev[-500:] if p['sid'] == sid and p['kind'] == 'taken' and p.get('sale') == 'wait')
+    def _restocking(self, sid):
+        st = self.staff.get(sid); return bool(st and st[1] == 'restock' and time.time() < st[0])
     def _acc(self, e, why, m):
         if m <= 0: return 0
         w = dict(e.get('why') or {}); w[why] = w.get(why, 0) + m; e['why'] = w; e['sold'] = (e.get('sold') or 0) + m
@@ -355,7 +369,7 @@ class Scales:
         sid, why = str(j.get('id') or ''), str(j.get('why') or '')
         if sid not in self.cfg: raise ValueError('العلّاگة مو موجودة')
         if why == 'off': self.staff.pop(sid, None); return 0
-        if why not in ('move', 'service'): raise ValueError('السبب غير صالح')
+        if why not in ('move', 'service', 'restock'): raise ValueError('السبب غير صالح')
         mins = min(15, max(1, int(j.get('min') or 3))); self.staff[sid] = (time.time() + mins * 60, why); return mins
     def sold(self, j):
         """«✓ انباعت» أو سبب ثاني (نقل/صيانة/رجعت) لكم علبة، أو «✗ ما انباعت = إنذار هسة»."""

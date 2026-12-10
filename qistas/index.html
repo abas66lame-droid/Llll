@@ -107,8 +107,8 @@ function rScales(){
   <label>الكاميرا اللي تشوف هالعلّاگة</label><select data-a="cam">${camOpts(s.cam)}</select>
   <label>رمز المنتج (الباركود) حتى نطابق ويّه الكاشير</label><input data-a="code" value="${esc(s.code)}" inputmode="numeric" placeholder="اختياري">
   <div class="row" style="margin-top:10px"><button class="b" data-a="calib">⚖️ عرّفه وزن العلبة</button><button class="b s" data-a="now">كم بيها هسة؟</button></div>
-  ${s.staff?`<div class="warn">🧑‍🔧 وضع موظف (${s.staff[0]=='move'?'🚚 نقل':'🔧 صيانة'}) لحد ${hm(s.staff[1])}: اللي يطلع هسة ما ينتظر بيع. <button class="b s" data-a="staff-off">إلغاء</button></div>`
-   :`<div class="mut" style="margin-top:10px">موظف راح يشيل علب مو للبيع؟ دوس قبل ما يشيل:</div><div class="row"><button class="b s" data-a="staff-move">🚚 شيل للنقل</button><button class="b s" data-a="staff-service">🔧 شيل للصيانة</button></div>`}</div>`}
+  ${s.staff?`<div class="warn">🧑‍🔧 وضع موظف (${({move:'🚚 نقل',service:'🔧 صيانة',restock:'📦 تعبئة'})[s.staff[0]]}) لحد ${hm(s.staff[1])}: ${s.staff[0]=='restock'?'العلب اللي تنعلّگ هسة تنحسب تعبئة، مو «رجعت».':'اللي يطلع هسة ما ينتظر بيع.'} <button class="b s" data-a="staff-off">إلغاء</button></div>`
+   :`<div class="mut" style="margin-top:10px">موظف راح يشيل علب مو للبيع؟ دوس قبل ما يشيل:</div><div class="row"><button class="b s" data-a="staff-move">🚚 شيل للنقل</button><button class="b s" data-a="staff-service">🔧 شيل للصيانة</button><button class="b s" data-a="staff-restock">📦 راح أعبّي</button></div>`}</div>`}
  $('#t-scales').innerHTML=h;
  for(const c of document.querySelectorAll('canvas[data-live]'))spark(c,(S.find(x=>x.id==c.dataset.live)||{}).live||[]);
 }
@@ -147,12 +147,12 @@ function rFeed(force){
   ${e.clip||e.img||e.img_a?`<details data-e="${esc(e.id)}" ${open.has(e.id)?'open':''}><summary class="mut" style="margin-top:8px">🎬 المقطع والصور</summary>
    ${e.clip?`<video controls playsinline preload="metadata" src="${esc(U.clip(e.clip))}#t=0.1"></video>`:e.clip_done?'':'<div class="mut">⏳ المقطع ينقص…</div>'}
    <div class="ph2">${e.img?`<img src="${esc(U.img(e.img))}" alt="لحظة الإيد">`:''}${e.img_a?`<img src="${esc(U.img(e.img_a))}" alt="بعد">`:''}</div></details>`:''}
-  <div class="row" style="margin-top:8px">${e.sale=='wait'||e.sale=='alert'?`<button class="b g" data-a="sold" data-l="${left}">✓ انباعت</button><button class="b s" data-a="move" data-l="${left}">🚚 نقل</button><button class="b s" data-a="service" data-l="${left}">🔧 صيانة</button>`:''}${e.sale=='wait'?`<button class="b r" data-a="no">🚨 ما انباعت</button>`:''}<span class="sp"></span><button class="b s" data-a="fix">✏️ صحّح</button></div></div>`}
+  <div class="row" style="margin-top:8px">${e.sale=='wait'||e.sale=='alert'?`<button class="b g" data-a="sold" data-l="${left}">✓ انباعت</button><button class="b s" data-a="move" data-l="${left}">🚚 نقل</button><button class="b s" data-a="service" data-l="${left}">🔧 صيانة</button><button class="b s" data-a="back" data-l="${left}">↩ رجعت</button>`:''}${e.sale=='wait'?`<button class="b r" data-a="no">🚨 ما انباعت</button>`:''}<span class="sp"></span><button class="b s" data-a="fix">✏️ صحّح</button></div></div>`}
  $('#t-feed').innerHTML=h;
 }
 $('#t-feed').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;const eid=b.closest('[data-e]').dataset.e;
  try{if(b.dataset.n!==undefined)await post('/api/fix',{eid,n:+b.dataset.n});
-  else if(['sold','move','service'].includes(b.dataset.a)){const L=+b.dataset.l||1;let q=L;if(L>1){const v=await ask(`كم علبة ${WHY[b.dataset.a]}؟ (من 1 لـ ${L})`,String(L));if(v===null)return;q=parseInt(v)}await post('/api/sold',{eid,why:b.dataset.a,qty:q})}
+  else if(['sold','move','service','back'].includes(b.dataset.a)){const L=+b.dataset.l||1;let q=L;if(L>1){const v=await ask(`كم علبة ${WHY[b.dataset.a]}؟ (من 1 لـ ${L})`,String(L));if(v===null)return;q=parseInt(v)}await post('/api/sold',{eid,why:b.dataset.a,qty:q})}
   else if(b.dataset.a=='no')await post('/api/sold',{eid,no:1}),toast('🚨 راح ينبّه هسة');
   else if(b.dataset.a=='fix'){const v=await ask('كم علبة طلعت بالضبط؟ (رجعت = بالسالب، مثلاً -1. ولا شي = 0. تعبئة = t)');if(v===null)return;if(v.trim()=='t')await post('/api/fix',{eid,restock:1});else await post('/api/fix',{eid,n:parseInt(v)})}
   toast('✓ انحفظ');load()}catch(x){toast('❌ '+x.message)}});

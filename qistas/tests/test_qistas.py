@@ -139,6 +139,33 @@ try:
     time.sleep(6); eT = next((e for e in state()['feed'] if e['id'] == eidT), {})
     check('التعبئة (3 علب ورا بعض) ما تغطي علبة طالعة', eT.get('sale') in ('wait', 'alert') and not (eT.get('why') or {}).get('back') and not eT.get('sold'), eT)
     req('/api/sold', {'eid': eidT})
+    # (اختبار المستخدم 2026-12-10 على نسخة ويندوز) 10 طلعت: 2 نقل، 2 بيع، 1 صيانة، 5 رجعن = ولا تنبيه
+    req('/api/settings', {'sale_wait_min': 1})   # الرجوع يصير بمهلة البيع (دقيقة هنا بدل 8 ث)
+    time.sleep(2); before = ids(); sc.take(10); ev = new_take(before); e10 = ev['id'] if ev else ''
+    E10 = lambda: next(e for e in state()['feed'] if e['id'] == e10)
+    check('شيل 10 = «طلعت 10»', ev and ev['n'] == 10, ev)
+    for w, q in (('move', 2), ('sold', 2), ('service', 1)): req('/api/sold', {'eid': e10, 'why': w, 'qty': q})
+    time.sleep(20); before = ids(); sc.put(5)
+    r5 = wait(lambda: next((e for e in state()['feed'] if e['id'] not in before and e['kind'] in ('returned', 'restock')), None), 15)
+    check('5 رجعن سوا = «رجعت 5» مو تعبئة', r5 and r5['kind'] == 'returned' and r5['n'] == -5, r5)
+    check('2 نقل + 2 بيع + 1 صيانة + 5 رجعت = ما باقي شي', E10()['sale'] == 'sold' and E10()['why'] == {'move': 2, 'sold': 2, 'service': 1, 'back': 5}, E10())
+    time.sleep(22); before = ids(); sc.take(5); ev = new_take(before); e5b = ev['id'] if ev else ''   # بعد 20 ث: مو «رجّعها وشالها»
+    check('شيل 5 = «طلعت 5»', ev and ev['n'] == 5, ev)
+    time.sleep(21)
+    for _ in range(5): sc.put(1); time.sleep(4)
+    time.sleep(3); eb = next((e for e in state()['feed'] if e['id'] == e5b), {})
+    check('5 رجعن وحدة ورا الثانية = «رجعت» مو تعبئة', eb.get('sale') == 'sold' and (eb.get('why') or {}).get('back') == 5, (eb, [(e['kind'], e['n'], e.get('x'), round(e['t'] - eb.get('t', 0), 1)) for e in state()['feed'][:8]]))
+    time.sleep(22); before = ids(); sc.take(1); ev = new_take(before); e1 = ev['id'] if ev else ''
+    time.sleep(21); before = ids(); sc.put(6)
+    r6 = wait(lambda: next((e for e in state()['feed'] if e['id'] not in before and e['kind'] in ('returned', 'restock')), None), 15)
+    e1_ = next((e for e in state()['feed'] if e['id'] == e1), {})
+    check('تعبئة أكثر من الطالعة (6 بعد سرقة 1) = تعبئة وما تمسح السرقة', r6 and r6['kind'] == 'restock' and e1_.get('sale') in ('wait', 'alert') and not e1_.get('sold'), (r6, e1_))
+    check('زر «📦 راح أعبّي»', req('/api/staff', {'id': sid, 'why': 'restock', 'min': 3})[0] == 200)
+    time.sleep(2); before = ids(); sc.put(1)
+    r1 = wait(lambda: next((e for e in state()['feed'] if e['id'] not in before and e['kind'] in ('returned', 'restock')), None), 15)
+    e1_ = next((e for e in state()['feed'] if e['id'] == e1), {})
+    check('بوضع التعبئة: حتى علبة وحدة = تعبئة، وما تغطي السرقة', r1 and r1['kind'] == 'restock' and not e1_.get('sold'), (r1, e1_))
+    req('/api/staff', {'id': sid, 'why': 'off'}); check('«↩ رجعت» بالزر', req('/api/sold', {'eid': e1, 'why': 'back'})[0] == 200 and next(e for e in state()['feed'] if e['id'] == e1)['why'] == {'back': 1})
     # 🔌 الربط (API): مفتاح، مبيعات بالفاتورة، أحداث، webhook موقّع
     import hmac, hashlib
     no = urllib.request.build_opener()
@@ -158,7 +185,7 @@ try:
             with no.open(r, timeout=20) as x: return x.status, json.loads(x.read() or b'{}')
         except urllib.error.HTTPError as e: return e.code, json.loads(e.read() or b'{}')
     st, pg = api('/api/v1/ping')
-    check('API: ping بالمفتاح', st == 200 and pg['site'] == 'فرع التجربة' and pg['sale_wait_s'] == 8, pg)
+    check('API: ping بالمفتاح', st == 200 and pg['site'] == 'فرع التجربة' and pg['sale_wait_s'] == 60, pg)
     check('API: مفتاح غلط = 401', req('/api/v1/ping', op=no, headers={'Authorization': 'Bearer qk_wrong'})[0] == 401)
     st, hk = api('/api/v1/hooks')
     check('API: العلّاگات بالباركود', st == 200 and any(h['id'] == sid and h['code'] == '111' for h in hk['hooks']), hk)
