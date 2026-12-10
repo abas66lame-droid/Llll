@@ -4,8 +4,7 @@
     "ignore": ["SUMMARY.md", "tests/**", "**/.*"],
     "headers": [
       { "source": "/index.html", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
-      { "source": "/vendor/**", "headers": [{ "key": "Cache-Control", "value": "public, max-age=604800" }] },
-      { "source": "/haris.html", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }
+      { "source": "/vendor/**", "headers": [{ "key": "Cache-Control", "value": "public, max-age=604800" }] }
     ],
     "rewrites": [
       { "source": "/api/judge", "function": { "functionId": "judgeEvent", "region": "europe-west1" } }

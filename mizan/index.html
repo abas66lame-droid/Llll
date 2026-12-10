@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b1a36"><link rel="manifest" href="/manifest.json">
+<title>ميزان</title>
+<style>
+:root{--bg:#050d1f;--card:#0f2147;--card2:#16305f;--line:#24467f;--tx:#eef3ff;--mut:#9bb0d6;--ok:#2fd27a;--warn:#ffb020;--bad:#ff4d5e;--acc:#4ea3ff}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif}
+header{position:sticky;top:0;z-index:5;background:#0b1a36;padding:10px 16px calc(10px);display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--line)}
+header b{font-size:20px}header .site{color:var(--mut);font-size:14px;flex:1}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--mut);display:inline-block}.dot.on{background:var(--ok)}.dot.off{background:var(--bad)}
+main{padding:12px 16px calc(84px + env(safe-area-inset-bottom));max-width:720px;margin:auto}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#0b1a36;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:6}
+nav button{flex:1;background:none;border:0;color:var(--mut);padding:8px 0 10px;font:inherit;font-size:13px;position:relative}
+nav button i{display:block;font-style:normal;font-size:22px}nav button.on{color:var(--tx)}
+nav .badge{position:absolute;top:4px;left:calc(50% - 22px);background:var(--bad);color:#fff;border-radius:10px;font-size:11px;padding:0 6px;min-width:18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:0 0 12px}
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.sp{flex:1}
+h2{font-size:18px;margin:0}h3{font-size:16px;margin:4px 0 8px}
+.mut{color:var(--mut);font-size:14px}.big{font-size:40px;font-weight:700;line-height:1.1}
+.stat{flex:1;min-width:90px;background:var(--card2);border-radius:10px;padding:8px 10px;text-align:center}
+.stat .mut{font-size:12px}
+button.b,a.b{background:var(--acc);color:#fff;border:0;border-radius:10px;padding:10px 14px;font:inherit;font-weight:600;text-decoration:none;display:inline-block}
+button.b.g{background:var(--ok);color:#03210f}button.b.r{background:var(--bad)}button.b.s{background:var(--card2);color:var(--tx);border:1px solid var(--line)}
+button.b:disabled{opacity:.5}
+input,select{width:100%;background:#071531;color:var(--tx);border:1px solid var(--line);border-radius:10px;padding:10px;font:inherit}
+label{display:block;margin:8px 0 4px;color:var(--mut);font-size:14px}
+.tag{display:inline-block;border-radius:8px;padding:1px 8px;font-size:13px;background:var(--card2)}
+.tag.w{background:#4a3500;color:#ffd27a}.tag.a{background:#5a1018;color:#ffb3ba}.tag.k{background:#0d3d24;color:#8ff0b8}
+.alert{border-color:var(--bad)}.ask{border-color:var(--warn)}
+video,img.ph{width:100%;border-radius:10px;background:#000;display:block;margin-top:8px}
+.ph2{display:flex;gap:6px}.ph2 img{width:50%;border-radius:8px;margin-top:6px}
+canvas{width:100%;height:60px;display:block;margin-top:8px}
+.nums{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.nums button{flex:1;min-width:44px}
+.warn{background:#3a2a00;border:1px solid #6a5000;color:#ffd27a;border-radius:10px;padding:8px 10px;margin-top:8px;font-size:14px}
+#toast{position:fixed;bottom:calc(90px + env(safe-area-inset-bottom));left:16px;right:16px;background:#000c;color:#fff;padding:12px;border-radius:12px;text-align:center;display:none;z-index:9}
+#login{max-width:360px;margin:12vh auto;padding:0 16px;text-align:center}
+#login input{font-size:28px;text-align:center;letter-spacing:8px;direction:ltr}
+.empty{text-align:center;color:var(--mut);padding:30px 10px}
+.hide{display:none!important}
+</style></head><body>
+<div id="login" class="hide"><div class="big">⚖️ ميزان</div><p class="mut">اكتب رمز الدخول (6 أرقام).<br>تلگاه بشاشة البرنامج على حاسبة المحل.</p>
+<input id="pin" inputmode="numeric" maxlength="6" autocomplete="one-time-code"><p><button class="b" id="go" style="width:100%">دخول</button></p><p id="lerr" class="mut"></p></div>
+<div id="app" class="hide">
+<header><b>⚖️ ميزان</b><span class="site" id="site"></span><span class="dot" id="conn" title="الاتصال بحاسبة المحل"></span></header>
+<main>
+ <section id="t-scales"></section>
+ <section id="t-feed" class="hide"></section>
+ <section id="t-cams" class="hide"></section>
+ <section id="t-set" class="hide"></section>
+</main>
+<nav>
+ <button data-t="scales" class="on"><i>⚖️</i>الموازين</button>
+ <button data-t="feed"><i>🔔</i>التنبيهات<span class="badge hide" id="nb"></span></button>
+ <button data-t="cams"><i>📷</i>الكاميرات</button>
+ <button data-t="set"><i>⚙️</i>الإعدادات</button>
+</nav></div>
+<div id="toast"></div>
+<script>
+const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let ST=null,TAB='scales',busy=0,editing=false;
+function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',3200)}
+async function post(u,b){busy++;try{const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{}),credentials:'same-origin'});const j=await r.json().catch(()=>({}));if(r.status==401){show(false);throw new Error('سجّل دخول')}if(!r.ok)throw new Error(j.error||('خطأ '+r.status));return j}finally{busy--}}
+const hm=t=>new Date(t*1000).toLocaleTimeString('ar-IQ',{hour:'2-digit',minute:'2-digit'});
+const day=t=>{const d=new Date(t*1000),n=new Date();return d.toDateString()==n.toDateString()?'اليوم':d.toLocaleDateString('ar-IQ',{weekday:'long'})};
+function show(ok){$('#login').classList.toggle('hide',ok);$('#app').classList.toggle('hide',!ok);if(!ok)setTimeout(()=>$('#pin').focus(),50)}
+$('#go').onclick=async()=>{try{await post('/api/login',{pin:$('#pin').value.trim()});$('#lerr').textContent='';show(true);load()}catch(e){$('#lerr').textContent='❌ '+e.message}};
+$('#pin').onkeydown=e=>{if(e.key=='Enter')$('#go').click()};
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{TAB=b.dataset.t;document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x==b));['scales','feed','cams','set'].forEach(t=>$('#t-'+t).classList.toggle('hide',t!=TAB));render(true)});
+
+async function load(){
+ try{const r=await fetch('/api/state',{credentials:'same-origin',cache:'no-store'});if(r.status==401)return show(false);ST=await r.json();show(true);$('#conn').className='dot on';render()}
+ catch(e){$('#conn').className='dot off'}
+}
+function render(force){
+ if(!ST)return;$('#site').textContent=ST.cfg.site||'';
+ const al=ST.feed.filter(e=>e.sale=='alert').length+ST.feed.filter(e=>e.kind=='unsure').length;$('#nb').textContent=al;$('#nb').classList.toggle('hide',!al);
+ if(editing&&!force)return;   // المستخدم يكتب بحقل: لا نعيد الرسم
+ ({scales:rScales,feed:rFeed,cams:rCams,set:rSet})[TAB](force);
+}
+// ---------- الموازين ----------
+function camOpts(sel){return '<option value="">بلا كاميرا</option>'+ST.cfg.cameras.map(c=>`<option value="${esc(c.id)}" ${c.id==sel?'selected':''}>${esc(c.name)}</option>`).join('')}
+function rScales(){
+ const S=ST.scales;let h='';
+ if(!S.length)h=`<div class="card empty">⏳ ما لگيت ولا ميزان بعد.<br><br>شغّل قطعة الميزان وخليها على نفس الشبكة.<br>إذا ما بانت بدقيقة: اكتب عنوانها بـ⚙️ الإعدادات.</div>`;
+ for(const s of S){
+  const warn=!s.online?'القطعة مو متصلة':!s.sensor?'الحسّاس ما يقرا (تأكد من السلك)':s.sat?'الحسّاس واصل حدّه (ثقيل كلش أو سلك مفصول)':'';
+  h+=`<div class="card" data-sid="${esc(s.id)}"><div class="row"><span class="dot ${s.online?'on':'off'}"></span><h2>${esc(s.name)}</h2><span class="sp"></span><button class="b s" data-a="rename">✏️</button></div>
+  ${warn?`<div class="warn">⚠ ${warn}</div>`:''}
+  ${s.calibrating?`<div class="warn">👉 شيل <b>علبة وحدة بس</b> من العلّاگة هسة… (عندك 3 دقايق)</div>`:!s.calibrated?`<div class="warn">أول مرة: لازم أتعلّم وزن العلبة. دوس «عرّفه وزن العلبة» وشيل علبة وحدة.</div>`:''}
+  <div class="row" style="margin-top:10px"><div class="stat"><div class="big">${s.taken}</div><div class="mut">طلعت اليوم</div></div>
+  <div class="stat"><div class="big">${s.now??'—'}</div><div class="mut">بالعلّاگة هسة</div></div>
+  <div class="stat"><div class="big">${s.wait}</div><div class="mut">⏳ تنتظر البيع</div></div>${s.alerts?`<div class="stat" style="border:1px solid var(--bad)"><div class="big" style="color:var(--bad)">${s.alerts}</div><div class="mut">🚨 ما انباعت</div></div>`:''}</div>
+  <canvas data-live="${esc(s.id)}"></canvas>
+  <label>الكاميرا اللي تشوف هالعلّاگة</label><select data-a="cam">${camOpts(s.cam)}</select>
+  <label>رمز المنتج (الباركود) حتى نطابق ويّه الكاشير</label><input data-a="code" value="${esc(s.code)}" inputmode="numeric" placeholder="اختياري">
+  <div class="row" style="margin-top:10px"><button class="b" data-a="calib">⚖️ عرّفه وزن العلبة</button><button class="b s" data-a="now">كم بيها هسة؟</button></div></div>`}
+ $('#t-scales').innerHTML=h;
+ for(const c of document.querySelectorAll('canvas[data-live]'))spark(c,(S.find(x=>x.id==c.dataset.live)||{}).live||[]);
+}
+function spark(cv,pts){const w=cv.clientWidth,h=60,d=devicePixelRatio||1;cv.width=w*d;cv.height=h*d;const g=cv.getContext('2d');g.scale(d,d);if(pts.length<2)return;
+ const v=pts.map(p=>p[1]);let lo=Math.min(...v),hi=Math.max(...v);if(hi-lo<0.3){const m=(hi+lo)/2;lo=m-0.5;hi=m+0.5}const r=hi-lo;g.strokeStyle='#4ea3ff';g.lineWidth=2;g.beginPath();
+ pts.forEach((p,i)=>{const x=w-(i/(pts.length-1))*w,y=h-4-((p[1]-lo)/r)*(h-8);i?g.lineTo(x,y):g.moveTo(x,y)});g.stroke()}
+$('#t-scales').addEventListener('focusin',e=>{if(e.target.matches('input,select'))editing=true});
+$('#t-scales').addEventListener('focusout',()=>setTimeout(()=>editing=false,300));
+$('#t-scales').addEventListener('change',async e=>{const a=e.target.dataset.a,sid=e.target.closest('[data-sid]')?.dataset.sid;if(!sid)return;
+ try{if(a=='cam')await post('/api/scale',{id:sid,cam:e.target.value}),toast('✓ انربطت الكاميرا');if(a=='code')await post('/api/scale',{id:sid,code:e.target.value}),toast('✓ انحفظ الرمز');load()}catch(x){toast('❌ '+x.message)}});
+$('#t-scales').addEventListener('click',async e=>{const b=e.target.closest('button[data-a]');if(!b)return;const sid=b.closest('[data-sid]').dataset.sid,a=b.dataset.a;
+ try{if(a=='rename'){const n=prompt('اسم العلّاگة (مثلاً: شاحن سامسونگ 25 واط)');if(n)await post('/api/scale',{id:sid,name:n})}
+  if(a=='calib'){await post('/api/scale',{id:sid,calib:1});toast('هسة شيل علبة وحدة بس')}
+  if(a=='now'){const n=prompt('كم علبة بالعلّاگة هسة؟ (عدّهن)');if(n!==null&&n.trim()!=='')await post('/api/scale',{id:sid,now:parseInt(n)}),toast('✓ انحفظ')}
+  load()}catch(x){toast('❌ '+x.message)}});
+// ---------- التنبيهات ----------
+const KIND={taken:'طلعت',returned:'رجعت',unsure:'❓ مو متأكد',restock:'📦 تعبئة',touch:'لمسة'};
+let FK='';
+function rFeed(force){
+ const F=ST.feed,k=JSON.stringify(F);if(!force&&k==FK)return;
+ if(!force&&[...document.querySelectorAll('#t-feed video')].some(v=>!v.paused))return;   // فيديو شغّال: لا نقطعه
+ FK=k;if(!F.length){$('#t-feed').innerHTML='<div class="card empty">ماكو حركة بعد.<br>كل علبة تطلع من علّاگة تبين هنا ويّا مقطعها.</div>';return}
+ const open=new Set([...document.querySelectorAll('#t-feed details[open]')].map(d=>d.dataset.e));
+ let h='';for(const e of F){
+  const n=Math.abs(e.n||0),st=e.sale=='alert'?'<span class="tag a">🚨 ما انباعت</span>':e.sale=='wait'?'<span class="tag w">⏳ تنتظر البيع</span>':e.sale=='sold'?`<span class="tag k">✓ انباعت${e.by?' ('+esc(e.by)+')':''}</span>`:'';
+  const t=e.kind=='unsure'?'❓ مو متأكد كم علبة':`${KIND[e.kind]||e.kind} ${n} علبة`;
+  h+=`<div class="card ${e.sale=='alert'?'alert':e.kind=='unsure'?'ask':''}" data-e="${esc(e.id)}"><div class="row"><b>${t}</b><span class="sp"></span><span class="mut">${day(e.t)} ${hm(e.t)}</span></div>
+  <div class="row mut">${esc(e.name)} ${st}${e.shut?' <span class="tag a">🌙 بعد الدوام</span>':''}${e.tg=='sent'?' <span class="tag">📨 وصل تلگرام</span>':e.tg=='fail'?' <span class="tag w">📨 ما وصل، يعيد</span>':''}</div>
+  ${e.kind=='unsure'?`<div class="mut" style="margin-top:6px">كم علبة طلعت؟</div><div class="nums">${[0,1,2,3,4,5].map(k=>`<button class="b s" data-n="${k}">${k}</button>`).join('')}</div>`:''}
+  ${e.clip||e.img||e.img_a?`<details data-e="${esc(e.id)}" ${open.has(e.id)?'open':''}><summary class="mut" style="margin-top:8px">🎬 المقطع والصور</summary>
+   ${e.clip?`<video controls playsinline preload="none" src="/api/clip?f=${esc(e.clip)}"></video>`:e.clip_done?'':'<div class="mut">⏳ المقطع ينقص…</div>'}
+   <div class="ph2">${e.img?`<img src="/api/img?f=${esc(e.img)}" alt="لحظة الإيد">`:''}${e.img_a?`<img src="/api/img?f=${esc(e.img_a)}" alt="بعد">`:''}</div></details>`:''}
+  <div class="row" style="margin-top:8px">${e.sale=='wait'||e.sale=='alert'?`<button class="b g" data-a="sold">✓ انباعت</button>`:''}${e.sale=='wait'?`<button class="b r" data-a="no">🚨 ما انباعت</button>`:''}<span class="sp"></span><button class="b s" data-a="fix">✏️ صحّح</button></div></div>`}
+ $('#t-feed').innerHTML=h;
+}
+$('#t-feed').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;const eid=b.closest('[data-e]').dataset.e;
+ try{if(b.dataset.n!==undefined)await post('/api/fix',{eid,n:+b.dataset.n});
+  else if(b.dataset.a=='sold')await post('/api/sold',{eid});
+  else if(b.dataset.a=='no')await post('/api/sold',{eid,no:1}),toast('🚨 راح ينبّه هسة');
+  else if(b.dataset.a=='fix'){const v=prompt('كم علبة طلعت بالضبط؟ (رجعت = بالسالب، مثلاً -1. ولا شي = 0. تعبئة = t)');if(v===null)return;if(v.trim()=='t')await post('/api/fix',{eid,restock:1});else await post('/api/fix',{eid,n:parseInt(v)})}
+  toast('✓ انحفظ');load()}catch(x){toast('❌ '+x.message)}});
+// ---------- الكاميرات ----------
+let camT=0;
+function rCams(force){
+ if(document.querySelector('#t-cams form')&&!force&&$('#t-cams').dataset.n==ST.cfg.cameras.length)return refreshSnaps();
+ $('#t-cams').dataset.n=ST.cfg.cameras.length;
+ let h=ST.cfg.cameras.map(c=>`<div class="card" data-c="${esc(c.id)}"><div class="row"><h2>${esc(c.name)}</h2><span class="sp"></span><button class="b s" data-a="del">🗑</button></div>
+  <div class="mut">${c.rtsp?'رابط RTSP':c.file?'ملف تجربة':esc(c.host)+' • قناة '+esc(c.channel||1)}</div><img class="ph" data-snap="${esc(c.id)}" alt="ما وصلت صورة"></div>`).join('');
+ h+=`<form class="card" autocomplete="off"><h3>➕ أضف كاميرا (من جهاز التسجيل)</h3>
+  <label>الاسم</label><input name="name" placeholder="مثلاً: عارضة الشواحن">
+  <label>عنوان جهاز التسجيل (IP)</label><input name="host" inputmode="decimal" placeholder="192.168.1.64" dir="ltr">
+  <div class="row"><div class="sp"><label>المستخدم</label><input name="user" value="admin" dir="ltr"></div><div class="sp"><label>كلمة السر</label><input name="password" type="password" dir="ltr"></div></div>
+  <label>رقم القناة (الكاميرا بجهاز التسجيل)</label><input name="channel" inputmode="numeric" value="1">
+  <label>أو رابط RTSP كامل (اختياري)</label><input name="rtsp" dir="ltr" placeholder="rtsp://...">
+  <p><button class="b" style="width:100%">احفظ الكاميرا</button></p><div class="mut">كلمة السر تنحفظ بحاسبة المحل بس، وما ترجع تطلع بالهاتف.</div></form>`;
+ $('#t-cams').innerHTML=h;refreshSnaps(true);
+}
+function refreshSnaps(now){if(!now&&Date.now()-camT<3000)return;camT=Date.now();document.querySelectorAll('img[data-snap]').forEach(i=>i.src='/api/cam.jpg?id='+encodeURIComponent(i.dataset.snap)+'&t='+camT)}
+$('#t-cams').addEventListener('submit',async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));try{await post('/api/camera',f);toast('✓ انحفظت الكاميرا');await load();rCams(true)}catch(x){toast('❌ '+x.message)}});
+$('#t-cams').addEventListener('click',async e=>{const b=e.target.closest('button[data-a=del]');if(!b)return;if(!confirm('أشيل هالكاميرا؟'))return;try{await post('/api/camera',{id:b.closest('[data-c]').dataset.c,delete:1});await load();rCams(true)}catch(x){toast('❌ '+x.message)}});
+// ---------- الإعدادات ----------
+function rSet(force){
+ if($('#t-set').innerHTML&&!force)return;const c=ST.cfg;
+ $('#t-set').innerHTML=`<form class="card" id="fs" autocomplete="off"><h3>🏪 المحل</h3>
+  <label>اسم الفرع</label><input name="site" value="${esc(c.site)}">
+  <div class="row"><div class="sp"><label>يفتح</label><input name="open" type="time" value="${esc(c.open)}"></div><div class="sp"><label>يسد</label><input name="close" type="time" value="${esc(c.close)}"></div></div>
+  <label>العلبة اللي تطلع تنتظر بيعها كم دقيقة؟</label><input name="sale_wait_min" inputmode="numeric" value="${esc(c.sale_wait_min)}">
+  <div class="mut">بعد الدوام ماكو انتظار: التنبيه يطلع فوراً.</div>
+  <h3 style="margin-top:16px">📨 التلگرام</h3>${c.tg?'<div class="tag k">✓ مربوط</div>':'<div class="warn">التلگرام مو مربوط: التنبيهات تبين هنا بس.</div>'}
+  <label>رمز البوت</label><input name="tg_token" type="password" dir="ltr" placeholder="${c.tg?'محفوظ (اتركه فارغ حتى يبقى)':'من @BotFather'}">
+  <label>رقم المحادثة (chat id)</label><input name="tg_chat" dir="ltr" value="${esc(c.tg_chat)}">
+  <div class="row" style="margin-top:10px"><button class="b">احفظ</button><button class="b s" type="button" id="tgt">جرّب رسالة</button></div>
+  <h3 style="margin-top:16px">⚖️ قطع الميزان</h3><label>عناوين القطع إذا ما انلگت وحدها (فارزة بيناتها)</label><input name="scales" dir="ltr" value="${esc((c.scales||[]).join(', '))}" placeholder="192.168.1.50">
+  </form>
+  <div class="card"><h3>🧾 مبيعات الكاشير</h3><div class="mut">ارفع ملف CSV من برنامج الكاشير (عمود باركود، وعدد، ووقت). كل علبة انباعت تنشال من «تنتظر البيع».</div><input type="file" id="sales" accept=".csv,.txt,text/csv" style="margin-top:8px"></div>
+  <div class="card"><h3>📱 إشعارات الهاتف</h3><div class="mut">قريباً: التنبيه يوصل للهاتف مباشرة حتى لو الصفحة مسدودة. هسة يوصل بالتلگرام.</div>
+  <div class="mut" style="margin-top:8px">هواتف ثانية تفتح: <b dir="ltr">http://${esc(ST.ip)}:${esc(ST.port)}</b> (نفس الواي فاي) ونفس الرمز.</div></div>
+  <div class="card"><button class="b r" id="out" style="width:100%">تسجيل خروج من هالهاتف</button></div>`;
+}
+$('#t-set').addEventListener('focusin',()=>editing=true);$('#t-set').addEventListener('focusout',()=>setTimeout(()=>editing=false,300));
+$('#t-set').addEventListener('submit',async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));f.scales=f.scales.split(/[,،\s]+/).filter(Boolean);if(!f.tg_token)delete f.tg_token;
+ try{await post('/api/settings',f);toast('✓ انحفظ');await load();rSet(true)}catch(x){toast('❌ '+x.message)}});
+$('#t-set').addEventListener('click',async e=>{if(e.target.id=='tgt'){try{await post('/api/test_tg');toast('✓ وصلت رسالة التجربة')}catch(x){toast('❌ '+x.message)}}
+ if(e.target.id=='out'){await post('/api/logout').catch(()=>0);show(false)}});
+function parseSales(txt){const L=txt.replace(/^﻿/,'').split(/\r?\n/).filter(l=>l.trim());if(L.length<2)return[];const sp=L[0].includes(';')?';':L[0].includes('\t')?'\t':',';
+ const H=L[0].split(sp).map(h=>h.trim().toLowerCase()),f=re=>H.findIndex(h=>re.test(h));
+ const ci=f(/barcode|code|sku|item|باركود|رمز|كود/),qi=f(/qty|quantity|كمية|الكمية|عدد/),ti=f(/time|date|وقت|الوقت|تاريخ|التاريخ/);if(ci<0)throw new Error('ما لگيت عمود الرمز (باركود) بالسطر الأول');
+ return L.slice(1).map(l=>{const c=l.split(sp),t=ti>=0?Date.parse(String(c[ti]||'').trim().replace(' ','T')):NaN;return{code:String(c[ci]||'').trim(),qty:qi>=0?Math.max(1,parseInt(c[qi])||1):1,t:isNaN(t)?Date.now()/1000:t/1000}}).filter(x=>x.code)}
+$('#t-set').addEventListener('change',async e=>{if(e.target.id!='sales'||!e.target.files[0])return;try{const it=parseSales(await e.target.files[0].text());const r=await post('/api/sales',{items:it});toast('✓ '+it.length+' سطر، انطابقت '+r.r+' علبة')}catch(x){toast('❌ '+x.message)}e.target.value='';load()});
+load();setInterval(()=>{if(!document.hidden&&!busy)load()},2000);
+</script></body></html>

@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+# «ميزان» — النظام الجديد (طلب المستخدم 2026-12-10: «نلغي القديم نهائياً ونبدي نسوي نظام html مبدئي يشتغل على الهاتف للتجربة،
+# مربوط الميزان بالكاميرات ومربوطة بالحاسبات، وبالمستقبل للهواتف تجي الإشعارات»).
+#
+# برنامج واحد على حاسبة المحل (Python + ffmpeg، بلا مكتبات):
+#   • يقرا قطع الميزان (ESP32 + HX711) بالشبكة، ويحسب «طلعت / رجعت» من الوزن (scale_core.py)
+#   • يسجّل آخر 80 ثانية من كل كاميرا مربوطة بعلّاگة، ولحظة نقص الوزن يقص مقطع (5 ث قبل الإيد → 10 ث بعد) + صورة الإيد + صورة بعد
+#   • العلبة اللي تطلع تنتظر بيعها (30 د افتراضي، بعد الدوام فوراً)، وإذا ما انباعت = إشعار (تلگرام هسة؛ إشعارات الهاتف بالمستقبل: notify())
+#   • يقدّم صفحة للهاتف على نفس الواي فاي: http://<عنوان الحاسبة>:8780 ، والدخول برمز من 6 أرقام يطلع بشاشة البرنامج
+#
+# التشغيل: python mizan.py   (أو Mizan.exe). الإعدادات والبيانات يمّ البرنامج: mizan.json و mizan_data/ (لا ترفعهن، بيهن كلمات سر).
+import hashlib, http.server, json, os, re, secrets, shutil, socket, socketserver, subprocess, sys, threading, time, urllib.parse, urllib.request
+import scale_core
+
+FROZEN = getattr(sys, 'frozen', False)
+HERE = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
+BUNDLE = getattr(sys, '_MEIPASS', HERE)
+CFG_FP = os.environ.get('MIZAN_CFG') or os.path.join(HERE, 'mizan.json')
+DATA = os.environ.get('MIZAN_DATA') or os.path.join(HERE, 'mizan_data')
+FFMPEG = next((p for p in (os.path.join(BUNDLE, 'ffmpeg.exe'), os.path.join(HERE, 'ffmpeg.exe')) if os.path.exists(p)), None) or shutil.which('ffmpeg') or 'ffmpeg'
+TG_API = os.environ.get('MIZAN_TG_API') or 'https://api.telegram.org'
+NOWIN = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+LOCK = threading.RLock()
+
+DEF = {'port': 8780, 'site': 'المحل', 'open': '09:00', 'close': '23:00', 'sale_wait_min': 30, 'tg_token': '', 'tg_chat': '',
+       'cameras': [], 'scales': [], 'pin': '', 'sessions': []}
+
+def log(m):
+    line = time.strftime('%Y-%m-%d %H:%M:%S ') + str(m)
+    print(line, flush=True)
+    try:
+        with open(os.path.join(DATA, 'mizan.log'), 'a', encoding='utf-8') as f: f.write(line + '\n')
+    except OSError: pass
+
+def load_cfg():
+    c = scale_core.jread(CFG_FP, {}) or {}
+    for k, v in DEF.items(): c.setdefault(k, json.loads(json.dumps(v)))
+    if not re.fullmatch(r'\d{6}', str(c.get('pin') or '')): c['pin'] = '%06d' % secrets.randbelow(10 ** 6)
+    return c
+def save_cfg():
+    with LOCK: scale_core.jwrite(CFG_FP, CFG)
+CFG = {}
+
+# ---------- الكاميرات (هكفيجن: جهاز التسجيل + رقم القناة، أو رابط RTSP كامل، أو ملف فيديو للتجربة) ----------
+def cam_of(cid): return next((c for c in CFG.get('cameras', []) if c.get('id') == cid), None)
+def cam_src(cid, stream=1):
+    """(المدخل، ملف؟). stream 1 = البث الرئيسي (للمقاطع)، 2 = الخفيف (للصورة الصغيرة بالهاتف)."""
+    c = cam_of(cid)
+    if not c: return None
+    if c.get('file'): return (c['file'], True)
+    if c.get('rtsp'): return (c['rtsp'], False)
+    if not c.get('host'): return None
+    q = lambda x: urllib.parse.quote(str(x or ''), safe='')
+    return ('rtsp://%s:%s@%s:%d/Streaming/Channels/%d%02d' % (q(c.get('user')), q(c.get('password')), c['host'], int(c.get('rtsp_port') or 554), int(c.get('channel') or 1), stream), False)
+SNAP = {}
+def snapshot(cid, fresh=False):
+    """صورة وحدة من الكاميرا (البث الخفيف، 640). نخزنها ثانيتين حتى عدة هواتف ما تشغّل ffmpeg كل مرة."""
+    s = SNAP.get(cid)
+    if s and not fresh and time.time() - s[0] < 2: return s[1]
+    src = cam_src(cid, 2) or cam_src(cid, 1)
+    if not src: return None
+    inp = ['-ss', str(int(time.time()) % 20), '-i', src[0]] if src[1] else ['-rtsp_transport', 'tcp', '-timeout', '8000000', '-i', src[0]]
+    try:
+        r = subprocess.run([FFMPEG, '-nostdin', '-loglevel', 'error', *inp, '-an', '-frames:v', '1', '-vf', "scale='min(640,iw)':-2", '-q:v', '5', '-f', 'image2pipe', '-vcodec', 'mjpeg', '-'],
+                           capture_output=True, timeout=12, creationflags=NOWIN)
+        if r.returncode == 0 and r.stdout[:2] == b'\xff\xd8':
+            SNAP[cid] = (time.time(), r.stdout); return r.stdout
+    except Exception: pass
+    return s[1] if s else None
+
+# ---------- الإشعار (تلگرام هسة؛ إشعارات الهاتف المباشرة تنضاف هنا بالمستقبل) ----------
+def tg_send(method, fields, files=(), token=None, chat=None):
+    tok, chat = (token or CFG.get('tg_token') or '').strip(), (chat or CFG.get('tg_chat') or '').strip()
+    if not tok or not chat: return False
+    b = '----mizan%d' % int(time.time() * 1000); body = b''
+    for k, v in dict(fields, chat_id=chat).items():
+        body += ('--%s\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n' % (b, k, v)).encode('utf-8')
+    for k, name, data, ct in files:
+        body += ('--%s\r\nContent-Disposition: form-data; name="%s"; filename="%s"\r\nContent-Type: %s\r\n\r\n' % (b, k, name, ct)).encode('utf-8') + data + b'\r\n'
+    body += ('--%s--\r\n' % b).encode()
+    rq = urllib.request.Request('%s/bot%s/%s' % (TG_API, tok, method), data=body, headers={'Content-Type': 'multipart/form-data; boundary=' + b})
+    try:
+        with urllib.request.urlopen(rq, timeout=60) as r: return bool(json.loads(r.read().decode('utf-8', 'replace')).get('ok'))
+    except Exception: return False
+def notify(text, clip=None, photos=()):
+    """كل إشعار يمر من هنا. يرجّع True إذا وصل."""
+    if clip and os.path.exists(clip) and os.path.getsize(clip) < 48 * 1024 * 1024:
+        if tg_send('sendVideo', {'caption': text, 'supports_streaming': 'true'}, [('video', 'mizan.mp4', open(clip, 'rb').read(), 'video/mp4')]): return True
+    for f in photos:
+        if f and os.path.exists(f) and tg_send('sendPhoto', {'caption': text}, [('photo', 'mizan.jpg', open(f, 'rb').read(), 'image/jpeg')]): return True
+    return tg_send('sendMessage', {'text': text})
+def shop_open():
+    m = lambda x: (lambda h: int(h[0]) * 60 + int(h[1]))((str(x or '0:0') + ':0').split(':')[:2])
+    try: o, c = m(CFG.get('open')), m(CFG.get('close'))
+    except ValueError: return True
+    if o == c: return True
+    lt = time.localtime(); cur = lt.tm_hour * 60 + lt.tm_min
+    return (o <= cur < c) if o < c else (cur >= o or cur < c)
+def scale_alert(e, c, clip, img, img_a):
+    cam = cam_of(c.get('cam') or '') or {}; n = (e.get('n') or 1) - (e.get('sold') or 0)
+    t = ('🌙 بعد الدوام: ' if e.get('shut') else '⚖️ ') + 'طلعت %d علبة من «%s»%s الساعة %s' % (n, c.get('name') or e['sid'], (' (كاميرا %s)' % cam.get('name')) if cam else '', time.strftime('%H:%M', time.localtime(e['t'])))
+    t += ('' if e.get('shut') else ' وما انباعت خلال %d دقيقة' % max(1, round(S.SALE_WAIT / 60))) + ' — ' + (CFG.get('site') or '')
+    if e.get('tg') == 'fail': t = '⏰ متأخرة (الإنترنت كان مقطوع): ' + t
+    return notify(t, clip, (img, img_a))
+
+# ---------- الدخول من الهاتف ----------
+def hsh(tok): return hashlib.sha256(tok.encode()).hexdigest()
+FAILS = {}
+def lan_ip():
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(('10.255.255.255', 1)); ip = s.getsockname()[0]; s.close(); return ip   # ما يطلع شي للشبكة
+    except OSError: return '127.0.0.1'
+
+def page():
+    for fp in (os.path.join(HERE, 'index.html'), os.path.join(BUNDLE, 'index.html')):
+        if os.path.exists(fp): return open(fp, 'rb').read()
+    return 'index.html ناقص'.encode()
+
+def pub_cfg():
+    return {'site': CFG.get('site'), 'open': CFG.get('open'), 'close': CFG.get('close'), 'sale_wait_min': CFG.get('sale_wait_min'),
+            'tg': bool(CFG.get('tg_token') and CFG.get('tg_chat')), 'tg_chat': CFG.get('tg_chat') or '', 'scales': CFG.get('scales') or [],
+            'cameras': [{k: v for k, v in c.items() if k != 'password'} | {'has_password': bool(c.get('password'))} for c in CFG.get('cameras', [])]}
+
+class H(http.server.BaseHTTPRequestHandler):
+    server_version = 'Mizan'
+    def log_message(self, *a): pass
+    def send(self, code, body=b'', ct='application/json; charset=utf-8', extra=()):
+        if isinstance(body, (dict, list)): body = json.dumps(body, ensure_ascii=False).encode('utf-8')
+        elif isinstance(body, str): body = body.encode('utf-8')
+        self.send_response(code); self.send_header('Content-Type', ct); self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store'); self.send_header('X-Content-Type-Options', 'nosniff'); self.send_header('X-Frame-Options', 'DENY')
+        for k, v in extra: self.send_header(k, v)
+        self.end_headers()
+        if self.command != 'HEAD': self.wfile.write(body)
+    def authed(self):
+        m = re.search(r'(?:^|;\s*)mz=([A-Za-z0-9_-]{20,80})', self.headers.get('Cookie') or '')
+        return bool(m) and hsh(m.group(1)) in (CFG.get('sessions') or [])
+    def same_origin(self):
+        o = self.headers.get('Origin')
+        if not o: return (self.headers.get('Sec-Fetch-Site') or 'same-origin') in ('same-origin', 'none')
+        return urllib.parse.urlsplit(o).netloc == (self.headers.get('Host') or '')
+    def body(self, limit=64 * 1024):
+        n = self.headers.get('Content-Length') or '0'
+        if not n.isdecimal() or int(n) > limit: raise ValueError('الطلب كبير')
+        j = json.loads(self.rfile.read(int(n)).decode('utf-8') or '{}')
+        if not isinstance(j, dict): raise ValueError('طلب غلط')
+        return j
+    def file(self, fp, ct):
+        """ملف مع Range (آيفون ما يشغّل الفيديو بدونه)."""
+        size = os.path.getsize(fp); rg = re.fullmatch(r'bytes=(\d*)-(\d*)', self.headers.get('Range') or '')
+        if rg and (rg.group(1) or rg.group(2)):
+            a = int(rg.group(1)) if rg.group(1) else max(0, size - int(rg.group(2))); b = min(size - 1, int(rg.group(2))) if rg.group(1) and rg.group(2) else size - 1
+            if a >= size or a > b: return self.send(416, b'', extra=[('Content-Range', 'bytes */%d' % size)])
+            with open(fp, 'rb') as f: f.seek(a); data = f.read(b - a + 1)
+            return self.send(206, data, ct, [('Accept-Ranges', 'bytes'), ('Content-Range', 'bytes %d-%d/%d' % (a, b, size))])
+        self.send(200, open(fp, 'rb').read(), ct, [('Accept-Ranges', 'bytes')])
+    def do_HEAD(self): self.do_GET()
+    def do_GET(self):
+        u = urllib.parse.urlsplit(self.path); p, qs = u.path, urllib.parse.parse_qs(u.query)
+        if p in ('/', '/index.html'): return self.send(200, page(), 'text/html; charset=utf-8')
+        if p == '/manifest.json': return self.send(200, {'name': 'ميزان', 'short_name': 'ميزان', 'start_url': '/', 'display': 'standalone', 'dir': 'rtl', 'lang': 'ar', 'background_color': '#050d1f', 'theme_color': '#0b1a36'}, 'application/manifest+json')
+        if not p.startswith('/api/'): return self.send(404, {'error': 'مو موجود'})
+        if not self.authed(): return self.send(401, {'error': 'سجّل دخول'})
+        if p == '/api/state':
+            st = S.state(); names = {x['id']: x['name'] for x in st['scales']}
+            for x in st['scales']: x.pop('events', None)
+            with S.lock: feed = [dict(e) for e in S.ev[-600:] if e.get('kind') in ('taken', 'returned', 'unsure', 'restock') or e.get('sale')]
+            feed = sorted(feed, key=lambda e: -e['t'])[:80]
+            for e in feed: e['name'] = names.get(e['sid'], e['sid'])
+            return self.send(200, st | {'feed': feed, 'cfg': pub_cfg(), 'shop_open': shop_open(), 'ip': lan_ip(), 'port': CFG['port']})
+        if p == '/api/cam.jpg':
+            jpg = snapshot((qs.get('id') or [''])[0])
+            return self.send(200, jpg, 'image/jpeg') if jpg else self.send(404, {'error': 'ماكو صورة من الكاميرا'})
+        if p in ('/api/img', '/api/clip'):
+            f = (qs.get('f') or [''])[0]; img = p == '/api/img'
+            if not re.fullmatch(r'e\d+(_a)?\.jpg' if img else r'e\d+\.mp4', f): return self.send(404)
+            fp = S.p('img' if img else 'clip', f)
+            return self.file(fp, 'image/jpeg' if img else 'video/mp4') if os.path.exists(fp) else self.send(404)
+        return self.send(404, {'error': 'مو موجود'})
+    def do_POST(self):
+        p = urllib.parse.urlsplit(self.path).path
+        if not self.same_origin(): return self.send(403, {'error': 'مرفوض'})
+        try: j = self.body(4 * 1024 * 1024 if p == '/api/sales' else 64 * 1024)
+        except Exception as e: return self.send(400, {'error': str(e)})
+        if p == '/api/login':
+            ip = self.client_address[0]; f = FAILS.get(ip, [0, 0])
+            if f[0] >= 5 and time.time() - f[1] < 300: return self.send(429, {'error': 'غلطت 5 مرات، انتظر 5 دقايق'})
+            if not secrets.compare_digest(str(j.get('pin') or ''), str(CFG['pin'])):
+                FAILS[ip] = [f[0] + 1 if time.time() - f[1] < 300 else 1, time.time()]; return self.send(403, {'error': 'الرمز غلط'})
+            FAILS.pop(ip, None); tok = secrets.token_urlsafe(32)
+            with LOCK: CFG['sessions'] = (CFG.get('sessions') or [])[-49:] + [hsh(tok)]; save_cfg()
+            log('دخول جديد من %s' % ip)
+            return self.send(200, {'ok': True}, extra=[('Set-Cookie', 'mz=%s; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict' % tok)])
+        if not self.authed(): return self.send(401, {'error': 'سجّل دخول'})
+        try:
+            if p == '/api/scale': r = S.set(j)
+            elif p == '/api/fix': r = S.fix(j)
+            elif p == '/api/sold': r = S.sold(j)
+            elif p == '/api/sales': r = S.sales(j)
+            elif p == '/api/settings': r = settings(j)
+            elif p == '/api/camera': r = camera(j)
+            elif p == '/api/test_tg':
+                r = tg_send('sendMessage', {'text': '✅ ميزان مربوط بالتلگرام (%s)' % (CFG.get('site') or '')})
+                if not r: raise ValueError('ما وصلت. تأكد من رمز البوت ورقم المحادثة، وإن الحاسبة بيها إنترنت')
+            elif p == '/api/logout':
+                m = re.search(r'(?:^|;\s*)mz=([A-Za-z0-9_-]+)', self.headers.get('Cookie') or '')
+                with LOCK: CFG['sessions'] = [x for x in CFG.get('sessions') or [] if not m or x != hsh(m.group(1))]; save_cfg()
+                return self.send(200, {'ok': True}, extra=[('Set-Cookie', 'mz=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict')])
+            else: return self.send(404, {'error': 'مو موجود'})
+        except (ValueError, TypeError, KeyError) as e: return self.send(400, {'error': str(e)})
+        return self.send(200, {'ok': True, 'r': r})
+
+def settings(j):
+    with LOCK:
+        for k in ('site', 'tg_chat'):
+            if k in j: CFG[k] = str(j[k]).strip()[:80]
+        if j.get('tg_token'): CFG['tg_token'] = str(j['tg_token']).strip()[:120]   # فارغ = يبقى القديم (الصفحة ما تعرض الرمز)
+        if j.get('tg_clear'): CFG['tg_token'] = ''
+        for k in ('open', 'close'):
+            if k in j:
+                if not re.fullmatch(r'([01]?\d|2[0-3]):[0-5]\d', str(j[k])): raise ValueError('الوقت لازم مثل 09:00')
+                CFG[k] = str(j[k])
+        if 'sale_wait_min' in j:
+            v = int(j['sale_wait_min'])
+            if not 1 <= v <= 720: raise ValueError('وقت انتظار البيع من 1 لـ 720 دقيقة')
+            CFG['sale_wait_min'] = v; S.SALE_WAIT = v * 60
+        if 'scales' in j: CFG['scales'] = [str(x).strip()[:40] for x in (j['scales'] or []) if re.fullmatch(r'[\w.\-:]{3,40}', str(x).strip())][:50]
+        save_cfg()
+    return pub_cfg()
+def camera(j):
+    with LOCK:
+        cams = CFG.setdefault('cameras', []); cid = str(j.get('id') or '').strip()
+        if j.get('delete'):
+            CFG['cameras'] = [c for c in cams if c.get('id') != cid]; save_cfg(); S.rec_sync(); return pub_cfg()
+        c = cam_of(cid) if cid else None
+        if not c:
+            c = {'id': 'c%d' % (max([int(x['id'][1:]) for x in cams if re.fullmatch(r'c\d+', x.get('id', ''))] or [0]) + 1)}; cams.append(c)
+        for k in ('name', 'host', 'user', 'rtsp'):
+            if k in j: c[k] = str(j[k]).strip()[:200]
+        if j.get('password'): c['password'] = str(j['password'])[:120]   # فارغ = تبقى القديمة
+        for k in ('channel', 'rtsp_port'):
+            if k in j and str(j[k]).strip(): c[k] = int(j[k])
+        if not (c.get('host') or c.get('rtsp') or c.get('file')): cams.remove(c); raise ValueError('اكتب عنوان جهاز التسجيل (IP) أو رابط RTSP')
+        c.setdefault('name', 'كاميرا %s' % c['id'][1:]); SNAP.pop(c['id'], None); save_cfg(); S.rec_sync()
+    return pub_cfg() | {'id': c['id']}
+
+class Srv(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True; allow_reuse_address = not sys.platform.startswith('win')
+
+S = None
+def main():
+    global CFG, S
+    for st in (sys.stdout, sys.stderr):   # ويندوز: الطباعة بالعربي لملف أو نافذة قديمة كانت توگّف البرنامج
+        try: st.reconfigure(encoding='utf-8', errors='replace')
+        except Exception: pass
+    os.makedirs(DATA, exist_ok=True); CFG = load_cfg(); save_cfg()
+    scale_core.Scales.SALE_WAIT = int(os.environ.get('MIZAN_SALE_WAIT') or int(CFG.get('sale_wait_min') or 30) * 60)
+    scale_core.Scales.CLIP_PRE, scale_core.Scales.CLIP_POST = 5, 10
+    rec = scale_core.Rec(DATA, FFMPEG, lambda cid: cam_src(cid, 1), log)
+    S = scale_core.Scales(DATA, snap=lambda cid: snapshot(cid, fresh=True), log=log, hosts=lambda: CFG.get('scales') or [], rec=rec, alert=scale_alert, is_open=shop_open)
+    port = int(os.environ.get('MIZAN_PORT') or CFG.get('port') or 8780)
+    try: srv = Srv(('0.0.0.0', port), H)
+    except OSError as e: log('المنفذ %d مشغول (ميزان شغّال من قبل؟): %s' % (port, e)); sys.exit(1)
+    ip = lan_ip()
+    print('\n' + '=' * 56 + '\n  ميزان شغّال\n  افتح على الهاتف (نفس الواي فاي):  http://%s:%d\n  رمز الدخول:  %s\n' % (ip, port, CFG['pin']) + '=' * 56 + '\n', flush=True)
+    log('ميزان اشتغل على المنفذ %d' % port)
+    srv.serve_forever()
+
+if __name__ == '__main__':
+    main()

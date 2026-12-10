@@ -1,0 +1,54 @@
+# يبني Mizan.exe لويندوز: ملف واحد فيه برنامج ميزان + Python + ffmpeg + صفحة الهاتف. ويفحص إنه يشتغل ويقدّم الصفحة.
+name: Mizan exe
+on:
+  push:
+    paths: ['mizan/**', '.github/workflows/mizan-exe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: PyInstaller
+        run: python -m pip install pyinstaller==6.11.1
+      - name: ffmpeg (essentials build, gyan.dev)
+        shell: pwsh
+        run: |
+          $urls = @('https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip') * 3 + @('https://github.com/GyanD/codexffmpeg/releases/download/7.1/ffmpeg-7.1-essentials_build.zip') * 2
+          $ok = $false
+          foreach ($u in $urls) {
+            try { Invoke-WebRequest -Uri $u -OutFile ff.zip -TimeoutSec 180; if ((Get-Item ff.zip).Length -gt 20MB) { $ok = $true; break } } catch { Write-Host "download failed: $u"; Start-Sleep -Seconds 10 }
+          }
+          if (-not $ok) { throw 'ffmpeg download failed from both sources' }
+          Expand-Archive ff.zip -DestinationPath ff
+          Copy-Item (Get-ChildItem ff -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName ffmpeg.exe
+      - name: Build
+        run: python -m PyInstaller --onefile --console --name Mizan --add-binary "ffmpeg.exe;." --add-data "mizan/index.html;." --paths mizan --hidden-import scale_core mizan/mizan.py
+      - name: Smoke test (starts, serves the phone page, asks for the PIN)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory smoke | Out-Null
+          Copy-Item dist\Mizan.exe smoke\
+          $p = Start-Process smoke\Mizan.exe -WorkingDirectory smoke -PassThru -RedirectStandardOutput smoke\out.txt
+          $ok = $false
+          for ($i = 0; $i -lt 30; $i++) {
+            Start-Sleep 1
+            try { $r = Invoke-WebRequest http://127.0.0.1:8780/ -UseBasicParsing -TimeoutSec 3; if ($r.Content -match 'mizan|manifest') { $ok = $true; break } } catch {}
+          }
+          $code = 0
+          try { Invoke-WebRequest http://127.0.0.1:8780/api/state -UseBasicParsing -TimeoutSec 3 | Out-Null } catch { $code = $_.Exception.Response.StatusCode.value__ }
+          Stop-Process -Id $p.Id -Force
+          Get-Content smoke\out.txt -Encoding utf8 | Select-Object -First 8
+          if (-not $ok) { throw 'Mizan.exe did not serve the page' }
+          if ($code -ne 401) { throw "api without PIN should be 401, got $code" }
+          if (-not (Test-Path smoke\mizan.json)) { throw 'mizan.json was not created next to the exe' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mizan-windows
+          path: dist/Mizan.exe
+          retention-days: 30

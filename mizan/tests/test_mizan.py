@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+# اختبار «ميزان» كامل بلا قطع حقيقية: ميزان وهمي (fake_scale.py) + كاميرا من ملف فيديو + تلگرام وهمي.
+# الدخول بالرمز، ربط الكاميرا، المعايرة، الشيل ← مقطع + صور + انتظار البيع ← تنبيه تلگرام بالفيديو، «انباعت»، مبيعات الكاشير،
+# كلمة سر الكاميرا ما ترجع للهاتف، طلب من موقع غريب مرفوض، 5 رموز غلط = قفل. ويّا CHROME: صفحة الهاتف نفسها (آيفون).
+import http.cookiejar, json, os, shutil, subprocess, sys, tempfile, threading, time, urllib.request, urllib.error
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); sys.path.insert(0, HERE)
+from fake_scale import FakeScale
+PORT, SP_HTTP, SP_UDP, TGP = 18780, 18801, 47811, 18802
+OK = []; BAD = []
+def check(name, cond, info=''):
+    (OK if cond else BAD).append(name); print(('✅ ' if cond else '❌ ') + name + (('  ' + str(info)) if info and not cond else ''), flush=True)
+
+TG = []
+class TGH(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_POST(self):
+        n = int(self.headers.get('Content-Length') or 0); b = self.rfile.read(n)
+        TG.append((self.path.rsplit('/', 1)[-1], len(b), b[:4000]))
+        x = b'{"ok":true,"result":{}}'; self.send_response(200); self.send_header('Content-Length', str(len(x))); self.end_headers(); self.wfile.write(x)
+threading.Thread(target=ThreadingHTTPServer(('127.0.0.1', TGP), TGH).serve_forever, daemon=True).start()
+
+tmp = tempfile.mkdtemp(prefix='mizan_'); vid = os.path.join(tmp, 'cam.mp4')
+subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=640x360:rate=10', '-t', '40', '-c:v', 'libx264', '-g', '10', '-pix_fmt', 'yuv420p', vid], check=True)
+json.dump({'port': PORT, 'pin': '123456', 'site': 'فرع التجربة', 'open': '00:00', 'close': '00:00', 'tg_token': 'TEST', 'tg_chat': '1',
+           'cameras': [{'id': 'c1', 'name': 'كاميرا تجربة', 'file': vid}], 'scales': ['127.0.0.1:%d' % SP_UDP]}, open(os.path.join(tmp, 'mizan.json'), 'w'))
+sc = FakeScale(SP_HTTP, SP_UDP, packs=10, unit=41000, noise=80, drift=2.0)
+env = dict(os.environ, MIZAN_CFG=os.path.join(tmp, 'mizan.json'), MIZAN_DATA=os.path.join(tmp, 'data'), MIZAN_TG_API='http://127.0.0.1:%d' % TGP, MIZAN_SALE_WAIT='8')
+proc = subprocess.Popen([sys.executable, os.path.join(ROOT, 'mizan.py')], env=env, stdout=open(os.path.join(tmp, 'out.log'), 'w'), stderr=subprocess.STDOUT)
+B = 'http://127.0.0.1:%d' % PORT
+jar = http.cookiejar.CookieJar(); OP = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+def req(path, body=None, origin=B, op=OP, headers=None):
+    h = dict(headers or {})
+    if body is not None: h['Content-Type'] = 'application/json'; h['Origin'] = origin
+    r = urllib.request.Request(B + path, data=None if body is None else json.dumps(body).encode(), headers=h)
+    try:
+        with op.open(r, timeout=20) as x: return x.status, x.read(), dict(x.headers)
+    except urllib.error.HTTPError as e: return e.code, e.read(), dict(e.headers)
+def state(): return json.loads(req('/api/state')[1])
+def ids(): return {e['id'] for e in state()['feed']}
+def new_take(before, sec=15): return wait(lambda: next((e for e in state()['feed'] if e['id'] not in before and e['kind'] == 'taken'), None), sec)
+def wait(f, sec, step=0.5):
+    end = time.time() + sec
+    while time.time() < end:
+        try:
+            v = f()
+            if v: return v
+        except Exception: pass
+        time.sleep(step)
+    return None
+try:
+    wait(lambda: req('/')[0] == 200, 15)
+    check('الصفحة تنفتح', 'ميزان'.encode() in req('/')[1])
+    check('بلا دخول = 401', req('/api/state', op=urllib.request.build_opener())[0] == 401)
+    check('رمز غلط مرفوض', req('/api/login', {'pin': '000000'})[0] == 403)
+    check('دخول من موقع غريب مرفوض', req('/api/login', {'pin': '123456'}, origin='http://evil.example')[0] == 403)
+    st, _, hd = req('/api/login', {'pin': '123456'})
+    check('الرمز الصح يدخّل', st == 200 and 'HttpOnly' in hd.get('Set-Cookie', '') and 'SameSite=Strict' in hd.get('Set-Cookie', ''))
+    cfg = json.load(open(os.path.join(tmp, 'mizan.json')))
+    check('الجلسة محفوظة مشفّرة (مو الرمز نفسه)', cfg['sessions'] and all(len(x) == 64 for x in cfg['sessions']))
+    s = wait(lambda: state()['scales'], 20)
+    check('الميزان انلگى وحده', bool(s), state())
+    sid = s[0]['id']
+    check('ربط الكاميرا ورمز المنتج', req('/api/scale', {'id': sid, 'cam': 'c1', 'code': '111', 'name': 'شاحن تجربة'})[0] == 200)
+    check('تعديل من موقع غريب مرفوض', req('/api/scale', {'id': sid, 'name': 'x'}, origin='http://evil.example')[0] == 403)
+    ring = os.path.join(tmp, 'data', 'ring', 'c1')
+    check('الكاميرا تسجّل (آخر 80 ث)', wait(lambda: len([f for f in os.listdir(ring) if f.endswith('.ts')]) >= 4, 25))
+    time.sleep(3)
+    req('/api/scale', {'id': sid, 'calib': 1}); sc.take(1)
+    check('المعايرة بعلبة وحدة', wait(lambda: state()['scales'][0]['calibrated'], 15))
+    time.sleep(3); before = ids(); sc.take(2)
+    ev = new_take(before)
+    check('شيل علبتين = «طلعت 2»', ev and ev['n'] == 2, ev)
+    check('تنتظر البيع', ev and ev.get('sale') == 'wait', ev)
+    eid = ev['id'] if ev else ''
+    e2 = wait(lambda: next((e for e in state()['feed'] if e['id'] == eid and e.get('clip_done')), None), 40)
+    check('مقطع الحدث انقص', e2 and e2.get('clip'), e2)
+    check('صورة لحظة الإيد + صورة بعد', e2 and e2.get('img') and e2.get('img_a'), e2)
+    if e2 and e2.get('clip'):
+        cp = os.path.join(tmp, 'data', 'clip', e2['clip'])
+        d = float(subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', cp], capture_output=True, text=True).stdout or 0)
+        check('طول المقطع 12–22 ث', 12 <= d <= 22, d)
+        st, b, hd = req('/api/clip?f=' + e2['clip'], headers={'Range': 'bytes=0-99'})
+        check('المقطع يدعم Range (آيفون)', st == 206 and len(b) == 100 and hd.get('Content-Range', '').startswith('bytes 0-99/'), (st, hd))
+        check('المقطع بلا دخول مرفوض', req('/api/clip?f=' + e2['clip'], op=urllib.request.build_opener())[0] == 401)
+    check('اسم ملف غريب مرفوض', req('/api/img?f=../mizan.json')[0] == 404)
+    e3 = wait(lambda: next((e for e in state()['feed'] if e['id'] == eid and e.get('tg') == 'sent'), None), 30)
+    check('ما انباعت = تنبيه', e3 and e3.get('sale') == 'alert', e3)
+    vids = [x for x in TG if x[0] == 'sendVideo']
+    check('التنبيه وصل تلگرام ويّا الفيديو', vids and vids[0][1] > 20000, [(m, n) for m, n, _ in TG])
+    check('نص التنبيه يذكر العلّاگة', vids and 'شاحن تجربة'.encode() in vids[0][2])
+    # انباعت بالزر
+    time.sleep(2); before = ids(); sc.take(1)
+    ev = new_take(before)
+    check('«✓ انباعت» يغطيها', ev and req('/api/sold', {'eid': ev['id']})[0] == 200 and next(e for e in state()['feed'] if e['id'] == ev['id'])['sale'] == 'sold')
+    # مبيعات الكاشير
+    time.sleep(2); before = ids(); sc.take(1)
+    ev = new_take(before)
+    st, b, _ = req('/api/sales', {'items': [{'code': '111', 'qty': 1, 't': time.time()}]})
+    check('مبيعات الكاشير تغطيها', ev and st == 200 and json.loads(b)['r'] == 1 and next(e for e in state()['feed'] if e['id'] == ev['id'])['sale'] == 'sold', b)
+    n_tg = len(TG); time.sleep(12)
+    check('المباعة ما تنبّه', len([x for x in TG[n_tg:] if x[0] != 'sendMessage' or b'TEST' in x[2]]) == 0, TG[n_tg:])
+    # الكاميرات
+    st, b, _ = req('/api/camera', {'name': 'كاميرا 2', 'host': '192.168.1.64', 'user': 'admin', 'password': 'S3cret!', 'channel': '3'})
+    cams = state()['cfg']['cameras']
+    check('إضافة كاميرا', st == 200 and len(cams) == 2, b)
+    check('كلمة سر الكاميرا ما ترجع للهاتف', b'S3cret' not in req('/api/state')[1] and cams[1].get('has_password'))
+    check('صورة الكاميرا', req('/api/cam.jpg?id=c1')[1][:2] == b'\xff\xd8')
+    check('التلگرام: رسالة تجربة', req('/api/test_tg', {})[0] == 200 and TG[-1][0] == 'sendMessage')
+    check('الإعدادات: وقت غلط مرفوض', req('/api/settings', {'open': '25:00'})[0] == 400)
+    check('الإعدادات: رمز البوت ما يرجع', b'TEST' not in req('/api/state')[1])
+    # صفحة الهاتف نفسها
+    if os.environ.get('CHROME'):
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            br = p.chromium.launch(executable_path=os.environ['CHROME'])
+            ctx = br.new_context(**p.devices['iPhone 13']); pg = ctx.new_page(); errs = []
+            pg.on('pageerror', lambda e: errs.append(str(e)))
+            pg.goto(B + '/'); pg.wait_for_selector('#pin', state='visible', timeout=10000)
+            pg.fill('#pin', '123456'); pg.click('#go')
+            pg.wait_for_selector('#t-scales .card h2', timeout=10000)
+            check('الهاتف: كرت العلّاگة', 'شاحن تجربة' in pg.inner_text('#t-scales'))
+            pg.screenshot(path=os.path.join(tmp, 'phone_scales.png'))
+            pg.click('nav button[data-t=feed]'); pg.wait_for_selector('#t-feed .card', timeout=10000)
+            txt = pg.inner_text('#t-feed')
+            check('الهاتف: التنبيه «ما انباعت»', 'ما انباعت' in txt and 'انباعت (الكاشير)' in txt, txt[:400])
+            pg.click('#t-feed .card.alert details summary'); pg.wait_for_selector('#t-feed .card.alert video', timeout=5000)
+            pg.screenshot(path=os.path.join(tmp, 'phone_feed.png'))
+            pg.click('#t-feed .card.alert button[data-a=sold]'); time.sleep(3)
+            check('الهاتف: «✓ انباعت» من التنبيه', next(e for e in state()['feed'] if e['id'] == eid)['sale'] == 'sold')
+            pg.click('nav button[data-t=cams]'); pg.wait_for_selector('#t-cams form', timeout=5000)
+            check('الهاتف: صفحة الكاميرات', 'كاميرا 2' in pg.inner_text('#t-cams'))
+            pg.click('nav button[data-t=set]'); pg.wait_for_selector('#t-set form', timeout=5000)
+            check('الهاتف: الإعدادات', 'فرع التجربة' in pg.input_value('#t-set input[name=site]'))
+            w = pg.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
+            check('الهاتف: بلا سحب عرضي', w); check('الهاتف: بلا أخطاء JS', not errs, errs)
+            br.close()
+        print('صور الهاتف:', tmp)
+    # قفل بعد 5 غلط
+    op2 = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    codes = [req('/api/login', {'pin': '99999%d' % i}, op=op2)[0] for i in range(6)]
+    check('5 رموز غلط = قفل 5 دقايق', codes[:5] == [403] * 5 and codes[5] == 429, codes)
+    check('حتى الرمز الصح وقت القفل', req('/api/login', {'pin': '123456'}, op=op2)[0] == 429)
+finally:
+    proc.terminate(); proc.wait(5); sc.http.shutdown()
+    print('\n'.join(open(os.path.join(tmp, 'out.log'), encoding='utf-8').read().splitlines()[-15:]))
+print('\nالنتيجة: %d نجح، %d فشل' % (len(OK), len(BAD)))
+if BAD: print('فشل:', BAD); sys.exit(1)
+print('PASS')
