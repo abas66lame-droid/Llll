@@ -221,6 +221,7 @@ class H(http.server.BaseHTTPRequestHandler):
             if p == '/api/scale': r = S.set(j)
             elif p == '/api/fix': r = S.fix(j)
             elif p == '/api/sold': r = S.sold(j)
+            elif p == '/api/staff': r = S.staff_mode(j)
             elif p == '/api/sales': r = S.sales(j)
             elif p == '/api/settings': r = settings(j)
             elif p == '/api/camera': r = camera(j)

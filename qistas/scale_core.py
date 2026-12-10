@@ -139,7 +139,7 @@ class Scales:
         self.snap, self.log, self.hosts, self.tick = snap, log, hosts, tick
         self.rec, self.alert, self.is_open = rec, alert, is_open
         self.cfg = jread(self.p('scales.json'), {}) or {}; self.ev = jread(self.p('events.json'), []) or []
-        self.dev = {}; self.lock = threading.RLock(); self.det = {}; self.live = {}; self.hand = {}; self.calib = {}   # الميزان ← وقت ضغط «عرّفه وزن العلبة»
+        self.dev = {}; self.lock = threading.RLock(); self.det = {}; self.live = {}; self.hand = {}; self.calib = {}; self.staff = {}   # الميزان ← وقت ضغط «عرّفه وزن العلبة»
         threading.Thread(target=self.discover_loop, daemon=True).start(); threading.Thread(target=self.sale_loop, daemon=True).start()
         self.rec_sync()
     def p(self, *a): return os.path.join(self.D, *a)
@@ -275,7 +275,10 @@ class Scales:
                     and 0 <= ev['t'] - last['t'] < 20 and e['n'] == -last['n']:
                 last['kind'] = e['kind'] = 'touch'; last['undo'] = e['id']   # شالها ورجّعها بنفس الثواني: ولا شي
             self.ev.append(e)
-            if e['kind'] == 'taken' and (e['n'] or 0) > 0 and not e.get('calib'): self.sale_wait(e, ev['t'])
+            if e['kind'] == 'taken' and (e['n'] or 0) > 0 and not e.get('calib'):
+                st = self.staff.get(sid)
+                if st and time.time() < st[0]: e['staff'] = st[1]; self._acc(e, st[1], e['n'])   # موظف داس «شيل للنقل/الصيانة» قبل ما يشيل: ما تنتظر بيع
+                else: self.sale_wait(e, ev['t'])
             cam = c.get('cam')
             if cam and (self.rec or self.snap): threading.Thread(target=self.evidence, args=(e['id'], cam, ev['t0'], ev['t']), daemon=True).start()
             if e['kind'] == 'returned':   # (مراجعة 2026-12-08) تعبئة علبة علبة (3 ث بين كل وحدة) كانت تطلع «رجعت 1» ×10 وتنقص عدد اليوم 10
@@ -285,7 +288,8 @@ class Scales:
                     if p['kind'] not in ('returned', 'restock') or p.get('fixed') or tn - p['t'] > self.RESTOCK_GAP: break
                     chain.append(p); tn = p['t']
                 if -sum(p['n'] or 0 for p in chain) >= 3:
-                    for p in chain: p['kind'] = 'restock'
+                    for p in chain: p['kind'] = 'restock'; self._uncover(p)
+                else: self._cover(e)
         self.save(); return e
     # ---------- الدليل: مقطع + صورة بعد ----------
     def evidence(self, eid, cam, t0, t1):
@@ -311,13 +315,52 @@ class Scales:
     def sale_wait(self, e, t):
         shut = not self.is_open()   # بعد الدوام ماكو بيع: إنذار فوري
         e.update(sale='wait', due=t + (0 if shut else self.SALE_WAIT), shut=shut or None, sold=0)
+    # (طلب المستخدم 2026-12-10) بنفس المهلة ممكن 2 ينقلن، 2 ينباعن، 1 صيانة، 5 يرجعن: كل علبة طالعة تنحسب بسببها،
+    # والإنذار بس على اللي بقت بلا سبب. sold = كم علبة انحسبت، why = {السبب: العدد}
+    WHY = {'sold': 'انباعت', 'move': 'نقل', 'service': 'صيانة', 'back': 'رجعت'}
+    def _left(self, e): return max(0, (e.get('n') or 1) - (e.get('sold') or 0))
+    def _acc(self, e, why, m):
+        if m <= 0: return 0
+        w = dict(e.get('why') or {}); w[why] = w.get(why, 0) + m; e['why'] = w; e['sold'] = (e.get('sold') or 0) + m
+        if e['sold'] >= (e.get('n') or 1): e['sale'] = 'sold'
+        return m
+    def _cover(self, r):
+        """علبة رجعت للعلّاگة: تغطي أحدث علب طالعة من نفس العلّاگة تنتظر البيع (أو نبّهت). يرجّع كم غطّت."""
+        k, r['cov'] = -(r.get('n') or 0), []
+        for p in reversed(self.ev):
+            if k <= 0: break
+            if p is r or p['sid'] != r['sid'] or p.get('sale') not in ('wait', 'alert') or p['kind'] != 'taken': continue
+            m = self._acc(p, 'back', min(k, self._left(p))); k -= m
+            if m: r['cov'].append([p['id'], m])
+        return sum(m for _, m in r['cov'])
+    def _uncover(self, r):
+        """صارت «تعبئة» (موظف علّگ علب جديدة): ما تغطي علب طالعة، حتى ما تنمسح سرقة بالتعبئة."""
+        for pid, m in r.pop('cov', None) or []:
+            p = self.find(pid)
+            if not p: continue
+            w = dict(p.get('why') or {}); w['back'] = max(0, w.get('back', 0) - m); p['why'] = {a: b for a, b in w.items() if b}
+            p['sold'] = max(0, (p.get('sold') or 0) - m)
+            if p.get('sale') == 'sold' and self._left(p): p['sale'] = 'alert' if p.get('alert_t') else 'wait'
+    def staff_mode(self, j):
+        """موظف راح يشيل علب للنقل أو الصيانة: اللي يطلع من هالعلّاگة بالدقايق الجاية ما ينتظر بيع."""
+        sid, why = str(j.get('id') or ''), str(j.get('why') or '')
+        if sid not in self.cfg: raise ValueError('العلّاگة مو موجودة')
+        if why == 'off': self.staff.pop(sid, None); return 0
+        if why not in ('move', 'service'): raise ValueError('السبب غير صالح')
+        mins = min(15, max(1, int(j.get('min') or 3))); self.staff[sid] = (time.time() + mins * 60, why); return mins
     def sold(self, j):
-        """زر «✓ انباعت» (أو «✗ ما انباعت = إنذار هسة») من الصفحة."""
+        """«✓ انباعت» أو سبب ثاني (نقل/صيانة/رجعت) لكم علبة، أو «✗ ما انباعت = إنذار هسة»."""
         with self.lock:
             e = self.find(str(j.get('eid') or ''))
             if not e or e.get('sale') not in ('wait', 'alert', 'sold'): raise ValueError('الحدث ما ينتظر بيع')
             if j.get('no'): e.update(due=time.time()) if e['sale'] == 'wait' else None
-            else: e.update(sale='sold', sold=e.get('n') or 1, by='يدوي')
+            elif e['sale'] != 'sold':
+                why = str(j.get('why') or 'sold')
+                if why not in self.WHY: raise ValueError('السبب غير صالح')
+                q = self._left(e) if j.get('qty') in (None, '') else int(j.get('qty'))
+                if not 1 <= q <= self._left(e): raise ValueError('العدد لازم من 1 لـ %d' % self._left(e))
+                self._acc(e, why, q)
+                if why == 'sold': e['by'] = 'يدوي'
         self.save(); return e.get('sale')
     def sales(self, j):
         """مبيعات الكاشير: [{"code": "123", "qty": 1, "t": وقت}]. كل علّاگة إلها رمز منتج (code)؛ البيع يغطي أقدم علب طالعة من نفس الرمز
@@ -331,8 +374,8 @@ class Scales:
                 for e in self.ev:
                     if q <= 0: break
                     if e['sid'] in hooks and e.get('sale') in ('wait', 'alert') and abs(e['t'] - t) <= self.SALE_WAIT:
-                        k = min(q, (e.get('n') or 1) - (e.get('sold') or 0)); e['sold'] = (e.get('sold') or 0) + k; q -= k; n += k
-                        if e['sold'] >= (e.get('n') or 1): e.update(sale='sold', by='الكاشير')
+                        k = self._acc(e, 'sold', min(q, self._left(e))); q -= k; n += k
+                        if k: e['by'] = 'الكاشير'
         self.save(); return n
     def sale_loop(self):
         while True:
@@ -428,6 +471,7 @@ class Scales:
                         'wait': sum(1 for e in E if e.get('sale') == 'wait'), 'alerts': sum(1 for e in E if e.get('sale') == 'alert'), 'err': d.get('err') or '', 'fill': fill,
                         'sensor': (sensor and tn - ((d.get('dead_h') or {}).get(sid) or 0) > 5) or not online, 'sat': bool(tn - ((d.get('sat_h') or {}).get(sid) or 0) < 30), 'board': self.parent(sid), 'hook': int(sid.split(':h')[1]) if ':h' in sid else 1,
                         'addr': d.get('addr') or '', 'fw': d.get('fw'), 'calibrated': bool(u), 'calibrating': sid in self.calib, 'moving': bool(det and det.moving),
+                        'staff': [self.staff[sid][1], self.staff[sid][0]] if sid in self.staff and tn < self.staff[sid][0] else None,
                         'out': taken - back, 'taken': taken, 'back': back, 'ask': sum(1 for e in E if e['kind'] == 'unsure'), 'now': now,
                         'live': [[t, round((v - base) / -u, 2) if u else round(v - base)] for t, v in lv[::2]],
                         'events': [dict(e) for e in sorted(E, key=lambda e: -e['t'])[:100]]})

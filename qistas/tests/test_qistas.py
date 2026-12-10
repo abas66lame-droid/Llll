@@ -102,6 +102,36 @@ try:
     check('مبيعات الكاشير تغطيها', ev and st == 200 and json.loads(b)['r'] == 1 and next(e for e in state()['feed'] if e['id'] == ev['id'])['sale'] == 'sold', b)
     n_tg = len(TG); time.sleep(12)
     check('المباعة ما تنبّه', len([x for x in TG[n_tg:] if x[0] != 'sendMessage' or b'TEST' in x[2]]) == 0, TG[n_tg:])
+    # (طلب المستخدم 2026-12-10) بنفس المهلة: ينقلن، ينباعن، صيانة، يرجعن. كل علبة بسببها، والإنذار بس على الباقية (المهلة بالفحص 8 ث)
+    time.sleep(2); before = ids(); sc.take(5); ev = new_take(before)
+    check('شيل 5 = «طلعت 5» تنتظر', ev and ev['n'] == 5 and ev.get('sale') == 'wait', ev)
+    eid5 = ev['id'] if ev else ''; n_tg = len(TG)
+    E = lambda: next(e for e in state()['feed'] if e['id'] == eid5)
+    req('/api/sold', {'eid': eid5, 'why': 'sold', 'qty': 1}); req('/api/sold', {'eid': eid5, 'why': 'move', 'qty': 1})
+    check('سبب غلط مرفوض', req('/api/sold', {'eid': eid5, 'why': 'x', 'qty': 1})[0] == 400)
+    check('عدد أكثر من الباقي مرفوض', req('/api/sold', {'eid': eid5, 'why': 'service', 'qty': 9})[0] == 400)
+    req('/api/sold', {'eid': eid5, 'why': 'service', 'qty': 1})
+    wait(lambda: E().get('tg') == 'sent', 25)
+    msg = next((x for x in TG[n_tg:] if x[0] in ('sendVideo', 'sendPhoto', 'sendMessage')), None)
+    check('الإنذار على العلب الباقية بس (طلعت 2 من 5)', msg and 'طلعت 2 علبة'.encode() in msg[2], msg and msg[2][:400])
+    time.sleep(16); sc.put(1)   # بعد 20 ث (مو «شالها ورجّعها»): علبة رجعت للعلّاگة
+    check('علبة رجعت تنحسب «رجعت» وتنقص الباقية', wait(lambda: (E().get('why') or {}).get('back') == 1, 15), E())
+    e5 = E()
+    check('انباعت 1 + نقل 1 + صيانة 1 + رجعت 1، وباقية 1 بلا سبب', e5['why'] == {'back': 1, 'sold': 1, 'move': 1, 'service': 1} and e5['sale'] == 'alert' and e5['sold'] == 4, e5)
+    # موظف يدوس «شيل للنقل» قبل ما يشيل
+    check('وضع موظف: نقل', req('/api/staff', {'id': sid, 'why': 'move', 'min': 3})[0] == 200 and next(x for x in state()['scales'] if x['id'] == sid)['staff'][0] == 'move')
+    time.sleep(2); before = ids(); sc.take(2); ev = new_take(before)
+    check('شيل الموظف ما ينتظر بيع (نقل 2)', ev and ev.get('staff') == 'move' and ev['sale'] == 'sold' and ev['why'] == {'move': 2}, ev)
+    req('/api/staff', {'id': sid, 'why': 'off'})
+    check('إلغاء وضع الموظف', next(x for x in state()['scales'] if x['id'] == sid)['staff'] is None)
+    # تعبئة علبة علبة بعد سرقة: ما تمسح السرقة
+    time.sleep(2); before = ids(); sc.take(1); ev = new_take(before); eidT = ev['id'] if ev else ''
+    time.sleep(22); sc.put(1)   # أول علبة ترجع بعد 20 ث: تبين «رجعت» وتغطي الطالعة…
+    check('علبة رجعت وحدها تغطي الطالعة', wait(lambda: (next((e for e in state()['feed'] if e['id'] == eidT), {}).get('why') or {}).get('back') == 1, 15))
+    for _ in range(2): time.sleep(4); sc.put(1)   # …بس وراها علبتين: هاي تعبئة، فالتغطية تنلغي
+    time.sleep(6); eT = next((e for e in state()['feed'] if e['id'] == eidT), {})
+    check('التعبئة (3 علب ورا بعض) ما تغطي علبة طالعة', eT.get('sale') in ('wait', 'alert') and not (eT.get('why') or {}).get('back') and not eT.get('sold'), eT)
+    req('/api/sold', {'eid': eidT})
     # الكاميرات
     st, b, _ = req('/api/camera', {'name': 'كاميرا 2', 'host': '192.168.1.64', 'user': 'admin', 'password': 'S3cret!', 'channel': '3'})
     cams = state()['cfg']['cameras']
@@ -139,7 +169,8 @@ try:
             check('الهاتف: التنبيه «ما انباعت»', 'ما انباعت' in txt and 'انباعت (الكاشير)' in txt, txt[:400])
             pg.click('#t-feed .card.alert details summary'); pg.wait_for_selector('#t-feed .card.alert video', timeout=5000)
             pg.screenshot(path=os.path.join(tmp, 'phone_feed.png'))
-            pg.click('#t-feed .card.alert button[data-a=sold]'); time.sleep(3)
+            pg.click('#t-feed .card[data-e="%s"] button[data-a=sold]' % eid); pg.wait_for_selector('#dlg:not(.hide)', timeout=5000)
+            check('الهاتف: يسأل كم علبة انباعت (طلعت 2)', '2' in pg.input_value('#dlgi')); pg.click('#dlgok'); time.sleep(3)
             check('الهاتف: «✓ انباعت» من التنبيه', next(e for e in state()['feed'] if e['id'] == eid)['sale'] == 'sold')
             pg.click('nav button[data-t=cams]'); pg.wait_for_selector('#t-cams form', timeout=5000)
             check('الهاتف: صفحة الكاميرات', 'كاميرا 2' in pg.inner_text('#t-cams'))
