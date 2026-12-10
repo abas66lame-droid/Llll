@@ -4,7 +4,7 @@ const T=()=>Date.now()/1000,UNIT=1;
 const M={packs:20,hand:0,ev:[],logged:false,imgs:{},n:0,wait:60,
  sc:{id:'ms-DEMO',name:'شاحن سامسونگ 25 واط',cam:'c1',code:'8806094'},
  cams:[{id:'c1',name:'عارضة الشواحن',host:'192.168.1.64',user:'admin',channel:2,has_password:true}],
- cfg:{site:'فرع التجربة',open:'09:00',close:'23:00',sale_wait_min:1,tg:false,tg_chat:'',scales:[],api_keys:[],webhooks:[],fine_iqd:100000,staff_names:['أحمد','علي','زينب']},fines:[],live:[]};
+ cfg:{site:'فرع التجربة',open:'09:00',close:'23:00',sale_wait_min:1,tg:false,tg_chat:'',scales:[],api_keys:[],webhooks:[]},live:[]};
 function scene(n,hand,t){   // صورة كاميرا مرسومة: لوح ثقوب، علّاگة، علب، وإيد إذا موجودة
  const box=(i)=>{const x=150+i*14,y=118-i*7;return `<g transform="translate(${x},${y})"><rect width="120" height="92" rx="5" fill="#f4f6fb" stroke="#9aa6bd"/><rect width="120" height="26" rx="5" fill="#1f5fd1"/><text x="60" y="18" font-size="13" fill="#fff" text-anchor="middle" font-family="sans-serif">25W</text><rect x="38" y="40" width="44" height="34" rx="4" fill="#d9dfeb"/></g>`};
  let b='';for(let i=Math.min(n,8)-1;i>=0;i--)b+=box(i);
@@ -27,8 +27,6 @@ function state(){tick();const t=T(),E=M.ev.filter(e=>day(e.t)==day(t)),taken=E.f
  return{day:'',sale_wait:M.wait,demo:true,shop_open:true,ip:'192.168.1.20',port:8780,cfg:Object.assign({},M.cfg,{cameras:M.cams}),
   scales:[Object.assign({},M.sc,{online:true,sensor:true,sat:false,calibrated:true,calibrating:false,moving:t<M.hand,board:M.sc.id,staff:M.staff&&t<M.staff[1]?M.staff:null,hook:1,taken,back,out:taken-back,fill:0,ask:0,now:M.packs,
    wait:E.filter(e=>e.sale=='wait').length,alerts:E.filter(e=>e.sale=='alert').length,live:M.live.filter((_,i)=>i%2==0)})],
-  fines:(()=>{const by={};for(const f of M.fines){const b=by[f.who]=by[f.who]||{who:f.who,count:0,iqd:0};b.count++;b.iqd+=f.iqd}
-   return{month:new Date().toISOString().slice(0,7),people:Object.values(by).sort((a,b)=>b.iqd-a.iqd),total:M.fines.reduce((a,f)=>a+f.iqd,0),list:M.fines,open:M.ev.filter(e=>e.viol&&!e.fine).length}})(),
   feed:M.ev.slice().sort((a,b)=>b.t-a.t).slice(0,80).map(e=>Object.assign({},e,{name:M.sc.name}))}}
 const R=(b,st)=>new Response(JSON.stringify(b),{status:st||200,headers:{'Content-Type':'application/json'}});
 const err=m=>R({error:m},400);
@@ -43,9 +41,7 @@ const API={
   if(j.calib)return err('بالتجربة الميزان معاير من قبل. بالحقيقي: تدوس هنا وتشيل علبة وحدة');return R({ok:true})},
  '/api/sold':j=>{const e=find(j.eid);if(!e||!['wait','alert','sold'].includes(e.sale))return err('الحدث ما ينتظر بيع');if(j.no){if(e.sale=='wait')e.due=T()}else if(e.sale!='sold'){const w=j.why||'sold',L=e.n-(e.sold||0),q=j.qty==null?L:parseInt(j.qty);
   if(!['sold','move','service','back'].includes(w))return err('السبب غير صالح');if(!(q>=1&&q<=L))return err('العدد لازم من 1 لـ '+L);acc(e,w,q);if(w=='sold')e.by='يدوي';if((w=='move'||w=='service')&&!e.staff&&!e.viol)e.viol=w}return R({ok:true})},
- '/api/fine':j=>{const e=find(j.eid);if(!e||!e.viol)return err('الحدث مو مخالفة');M.fines=M.fines.filter(f=>f.eid!=j.eid);
-  if(j.act=='fine'){if(!j.who)return err('اختار اسم الموظف');e.fine={st:'fined',who:j.who,iqd:M.cfg.fine_iqd,t:T()};M.fines.push({eid:j.eid,who:j.who,iqd:M.cfg.fine_iqd,t:T()})}
-  else if(j.act=='excuse')e.fine={st:'excused',t:T()};else delete e.fine;return R({ok:true})},
+ '/api/seen':j=>{const e=find(j.eid);if(!e||!e.viol)return err('الحدث مو مخالفة');if(j.undo)delete e.seen;else e.seen=T();return R({ok:true})},
  '/api/staff':j=>{if(j.why=='off'){M.staff=null;return R({ok:true})}if(!['move','service','restock'].includes(j.why))return err('السبب غير صالح');M.staff=[j.why,T()+(+j.min||3)*60];return R({ok:true,r:3})},
  '/api/fix':j=>{const e=find(j.eid);if(!e)return err('الحدث مو موجود');if(j.restock){Object.assign(e,{kind:'restock',fixed:true,sale:null});return R({ok:true})}
   const n=parseInt(j.n);if(isNaN(n)||Math.abs(n)>200)return err('العدد غير صالح');Object.assign(e,{n,fixed:true,kind:n>0?'taken':n<0?'returned':'touch'});
@@ -53,7 +49,7 @@ const API={
  '/api/sales':j=>{let c=0;for(const it of j.items||[]){if(String(it.code).trim()!=M.sc.code)continue;let q=it.qty||1;for(const e of M.ev){if(q<=0)break;if(['wait','alert'].includes(e.sale)){const k=acc(e,'sold',Math.min(q,e.n-(e.sold||0)));if(k)e.by='الكاشير';q-=k;c+=k}}}return R({ok:true,r:c})},
  '/api/camera':j=>{if(j.delete){M.cams=M.cams.filter(c=>c.id!=j.id);return R({ok:true})}if(!j.host&&!j.rtsp)return err('اكتب عنوان جهاز التسجيل (IP) أو رابط RTSP');
   M.cams.push({id:'c'+(M.cams.length+1),name:j.name||'كاميرا',host:j.host,user:j.user,channel:j.channel||1,has_password:!!j.password});return R({ok:true})},
- '/api/settings':j=>{for(const k of['site','open','close','tg_chat'])if(k in j)M.cfg[k]=j[k];if('fine_iqd'in j)M.cfg.fine_iqd=parseInt(String(j.fine_iqd).replace(/,/g,''))||0;if('staff_names'in j)M.cfg.staff_names=String(j.staff_names).split(/\n/).map(x=>x.trim()).filter(Boolean);if(j.sale_wait_min){const v=+j.sale_wait_min;if(!(v>=1&&v<=720))return err('من 1 لـ 720 دقيقة');M.cfg.sale_wait_min=v;M.wait=v*60}
+ '/api/settings':j=>{for(const k of['site','open','close','tg_chat'])if(k in j)M.cfg[k]=j[k];if(j.sale_wait_min){const v=+j.sale_wait_min;if(!(v>=1&&v<=720))return err('من 1 لـ 720 دقيقة');M.cfg.sale_wait_min=v;M.wait=v*60}
   if(j.tg_token)M.cfg.tg=true;if(Array.isArray(j.scales))M.cfg.scales=j.scales;return R({ok:true})},
  '/api/keys':j=>{const K=M.cfg.api_keys;if(j.delete){M.cfg.api_keys=K.filter(k=>k.id!=j.delete);return R({ok:true,r:{}})}
   const id='k'+(K.length+1),key='qk_'+Array.from(crypto.getRandomValues(new Uint8Array(24)),b=>b.toString(16).padStart(2,'0')).join('');K.push({id,name:j.name||'مفتاح',t:T(),last:null});return R({ok:true,r:{id,key}})},

@@ -23,7 +23,7 @@ NOWIN = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 LOCK = threading.RLock()
 
 DEF = {'port': 8780, 'site': 'المحل', 'open': '09:00', 'close': '23:00', 'sale_wait_min': 30, 'tg_token': '', 'tg_chat': '',
-       'cameras': [], 'scales': [], 'pin': '', 'sessions': [], 'api_keys': [], 'webhooks': [], 'fine_iqd': 100000, 'staff_names': []}
+       'cameras': [], 'scales': [], 'pin': '', 'sessions': [], 'api_keys': [], 'webhooks': []}
 
 def log(m):
     line = time.strftime('%Y-%m-%d %H:%M:%S ') + str(m)
@@ -138,7 +138,6 @@ def pub_cfg():
     return {'site': CFG.get('site'), 'open': CFG.get('open'), 'close': CFG.get('close'), 'sale_wait_min': CFG.get('sale_wait_min'),
             'tg': bool(CFG.get('tg_token') and CFG.get('tg_chat')), 'tg_chat': CFG.get('tg_chat') or '', 'scales': CFG.get('scales') or [],
             'cameras': [{k: v for k, v in c.items() if k != 'password'} | {'has_password': bool(c.get('password'))} for c in CFG.get('cameras', [])],
-            'fine_iqd': int(CFG.get('fine_iqd') or 0), 'staff_names': CFG.get('staff_names') or [],
             'api_keys': [{'id': k['id'], 'name': k.get('name') or '', 't': k.get('t'), 'last': k.get('last')} for k in CFG.get('api_keys') or []],
             'webhooks': [{'id': w['id'], 'url': w['url']} | WH_STAT.get(w['id'], {}) for w in CFG.get('webhooks') or []]}
 
@@ -177,21 +176,14 @@ def ev_out(e):
     return {'id': e['id'], 'hook': e['sid'], 'hook_name': c.get('name') or e['sid'], 'code': c.get('code') or '', 'camera': c.get('cam') or '',
             'kind': e['kind'], 'n': e.get('n'), 'sale': e.get('sale'), 'left': left, 'why': e.get('why') or {}, 'by': e.get('by'), 'staff': e.get('staff'),
             'after_hours': bool(e.get('shut')), 't': e['t'], 'time': local_iso(e['t']), 'due': e.get('due'), 'alert_time': local_iso(e.get('alert_t')),
-            'violation': e.get('viol'), 'fine': e.get('fine'),
+            'violation': e.get('viol'), 'violation_seen': bool(e.get('seen')),
             'img': med(e.get('img')), 'img_after': med(e.get('img_a')), 'clip': med(e.get('clip')), 'clip_ready': bool(e.get('clip_done'))}
 def hook_out(x):
     return {k: x.get(k) for k in ('id', 'name', 'code', 'cam', 'online', 'calibrated', 'now', 'taken', 'back', 'out', 'fill', 'wait', 'alerts', 'staff', 'board', 'hook')} | {'sensor_ok': x.get('sensor')}
-def fine_sum(month=None):
-    """غرامات الشهر لكل موظف (من سجل الغرامات، يبقى حتى لو الأحداث القديمة انمسحت)."""
-    month = month or time.strftime('%Y-%m'); L = [f for f in S.fines() if time.strftime('%Y-%m', time.localtime(f['t'])) == month]
-    by = {}
-    for f in L: b = by.setdefault(f['who'], {'who': f['who'], 'count': 0, 'iqd': 0}); b['count'] += 1; b['iqd'] += f['iqd']
-    with S.lock: open_ = sum(1 for e in S.ev if e.get('viol') and not e.get('fine'))
-    return {'month': month, 'people': sorted(by.values(), key=lambda b: -b['iqd']), 'total': sum(f['iqd'] for f in L), 'list': L, 'open': open_}
 def flag_notify(e):
     if not (CFG.get('tg_token') and CFG.get('tg_chat')): return
     c = (S.cfg.get(e['sid']) or {}); img = S.p('img', e['img_a']) if e.get('img_a') else S.p('img', e['img']) if e.get('img') else None
-    notify('⚠️ مخالفة محتملة: %s — «%s» الساعة %s. شوف المقطع بالهاتف وقرّر (💸 غرامة / ✓ مو مخالفة) — %s' % (
+    notify('⚠️ مخالفة محتملة: %s — «%s» الساعة %s. شوف المقطع بالهاتف — %s' % (
         scale_core.Scales.VIOL.get(e['viol'], e['viol']), c.get('name') or e['sid'], time.strftime('%H:%M', time.localtime(e['t'])), CFG.get('site') or ''), None, (img,))
 def find_key(k):
     if not k: return None
@@ -266,7 +258,7 @@ API_HELP = {'name': 'Qistas API', 'version': API_VER, 'auth': 'Authorization: Be
             'endpoints': ['GET /api/v1/ping', 'GET /api/v1/hooks', 'GET /api/v1/hooks/{id}', 'POST /api/v1/hooks/{id} {name, code, cam}',
                           'POST /api/v1/hooks/{id}/staff {why: move|service|off, min}', 'GET /api/v1/events?since=&limit=&hook=&pending=1', 'GET /api/v1/events/{id}',
                           'POST /api/v1/events/{id}/reason {why: sold|move|service|back, qty}', 'POST /api/v1/sales {items:[{code, qty, t, ref}]} أو CSV',
-                          'GET /api/v1/fines?month=YYYY-MM', 'GET /api/v1/cameras', 'POST /api/v1/cameras {id?, name, host, user, password, channel, rtsp_port, rtsp, delete}',
+                          'GET /api/v1/events?violations=1', 'GET /api/v1/cameras', 'POST /api/v1/cameras {id?, name, host, user, password, channel, rtsp_port, rtsp, delete}',
                           'GET /api/v1/cameras/{id}/snapshot.jpg', 'GET /api/v1/media/{file}']}
 
 class H(http.server.BaseHTTPRequestHandler):
@@ -344,15 +336,11 @@ class H(http.server.BaseHTTPRequestHandler):
                 if len(parts) == 2:
                     e = S.find(parts[1])
                     return self.send(200, ev_out(e)) if e else self.send(404, {'error': 'الحدث مو موجود'})
-                since = float(q('since') or 0); lim = max(1, min(1000, int(q('limit') or 200))); hk = q('hook'); pend = q('pending') in ('1', 'true')
-                E = [e for e in S.ev if e['t'] > since and e['kind'] != 'touch' and (not hk or e['sid'] == hk) and (not pend or e.get('sale') in ('wait', 'alert'))]
+                since = float(q('since') or 0); lim = max(1, min(1000, int(q('limit') or 200))); hk = q('hook'); pend = q('pending') in ('1', 'true'); vio = q('violations') in ('1', 'true')
+                E = [e for e in S.ev if e['t'] > since and e['kind'] != 'touch' and (not hk or e['sid'] == hk) and (not pend or e.get('sale') in ('wait', 'alert')) and (not vio or e.get('viol'))]
                 out = [ev_out(e) for e in E[:lim]] if since else [ev_out(e) for e in E[-lim:]]
             return self.send(200, {'events': out, 'next_since': out[-1]['t'] if out else since})
         if parts == ['cameras']: return self.send(200, {'cameras': pub_cfg()['cameras']})
-        if parts == ['fines']:
-            mo = q('month') or time.strftime('%Y-%m')
-            if not re.fullmatch(r'\d{4}-\d{2}', mo): raise ValueError('الشهر مثل 2026-12')
-            return self.send(200, fine_sum(mo))
         if len(parts) == 3 and parts[0] == 'cameras' and parts[2] == 'snapshot.jpg':
             if not cam_of(parts[1]): return self.send(404, {'error': 'الكاميرا مو موجودة'})
             jpg = snapshot(parts[1])
@@ -409,7 +397,7 @@ class H(http.server.BaseHTTPRequestHandler):
             with S.lock: feed = [dict(e) for e in S.ev[-600:] if e.get('kind') in ('taken', 'returned', 'unsure', 'restock') or e.get('sale')]
             feed = sorted(feed, key=lambda e: -e['t'])[:80]
             for e in feed: e['name'] = names.get(e['sid'], e['sid'])
-            return self.send(200, st | {'feed': feed, 'cfg': pub_cfg(), 'fines': fine_sum(), 'shop_open': shop_open(), 'ip': lan_ip(), 'port': CFG['port'], 'demo': bool(DEMO['b'])})
+            return self.send(200, st | {'feed': feed, 'cfg': pub_cfg(), 'shop_open': shop_open(), 'ip': lan_ip(), 'port': CFG['port'], 'demo': bool(DEMO['b'])})
         if p == '/api/cam.jpg':
             jpg = snapshot((qs.get('id') or [''])[0])
             return self.send(200, jpg, 'image/jpeg') if jpg else self.send(404, {'error': 'ماكو صورة من الكاميرا'})
@@ -443,7 +431,7 @@ class H(http.server.BaseHTTPRequestHandler):
             elif p == '/api/sales': r = S.sales(j)
             elif p == '/api/settings': r = settings(j)
             elif p == '/api/keys': r = api_keys(j)
-            elif p == '/api/fine': r = S.fine(j, CFG.get('fine_iqd') or 0)
+            elif p == '/api/seen': r = S.seen(j)
             elif p == '/api/webhooks': r = webhooks(j)
             elif p == '/api/camera': r = camera(j)
             elif p == '/api/demo': r = demo_on() if j.get('on') else demo_off()
@@ -477,13 +465,6 @@ def settings(j):
             v = int(j['sale_wait_min'])
             if not 1 <= v <= 720: raise ValueError('وقت انتظار البيع من 1 لـ 720 دقيقة')
             CFG['sale_wait_min'] = v; S.SALE_WAIT = v * 60
-        if 'fine_iqd' in j:
-            v = int(str(j['fine_iqd']).replace(',', '') or 0)
-            if not 0 <= v <= 10_000_000: raise ValueError('الغرامة من 0 لـ 10 مليون')
-            CFG['fine_iqd'] = v
-        if 'staff_names' in j:
-            L = j['staff_names'] if isinstance(j['staff_names'], list) else str(j['staff_names']).splitlines()
-            CFG['staff_names'] = list(dict.fromkeys(x for x in (str(n).strip()[:60] for n in L) if x))[:500]
         if 'scales' in j: CFG['scales'] = [str(x).strip()[:40] for x in (j['scales'] or []) if re.fullmatch(r'[\w.\-:]{3,40}', str(x).strip())][:50]
         save_cfg()
     return pub_cfg()

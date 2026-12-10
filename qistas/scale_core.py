@@ -371,32 +371,22 @@ class Scales:
             p['sold'] = max(0, (p.get('sold') or 0) - m)
             if p.get('sale') == 'sold' and self._left(p): p['sale'] = 'alert' if p.get('alert_t') else 'wait'
             self._emit('update', p)
-    # ---------- 💸 المخالفات (قرار المستخدم 2026-12-10: «غرامة على الموظف الي يعبي او ينقل بدون ما يضغط 100 الف») ----------
-    # النظام يعلّم «مخالفة محتملة» بس؛ المدير يشوف المقطع ويختار الموظف، وبعدين تنحسب الغرامة. ما تنحسب غرامة وحدها أبداً.
+    # ---------- ⚠️ المخالفات (قرار المستخدم 2026-12-10: الغرامة يسويها المدير برّا التطبيق، قسطاس يعلّم ويبلّغ بس) ----------
     VIOL = {'restock': 'تعبئة بدون «📦 راح أعبّي»', 'move': 'نقل بدون «🚚 شيل للنقل»', 'service': 'صيانة بدون «🔧 شيل للصيانة»'}
     on_flag = None
     def _flag(self, e, kind):
         if e.get('viol'): return
         e['viol'] = kind; self._emit('violation', e)
         if self.on_flag: threading.Thread(target=self.on_flag, args=(dict(e),), daemon=True).start()
-    def fines(self):
-        return jread(self.p('fines.json'), []) or []
-    def fine(self, j, iqd):
-        """المدير قرّر: act=fine (who = اسم الموظف) أو excuse (مو مخالفة) أو undo (يرجع للمراجعة)."""
-        eid, act, who = str(j.get('eid') or ''), str(j.get('act') or ''), str(j.get('who') or '').strip()[:60]
+    def seen(self, j):
+        """المدير شاف المخالفة (ويتصرف هو برّا التطبيق): تنشال من عداد التنبيهات."""
         with self.lock:
-            e = self.find(eid)
+            e = self.find(str(j.get('eid') or ''))
             if not e or not e.get('viol'): raise ValueError('الحدث مو مخالفة')
-            L = [f for f in self.fines() if f['eid'] != eid]
-            if act == 'fine':
-                if not who: raise ValueError('اختار اسم الموظف')
-                e['fine'] = {'st': 'fined', 'who': who, 'iqd': int(iqd), 't': time.time()}
-                L.append({'eid': eid, 'who': who, 'iqd': int(iqd), 't': time.time(), 'ev_t': e['t'], 'viol': e['viol'], 'hook': (self.cfg.get(e['sid']) or {}).get('name') or e['sid']})
-            elif act == 'excuse': e['fine'] = {'st': 'excused', 't': time.time()}
-            elif act == 'undo': e.pop('fine', None)
-            else: raise ValueError('القرار غير صالح')
-            jwrite(self.p('fines.json'), L[-20000:]); self._emit('update', e)
-        self.save(); return e.get('fine')
+            if j.get('undo'): e.pop('seen', None)
+            else: e['seen'] = time.time()
+            self._emit('update', e)
+        self.save(); return True
     def staff_mode(self, j):
         """موظف راح يشيل علب للنقل أو الصيانة: اللي يطلع من هالعلّاگة بالدقايق الجاية ما ينتظر بيع."""
         sid, why = str(j.get('id') or ''), str(j.get('why') or '')
