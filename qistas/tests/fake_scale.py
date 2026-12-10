@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# قطعة ميزان وهمية بنفس كلام القطعة الحقيقية (scale/mirsad_scale.ino): GET /w?since=N و /info، وجواب «MIRSAD_SCALE?» على UDP.
+# قطعة ميزان وهمية بنفس كلام القطعة الحقيقية (firmware/qistas_scale/qistas_scale.ino): GET /w?since=N و /info، وجواب «MIRSAD_SCALE?» على UDP.
 # الوزن الخام: علبة = UNIT عدّة (الشيل ينقّص)، تذبذب، وزحف بطيء. hand(sec) = إيد على العلّاگة (هزّ قوي)، take(n) يشيل، put(n) يرجّع.
 # hooks = كم علّاگة على نفس القطعة (FW 3: كل سطر [رقم، وقت، خام1، خام2، …])؛ take(n, hook=1) يشيل من الثانية.
 import json, random, socket, threading, time

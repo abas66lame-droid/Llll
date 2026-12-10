@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-# ميزان: حساب الوزن (منقول من مرصاد القديم 2026-12-10). طلب المستخدم 2026-12-07: ميزان تحت كل علّاگة.
-# القطعة (firmware/mirsad_scale/mirsad_scale.ino: ESP32 + HX711 + خلية وزن) تنطي الوزن الخام 10 مرات بالثانية. هنا كل الحساب:
-#   • نلكَه القطع بالشبكة (رسالة UDP «MIRSAD_SCALE?» على 47800) أو من عناوين بالإعدادات (mizan.json: "scales": ["192.168.1.50"])
+# قسطاس: حساب الوزن (منقول من مرصاد القديم 2026-12-10). طلب المستخدم 2026-12-07: ميزان تحت كل علّاگة.
+# القطعة (firmware/mirsad_firmware/qistas_scale/qistas_scale.ino: ESP32 + HX711 + خلية وزن) تنطي الوزن الخام 10 مرات بالثانية. هنا كل الحساب:
+#   • نلكَه القطع بالشبكة (رسالة UDP «MIRSAD_SCALE?» على 47800) أو من عناوين بالإعدادات (qistas.json: "scales": ["192.168.1.50"])
 #   • نسحب القراءات كل ثلث ثانية (GET /w?since=N) وما تضيع وحدة
 #   • الوزن «ثابت» = تذبذب صغير قد تذبذب القطعة نفسها. يتغيّر وبعدين يثبت على مستوى جديد 1.5 ثانية = حدث؛ الإيد على العلّاگة = مو ثابت = ننتظر
 #   • وزن العلبة الوحدة نتعلّمه منك مرة («شيل علبة وحدة هسة»)، وكل ما تصحّح يتعدّل. حدث = (التغيير ÷ وزن العلبة): قريب من رقم صحيح = أكيد،
@@ -102,11 +102,11 @@ class Rec:
                     '-segment_wrap', str(self.WRAP), '-reset_timestamps', '1', '-segment_format', 'mpegts', os.path.join(rd, 's%02d.ts')]
             t0 = time.time()
             try: p = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-            except Exception as e: self.log('[ميزان] تسجيل الكاميرا %s ما اشتغل: %s' % (cam, e)); time.sleep(10); continue
+            except Exception as e: self.log('[قسطاس] تسجيل الكاميرا %s ما اشتغل: %s' % (cam, e)); time.sleep(10); continue
             while p.poll() is None and self.run.get(cam):
                 time.sleep(3)
                 fs = [os.path.getmtime(os.path.join(rd, f)) for f in os.listdir(rd) if f.endswith('.ts')]
-                if time.time() - max(fs or [t0]) > 30: self.log('[ميزان] تسجيل الكاميرا %s متجمّد 30 ث، أعيد تشغيله' % cam); break
+                if time.time() - max(fs or [t0]) > 30: self.log('[قسطاس] تسجيل الكاميرا %s متجمّد 30 ث، أعيد تشغيله' % cam); break
             try: p.kill(); p.wait(5)
             except Exception: pass
             if self.run.get(cam): self.restarts += 1; time.sleep(3)
@@ -132,7 +132,7 @@ class Rec:
 
 class Scales:
     CALIB_S, RESTOCK_GAP = 180, 60
-    SALE_WAIT = int(os.environ.get('MIZAN_SALE_WAIT') or 1800)   # (قرار المستخدم 2026-12-10) العلبة اللي طلعت وما انباعت خلال نص ساعة = إنذار
+    SALE_WAIT = int(os.environ.get('QISTAS_SALE_WAIT') or 1800)   # (قرار المستخدم 2026-12-10) العلبة اللي طلعت وما انباعت خلال نص ساعة = إنذار
     CLIP_PRE, CLIP_POST = 5, 10
     def __init__(self, d, snap=None, log=lambda m: None, hosts=lambda: [], tick=0.3, rec=None, alert=None, is_open=lambda: True):
         self.D = d; os.makedirs(os.path.join(d, 'img'), exist_ok=True); os.makedirs(os.path.join(d, 'clip'), exist_ok=True)
@@ -179,10 +179,10 @@ class Scales:
     def add(self, sid, addr):
         with self.lock:
             new = sid not in self.dev
-            if not new: self.dev[sid]['addr'] = addr; self.log('[ميزان] القطعة %s صار عنوانها %s' % (sid, addr)); return   # نفس القطعة بعنوان جديد: نكمّل من نفس القراءة (لا نعيد آخر 25 ث)
+            if not new: self.dev[sid]['addr'] = addr; self.log('[قسطاس] القطعة %s صار عنوانها %s' % (sid, addr)); return   # نفس القطعة بعنوان جديد: نكمّل من نفس القراءة (لا نعيد آخر 25 ث)
             self.dev[sid] = {'addr': addr, 'seq': 0, 'ok': 0.0, 'new': 0.0, 'err': '', 'fw': None, 'sat': 0.0}
             self.ensure(sid)
-        if new: self.log('[ميزان] لكَينا القطعة %s على %s' % (sid, addr)); threading.Thread(target=self.poll, args=(sid,), daemon=True).start(); self.save()
+        if new: self.log('[قسطاس] لكَينا القطعة %s على %s' % (sid, addr)); threading.Thread(target=self.poll, args=(sid,), daemon=True).start(); self.save()
     def ensure(self, sub):
         """ميزان وحد (علّاگة). قطعة بيها أكثر من علّاگة (FW 3): الأولى برقم القطعة، والباقي «رقم:h2»، «رقم:h3»…"""
         with self.lock:
@@ -226,7 +226,7 @@ class Scales:
                     d['seq'] = int(q) + 1; d['new'] = now; t = o + jms / 1000.0 - ((jms - int(ms)) & 0xFFFFFFFF) / 1000.0   # millis() يرجع صفر كل 49.7 يوم
                     for i, raw in enumerate(raws):   # كل خام = علّاگة (القطعة تقرا لحد 8 علّاگات)
                         sub = sid if i == 0 else '%s:h%d' % (sid, i + 1)
-                        if sub not in self.det: self.ensure(sub); self.log('[ميزان] القطعة %s: علّاگة %d' % (sid, i + 1))
+                        if sub not in self.det: self.ensure(sub); self.log('[قسطاس] القطعة %s: علّاگة %d' % (sid, i + 1))
                         if raw is not None and int(raw) == -2147483648: d.setdefault('dead_h', {})[sub] = now; continue   # (FW 4) هاي العلّاگة ما تقرا (سلكها مفصول)، الباقيات عادي
                         if raw is None or int(raw) in (8388607, -8388608): d.setdefault('sat_h', {})[sub] = now; d['sat'] = now; continue   # الحسّاس واصل حدّه (خلية مثقلة أو سلك مفصول): ما نحسبه وزن
                         self.feed(sub, t, raw)
@@ -236,7 +236,7 @@ class Scales:
     def feed(self, sid, t, raw):
         cs = self.calib.get(sid)
         if cs and time.time() - cs > self.CALIB_S:   # (مراجعة 2026-12-08) المعايرة ما تبقى مفتوحة للأبد: بعد 3 دقايق بلا شيل نرجع لوزن العلبة القديم
-            self.calib.pop(sid, None); self.det[sid].unit_d = self.cfg[sid].get('unit_d'); self.log('[ميزان] %s: المعايرة انتهى وقتها بلا شيل' % self.cfg[sid]['name'])
+            self.calib.pop(sid, None); self.det[sid].unit_d = self.cfg[sid].get('unit_d'); self.log('[قسطاس] %s: المعايرة انتهى وقتها بلا شيل' % self.cfg[sid]['name'])
         det = self.det[sid]; was = det.moving; ev = det.feed(t, raw)
         if det.level is not None: self.live[sid].append((round(t, 2), det.level if not det.moving else float(raw)))
         if det.moving and not was and self.snap:   # الإيد وصلت للعلّاگة: صورة الكاميرا هسة (مو بعد ما تروح)
@@ -262,7 +262,7 @@ class Scales:
         # (مراجعة 2026-12-08) إذا وزن العلبة معروف من قبل، تغيير بالاتجاه المعاكس (رجّعوا علبة) ما يصير هو «علبة وحدة»: كان يقلب الحساب كله
         if sid in self.calib and ev['t0'] >= self.calib[sid] - 0.5 and abs(ev['d']) >= 20 * nz and not (u and ev['d'] * u < 0):   # «شيل علبة وحدة هسة»: أول تغيير بعد الضغطة = علبة وحدة
             self.calib.pop(sid, None); c['unit_d'] = ev['d']; c['samples'] = [ev['d']]; c['alt'] = []; self.det[sid].unit_d = ev['d']
-            e.update(n=1, x=1.0, kind='taken', calib=True); self.log('[ميزان] %s: عرفنا وزن العلبة' % c['name'])
+            e.update(n=1, x=1.0, kind='taken', calib=True); self.log('[قسطاس] %s: عرفنا وزن العلبة' % c['name'])
             if getattr(self, 'on_calib', None): threading.Thread(target=self.on_calib, daemon=True).start()   # أول ميزان جاهز: وضع الوزن ينشغل
         elif u:   # وقت المعايرة: تغيير ما ينفع معايرة (بالاتجاه المعاكس) ينحسب بوزن العلبة القديم
             x = ev['d'] / u; n = round(x); e['x'] = round(x, 2)
@@ -303,7 +303,7 @@ class Scales:
         with self.lock:
             e = self.find(eid)
             if e: e['clip'] = f if ok else ''; e['clip_done'] = True
-        if not ok: self.log('[ميزان] مقطع الحدث %s ما انقص (الكاميرا %s ما كانت تسجّل)' % (eid, cam))
+        if not ok: self.log('[قسطاس] مقطع الحدث %s ما انقص (الكاميرا %s ما كانت تسجّل)' % (eid, cam))
         self.save()
     def find(self, eid): return next((x for x in reversed(self.ev) if x['id'] == eid), None)
 
@@ -354,12 +354,12 @@ class Scales:
                     if self.alert:
                         try: ok = self.alert(e, dict(self.cfg.get(e['sid']) or {}), self.p('clip', e['clip']) if e.get('clip') else None,
                                              self.p('img', e['img']) if e.get('img') else None, self.p('img', e['img_a']) if e.get('img_a') else None)
-                        except Exception as x: self.log('[ميزان] الإنذار ما وصل: %s' % x)
+                        except Exception as x: self.log('[قسطاس] الإنذار ما وصل: %s' % x)
                     with self.lock:
                         f = self.find(e['id'])
                         if f: f['tg'] = 'off' if ok is None else 'sent' if ok else 'fail'; f['tg_t'] = time.time()   # None = ماكو تلگرام مربوط: ما نعيد
                     self.save()
-            except Exception as x: self.log('[ميزان] فحص البيع: %s' % x)
+            except Exception as x: self.log('[قسطاس] فحص البيع: %s' % x)
     def fix(self, j):
         """المستخدم يصحّح حدث: n = كم علبة طلعت (سالب = رجعت، 0 = ولا شي)، أو restock = علّگوا علب جديدة. وزن العلبة يتعدّل من تصحيحاتك."""
         eid = str(j.get('eid') or '')
@@ -380,7 +380,7 @@ class Scales:
                 c['alt'] = (c.get('alt') or [])[-2:] + [e['d'] / n]; A = c['alt']; md = statistics.median(A)
                 if len(A) == 3 and md and all(abs(a / md - 1) < 0.1 for a in A):
                     c['samples'] = list(A); c['unit_d'] = md; c['alt'] = []; self.det[e['sid']].unit_d = md
-                    self.log('[ميزان] %s: وزن العلبة انصلح من 3 تصحيحات متفقة' % c['name'])
+                    self.log('[قسطاس] %s: وزن العلبة انصلح من 3 تصحيحات متفقة' % c['name'])
         self.save(); return n
     def set(self, j):
         with self.lock: return self._set(j)

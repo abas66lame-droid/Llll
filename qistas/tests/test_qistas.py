@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# اختبار «ميزان» كامل بلا قطع حقيقية: ميزان وهمي (fake_scale.py) + كاميرا من ملف فيديو + تلگرام وهمي.
+# اختبار «قسطاس» كامل بلا قطع حقيقية: ميزان وهمي (fake_scale.py) + كاميرا من ملف فيديو + تلگرام وهمي.
 # الدخول بالرمز، ربط الكاميرا، المعايرة، الشيل ← مقطع + صور + انتظار البيع ← تنبيه تلگرام بالفيديو، «انباعت»، مبيعات الكاشير،
 # كلمة سر الكاميرا ما ترجع للهاتف، طلب من موقع غريب مرفوض، 5 رموز غلط = قفل. ويّا CHROME: صفحة الهاتف نفسها (آيفون).
 import http.cookiejar, json, os, shutil, subprocess, sys, tempfile, threading, time, urllib.request, urllib.error
@@ -20,13 +20,13 @@ class TGH(BaseHTTPRequestHandler):
         x = b'{"ok":true,"result":{}}'; self.send_response(200); self.send_header('Content-Length', str(len(x))); self.end_headers(); self.wfile.write(x)
 threading.Thread(target=ThreadingHTTPServer(('127.0.0.1', TGP), TGH).serve_forever, daemon=True).start()
 
-tmp = tempfile.mkdtemp(prefix='mizan_'); vid = os.path.join(tmp, 'cam.mp4')
+tmp = tempfile.mkdtemp(prefix='qistas_'); vid = os.path.join(tmp, 'cam.mp4')
 subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=640x360:rate=10', '-t', '40', '-c:v', 'libx264', '-g', '10', '-pix_fmt', 'yuv420p', vid], check=True)
 json.dump({'port': PORT, 'pin': '123456', 'site': 'فرع التجربة', 'open': '00:00', 'close': '00:00', 'tg_token': 'TEST', 'tg_chat': '1',
-           'cameras': [{'id': 'c1', 'name': 'كاميرا تجربة', 'file': vid}], 'scales': ['127.0.0.1:%d' % SP_UDP]}, open(os.path.join(tmp, 'mizan.json'), 'w'))
+           'cameras': [{'id': 'c1', 'name': 'كاميرا تجربة', 'file': vid}], 'scales': ['127.0.0.1:%d' % SP_UDP]}, open(os.path.join(tmp, 'qistas.json'), 'w'))
 sc = FakeScale(SP_HTTP, SP_UDP, packs=10, unit=41000, noise=80, drift=2.0)
-env = dict(os.environ, MIZAN_CFG=os.path.join(tmp, 'mizan.json'), MIZAN_DATA=os.path.join(tmp, 'data'), MIZAN_TG_API='http://127.0.0.1:%d' % TGP, MIZAN_SALE_WAIT='8')
-proc = subprocess.Popen([sys.executable, os.path.join(ROOT, 'mizan.py')], env=env, stdout=open(os.path.join(tmp, 'out.log'), 'w'), stderr=subprocess.STDOUT)
+env = dict(os.environ, QISTAS_CFG=os.path.join(tmp, 'qistas.json'), QISTAS_DATA=os.path.join(tmp, 'data'), QISTAS_TG_API='http://127.0.0.1:%d' % TGP, QISTAS_SALE_WAIT='8')
+proc = subprocess.Popen([sys.executable, os.path.join(ROOT, 'qistas.py')], env=env, stdout=open(os.path.join(tmp, 'out.log'), 'w'), stderr=subprocess.STDOUT)
 B = 'http://127.0.0.1:%d' % PORT
 jar = http.cookiejar.CookieJar(); OP = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
 def req(path, body=None, origin=B, op=OP, headers=None):
@@ -50,13 +50,13 @@ def wait(f, sec, step=0.5):
     return None
 try:
     wait(lambda: req('/')[0] == 200, 15)
-    check('الصفحة تنفتح', 'ميزان'.encode() in req('/')[1])
+    check('الصفحة تنفتح', 'قسطاس'.encode() in req('/')[1])
     check('بلا دخول = 401', req('/api/state', op=urllib.request.build_opener())[0] == 401)
     check('رمز غلط مرفوض', req('/api/login', {'pin': '000000'})[0] == 403)
     check('دخول من موقع غريب مرفوض', req('/api/login', {'pin': '123456'}, origin='http://evil.example')[0] == 403)
     st, _, hd = req('/api/login', {'pin': '123456'})
     check('الرمز الصح يدخّل', st == 200 and 'HttpOnly' in hd.get('Set-Cookie', '') and 'SameSite=Strict' in hd.get('Set-Cookie', ''))
-    cfg = json.load(open(os.path.join(tmp, 'mizan.json')))
+    cfg = json.load(open(os.path.join(tmp, 'qistas.json')))
     check('الجلسة محفوظة مشفّرة (مو الرمز نفسه)', cfg['sessions'] and all(len(x) == 64 for x in cfg['sessions']))
     s = wait(lambda: state()['scales'], 20)
     check('الميزان انلگى وحده', bool(s), state())
@@ -83,7 +83,7 @@ try:
         st, b, hd = req('/api/clip?f=' + e2['clip'], headers={'Range': 'bytes=0-99'})
         check('المقطع يدعم Range (آيفون)', st == 206 and len(b) == 100 and hd.get('Content-Range', '').startswith('bytes 0-99/'), (st, hd))
         check('المقطع بلا دخول مرفوض', req('/api/clip?f=' + e2['clip'], op=urllib.request.build_opener())[0] == 401)
-    check('اسم ملف غريب مرفوض', req('/api/img?f=../mizan.json')[0] == 404)
+    check('اسم ملف غريب مرفوض', req('/api/img?f=../qistas.json')[0] == 404)
     e3 = wait(lambda: next((e for e in state()['feed'] if e['id'] == eid and e.get('tg') == 'sent'), None), 30)
     check('ما انباعت = تنبيه', e3 and e3.get('sale') == 'alert', e3)
     vids = [x for x in TG if x[0] == 'sendVideo']

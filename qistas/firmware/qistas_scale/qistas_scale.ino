@@ -1,14 +1,14 @@
-// ميزان مِرصاد — علّاگة وحدة (طلب المستخدم 2026-12-07: «لازم نبدي نجرب الميزان»).
-// القطعة غبية عن قصد: تقرا الوزن الخام من HX711 وتنطي معدّله لمِرصاد 10 مرات بالثانية على الشبكة. كل الحساب (كم علبة، طلعت/رجعت،
-// وزن العلبة) يصير ببرنامج مِرصاد على الحاسبة، فتصليح أي غلط ما يحتاج نعيد برمجة القطعة.
+// قطعة ميزان «قسطاس» (كان اسمه مرصاد) — علّاگة وحدة (طلب المستخدم 2026-12-07: «لازم نبدي نجرب الميزان»).
+// القطعة غبية عن قصد: تقرا الوزن الخام من HX711 وتنطي معدّله لقسطاس 10 مرات بالثانية على الشبكة. كل الحساب (كم علبة، طلعت/رجعت،
+// وزن العلبة) يصير ببرنامج قسطاس على الحاسبة، فتصليح أي غلط ما يحتاج نعيد برمجة القطعة.
 //
 // التوصيل (ESP32 DevKit + HX711 + خلية وزن 5 كغم):
 //   HX711 VCC → 3V3    HX711 GND → GND    HX711 DT → GPIO16 (مكتوب عليه RX2 ببعض اللوحات)    HX711 SCK → GPIO4 (D4)
 //   أكثر من علّاگة على نفس القطعة (لحد 8، FW 3): كل HX711 ياخذ نفس SCK (GPIO4) ونفس الكهرباء، والـ DT مالته على رجل:
 //     علّاگة 1 → 16 · 2 → 17 · 3 → 18 · 4 → 19 · 5 → 21 · 6 → 22 · 7 → 23 · 8 → 25   (القطعة تعرف وحدها كم وحدة موصولة وقت التشغيل)
-//   خلية الوزن: أحمر E+ ، أسود E- ، أبيض A- ، أخضر A+   (إذا الوزن يطلع بالسالب عادي: مِرصاد يتعامل وياه)
+//   خلية الوزن: أحمر E+ ، أسود E- ، أبيض A- ، أخضر A+   (إذا الوزن يطلع بالسالب عادي: قسطاس يتعامل وياه)
 //
-// أول تشغيل: القطعة تسوي شبكة واي فاي اسمها «Mirsad-Scale-XXXX» (الرمز 12345678). اتصل بيها من الموبايل، تفتح صفحة،
+// أول تشغيل: القطعة تسوي شبكة واي فاي اسمها «Qistas-Scale-XXXX» (الرمز 12345678). اتصل بيها من الموبايل، تفتح صفحة،
 // اختار واي فاي المحل (أو اكتب اسمه) واكتب رمزه، وتنحفظ. بعدها تتصل وحدها كل مرة، وشبكة الإعداد تنطفي أول ما تتصل.
 // حتى تغيّر الواي فاي: والقطعة شغّالة، اضغط زر BOOT وخليه 5 ثواني.
 // رمز واي فاي المحل ينحفظ داخل القطعة بس، ما ينرسل لأي مكان ولا ينكتب بالكود.
@@ -25,7 +25,7 @@
 #define FW 5
 const int PIN_SCK = 4, PIN_BOOT = 0, UDP_PORT = 47800, NMAX = 8;
 const int DT_PINS[NMAX] = {16, 17, 18, 19, 21, 22, 23, 25};
-const int RING = 256;   // آخر 25 ثانية (معدّل كل 100 ms؛ مِرصاد يسحبها كل ثلث ثانية، فما تضيع قراءة)
+const int RING = 256;   // آخر 25 ثانية (معدّل كل 100 ms؛ قسطاس يسحبها كل ثلث ثانية، فما تضيع قراءة)
 const int32_t SAT_HI = 8388607, SAT_LO = -8388608, NOREAD = INT32_MIN;   // NOREAD: العلّاگة هاي ما تقرا (سلكها مفصول)
 
 Preferences prefs; WebServer web(80); DNSServer dns; WiFiUDP udp;
@@ -35,7 +35,7 @@ volatile uint32_t seqNo = 0, lastHx = 0, hxRate = 0; uint32_t rSeq[RING]; uint32
 int nCh = 0, chPin[NMAX];   // الحسّاسات الموصولة فعلاً (نعرفها وقت التشغيل)
 
 // (FW 4، مراجعة 2026-12-08) علّاگة سلكها انفصل (رجل DT تبقى HIGH) كانت توگف كل العلّاگات بالقطعة: الانتظار «كلهم جاهزين» ما يخلص أبد.
-// هسة اللي ما تجهز 300 ms تطلع من الانتظار (وتنكتب NOREAD حتى مِرصاد يگول «ما يقرا» لهاي العلّاگة بس)، وكل 5 ثواني نشوف إذا رجعت.
+// هسة اللي ما تجهز 300 ms تطلع من الانتظار (وتنكتب NOREAD حتى قسطاس يگول «ما يقرا» لهاي العلّاگة بس)، وكل 5 ثواني نشوف إذا رجعت.
 bool alive[NMAX]; uint32_t lastRecheck = 0; bool staPaused = false;
 bool allReady() { for (int c = 0; c < nCh; c++) if (alive[c] && digitalRead(chPin[c])) return false; return true; }
 // كل الحسّاسات ياخذون نفس الساعة (SCK): ننتظر لحد ما كلهم جاهزين، وبعدين نقرا 24 بت من كل واحد بنفس النبضات
@@ -76,11 +76,11 @@ void detectChannels() {   // رجل DT بيها HX711 تنزل LOW كل ~100 ms�
   bool seen[NMAX] = {false}; uint32_t t0 = millis();
   while (millis() - t0 < 700) { for (int i = 0; i < NMAX; i++) if (!digitalRead(DT_PINS[i])) seen[i] = true; delay(1); }
   for (int i = 0; i < NMAX; i++) if (seen[i]) chPin[nCh++] = DT_PINS[i];
-  if (!nCh) chPin[nCh++] = DT_PINS[0];   // ماكو ولا وحدة: نبقى على الأولى حتى مِرصاد يكول «الحسّاس ما يقرا»
+  if (!nCh) chPin[nCh++] = DT_PINS[0];   // ماكو ولا وحدة: نبقى على الأولى حتى قسطاس يكول «الحسّاس ما يقرا»
   for (int c = 0; c < NMAX; c++) alive[c] = true;
 }
 
-// مهمة القراءة: تجمع كل قراءات 100 ms وتحط معدّلها بالحلقة. قراءة واصلة حدّ الحسّاس تنحط كما هي حتى مِرصاد يحذّر
+// مهمة القراءة: تجمع كل قراءات 100 ms وتحط معدّلها بالحلقة. قراءة واصلة حدّ الحسّاس تنحط كما هي حتى قسطاس يحذّر
 void hxTask(void *) {
   int64_t sum[NMAX] = {0}; int cnt[NMAX] = {0}; bool sat[NMAX] = {false}; int32_t satV[NMAX] = {0};
   uint32_t win = millis(), rateWin = millis(), rateCnt = 0;
@@ -127,7 +127,7 @@ void handleW() {   // GET /w?since=N → القراءات اللي بعد N
 
 const char *PAGE_HEAD = "<!doctype html><html dir=rtl lang=ar><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
   "<style>body{font:18px Tahoma,sans-serif;background:#0b1a36;color:#eaf2ff;padding:16px}input,select,button{font:inherit;width:100%;padding:12px;margin:6px 0;border-radius:10px;border:0;box-sizing:border-box}"
-  "button{background:#35c8ff;font-weight:bold}a{color:#35c8ff}</style><h2>⚖️ ميزان مِرصاد</h2>";
+  "button{background:#35c8ff;font-weight:bold}a{color:#35c8ff}</style><h2>⚖️ قسطاس</h2>";
 
 String esc(const String &x) { String o; for (size_t i = 0; i < x.length(); i++) { char c = x[i]; if (c == '<') o += "&lt;"; else if (c == '>') o += "&gt;"; else if (c == '&') o += "&amp;"; else if (c == '"') o += "&quot;"; else if (c == '\'') o += "&#39;"; else o += c; } return o; }
 
@@ -149,7 +149,7 @@ void handleSave() {
   String ss = web.arg("m"); if (!ss.length()) ss = web.arg("s");
   if (!ss.length()) { web.send(200, "text/html; charset=utf-8", String(PAGE_HEAD) + "<p>❌ اختار الواي فاي أو اكتب اسمه.</p><p><a href=/>رجوع</a></p>"); return; }
   prefs.putString("ssid", ss); prefs.putString("pass", web.arg("p"));
-  web.send(200, "text/html; charset=utf-8", String(PAGE_HEAD) + "<p>✓ انحفظ. القطعة تعيد تشغيل نفسها وتتصل بالواي فاي. ارجع لمِرصاد على الحاسبة.</p>");
+  web.send(200, "text/html; charset=utf-8", String(PAGE_HEAD) + "<p>✓ انحفظ. القطعة تعيد تشغيل نفسها وتتصل بالواي فاي. ارجع لقسطاس على الحاسبة.</p>");
   delay(1500); ESP.restart();
 }
 void captive() {   // الموبايل يفحص «هل اكو انترنت؟» بعناوين مختلفة: نحوّله لصفحة الإعداد بسرعة بدل ما نفحص الشبكات كل مرة
@@ -172,7 +172,7 @@ void setup() {
   Serial.begin(115200);
   uint64_t mac = ESP.getEfuseMac(); char b[13];   // البايتات بنفس ترتيب العنوان المطبوع: آخرها تختلف من قطعة لقطعة
   snprintf(b, sizeof b, "%02X%02X%02X%02X%02X%02X", (uint8_t)mac, (uint8_t)(mac >> 8), (uint8_t)(mac >> 16), (uint8_t)(mac >> 24), (uint8_t)(mac >> 32), (uint8_t)(mac >> 40));
-  devId = String("ms-") + b; apName = "Mirsad-Scale-" + devId.substring(devId.length() - 4);
+  devId = String("ms-") + b; apName = "Qistas-Scale-" + devId.substring(devId.length() - 4);
   prefs.begin("mirsad", false);
   detectChannels(); Serial.printf("hooks: %d\n", nCh);
   xTaskCreatePinnedToCore(hxTask, "hx", 4096, nullptr, 2, nullptr, 1);
@@ -183,7 +183,7 @@ void setup() {
     for (int i = 0; i < 240 && WiFi.status() != WL_CONNECTED; i++) delay(500);
   }
   if (WiFi.status() != WL_CONNECTED) startAP();
-  web.on("/", []() { if (apMode) handleSetup(); else web.send(200, "text/plain; charset=utf-8", "mirsad scale " + devId); });
+  web.on("/", []() { if (apMode) handleSetup(); else web.send(200, "text/plain; charset=utf-8", "qistas scale " + devId); });
   web.on("/save", HTTP_POST, []() { if (apMode) handleSave(); else web.send(403, "text/plain", "setup is off"); });
   web.on("/rescan", []() { if (apMode) scanOnce(); captive(); });
   web.onNotFound([]() { if (apMode) captive(); else web.send(404, "text/plain", "not found"); });
@@ -191,7 +191,7 @@ void setup() {
   web.on("/info", []() { web.send(200, "application/json", "{\"id\":\"" + devId + "\",\"fw\":" + FW + ",\"ap\":" + (apMode ? "true" : "false") + ",\"rssi\":" + WiFi.RSSI() +
                                    ",\"hx\":" + (millis() - lastHx) + ",\"rate\":" + hxRate + ",\"ch\":" + nCh + "}"); });
   web.begin(); udp.begin(UDP_PORT);
-  Serial.printf("mirsad scale %s fw %d ip %s ap %d\n", devId.c_str(), FW, (apMode ? WiFi.softAPIP() : WiFi.localIP()).toString().c_str(), apMode);
+  Serial.printf("qistas scale %s fw %d ip %s ap %d\n", devId.c_str(), FW, (apMode ? WiFi.softAPIP() : WiFi.localIP()).toString().c_str(), apMode);
 }
 
 uint32_t lastWifi = 0, bootDown = 0;
@@ -211,7 +211,7 @@ void loop() {
       if (ss.length()) { WiFi.disconnect(false, false); WiFi.begin(ss.c_str(), pw.c_str()); }
     }
   }
-  int n = udp.parsePacket();   // مِرصاد يدوّر على القطع بالشبكة: «MIRSAD_SCALE?» ← نجاوبه برقمنا
+  int n = udp.parsePacket();   // قسطاس يدوّر على القطع بالشبكة: «MIRSAD_SCALE?» ← نجاوبه برقمنا
   if (n > 0) {
     char buf[32] = {0}; udp.read(buf, sizeof buf - 1);
     if (!strncmp(buf, "MIRSAD_SCALE?", 13)) {

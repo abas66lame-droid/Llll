@@ -1,9 +1,9 @@
-# يبني برنامج قطعة الميزان (ESP32 + HX711) من mizan/firmware/mirsad_scale/mirsad_scale.ino: ملف واحد mirsad_scale.merged.bin
+# يبني برنامج قطعة الميزان (ESP32 + HX711) من qistas/firmware/qistas_scale/qistas_scale.ino: ملف واحد qistas_scale.merged.bin
 # ينحط على القطعة من متصفح Chrome بصفحة Espressif الرسمية (esptool-js) على العنوان 0x0 — بلا تنصيب أي برنامج.
 name: Build scale firmware
 on:
   push:
-    paths: ['mizan/firmware/**', '.github/workflows/scale-firmware.yml']
+    paths: ['qistas/firmware/**', '.github/workflows/scale-firmware.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,12 +27,12 @@ jobs:
           arduino-cli core install esp32:esp32@3.0.7
       - name: Compile
         run: |
-          arduino-cli compile --fqbn esp32:esp32:esp32 --export-binaries --output-dir out mizan/firmware/mirsad_scale
+          arduino-cli compile --fqbn esp32:esp32:esp32 --export-binaries --output-dir out qistas/firmware/qistas_scale
           ls -la out
-          cp out/mirsad_scale.ino.merged.bin mirsad_scale.merged.bin
-          test $(stat -c %s mirsad_scale.merged.bin) -gt 200000
+          cp out/qistas_scale.ino.merged.bin qistas_scale.merged.bin
+          test $(stat -c %s qistas_scale.merged.bin) -gt 200000
       - uses: actions/upload-artifact@v4
         with:
-          name: Mirsad-Scale-firmware
-          path: mirsad_scale.merged.bin
+          name: Qistas-Scale-firmware
+          path: qistas_scale.merged.bin
           retention-days: 60

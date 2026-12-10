@@ -33,8 +33,11 @@ archive/display-guard/bridge/go2rtc.exe
 archive/display-guard/bridge/cameras.json.*
 archive/display-guard/bridge/store.json.*
 archive/display-guard/bridge/mirsad_ai.log*
-# ميزان (النظام الجديد): الإعدادات بيها كلمات سر الكاميرات ورمز التلگرام ورمز الدخول، والبيانات بيها صور ومقاطع
-mizan/mizan.json
-mizan/mizan.json.*
-mizan/mizan_data/
-mizan/ffmpeg.exe
+# قسطاس (النظام الجديد، كان اسمه ميزان): الإعدادات بيها كلمات سر الكاميرات ورمز التلگرام ورمز الدخول، والبيانات بيها صور ومقاطع
+qistas/qistas.json
+qistas/qistas.json.*
+qistas/mizan.json*
+qistas/qistas_data/
+qistas/mizan_data/
+qistas/ffmpeg.exe
+qistas/**/__pycache__/
