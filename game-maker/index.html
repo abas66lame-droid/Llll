@@ -1,0 +1,1003 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>صانع الألعاب ثنائية الأبعاد</title>
+<meta name="claude:search" content="محرر لصنع ألعاب ثنائية الأبعاد داخل المتصفح باللغة العربية: ترسم الشخصيات بالبكسل، تحدد سلوك الكائنات، تبني المراحل على شبكة، تجرب اللعبة فوراً ثم تصدّرها كملف HTML مستقل. واجهة داكنة تشبه أدوات صنع الألعاب مثل محررات المنصات الكلاسيكية. A 2D game maker with pixel sprite editor, level editor and HTML export.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+Bhaijaan+2:wght@600;800&family=Tajawal:wght@400;500;700&display=swap">
+<style>
+/* VOICE: a playful workshop tool, confident and quick, never cute-for-its-own-sake.
+   IDEA: a night-time game studio desk: the level grid is the workbench, objects are cartridges.
+   PICTURE: the live level canvas itself, filling the working area, with real sprites on it.
+   COLOUR and TYPE: deep indigo night, cartridge yellow accent, coral for danger; Baloo Bhaijaan 2 + Tajawal.
+   LAYOUT: top bar, tab rail, side shelf of parts + big canvas; stacks to one column under 820px. */
+:root{color-scheme:dark;--bg:#14112a;--p1:#1e1a3a;--p2:#29244f;--line:#3b3570;--ink:#f3f0ff;--mute:#aaa4d4;--acc:#ffcf3f;--acc2:#ff5d73;--ok:#52d273}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Tajawal,"Segoe UI",Tahoma,sans-serif;display:grid;grid-template-rows:auto auto minmax(0,1fr);overflow-x:clip}
+button,input,select,textarea{font:inherit;color:inherit}
+button{background:var(--p2);border:1px solid var(--line);border-radius:10px;padding:8px 12px;min-height:40px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+button:hover{border-color:var(--mute)}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+button.on{background:var(--acc);color:#221a00;border-color:var(--acc);font-weight:700}
+button.hot{background:var(--acc);color:#221a00;border-color:var(--acc);font-weight:700}
+button.play{background:var(--ok);color:#06240f;border-color:var(--ok);font-weight:700}
+button.danger{color:#ffb3bf}
+button:disabled{opacity:.4;cursor:default}
+input,select,textarea{background:#110e24;border:1px solid var(--line);border-radius:9px;padding:7px 9px;min-height:40px;font-size:16px}
+input[type=color]{padding:3px;width:48px}
+input[type=number]{width:84px}
+input[type=checkbox]{width:20px;height:20px;min-height:0;accent-color:var(--acc)}
+label{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--mute)}
+label.row{flex-direction:row;align-items:center;gap:8px;color:var(--ink)}
+h2,h3{font-family:"Baloo Bhaijaan 2",Tajawal,sans-serif;margin:0;line-height:1.1}
+h3{font-size:18px}
+.top{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px max(2vw,12px);background:var(--p1);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:8px;font-family:"Baloo Bhaijaan 2",sans-serif;font-size:22px;font-weight:800}
+.brand svg{width:34px;height:34px}
+.ptitle{flex:1 1 180px;max-width:320px;font-weight:700}
+.acts{display:flex;flex-wrap:wrap;gap:6px;margin-inline-start:auto}
+.tabs{display:flex;gap:4px;padding:8px max(2vw,12px) 0;background:var(--p1);border-bottom:1px solid var(--line);overflow-x:auto}
+.tabs button{border-radius:10px 10px 0 0;border-bottom:0;background:transparent;color:var(--mute)}
+.tabs button.on{background:var(--bg);color:var(--acc);border-color:var(--line)}
+main{padding:12px max(2vw,12px);overflow:auto}
+.split{display:grid;grid-template-columns:250px minmax(0,1fr);gap:12px;height:100%}
+.side{background:var(--p1);border:1px solid var(--line);border-radius:14px;padding:10px;display:flex;flex-direction:column;gap:8px;overflow:auto}
+.work{display:flex;flex-direction:column;gap:10px;min-height:0}
+.bar{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px;background:var(--p1);border:1px solid var(--line);border-radius:14px;padding:10px}
+.grp{display:flex;gap:4px;flex-wrap:wrap}
+.items{display:flex;flex-direction:column;gap:4px}
+.item{justify-content:flex-start;background:transparent;border-color:transparent;text-align:start;width:100%}
+.item.sel{background:var(--p2);border-color:var(--acc)}
+.item img,.thumb{width:32px;height:32px;image-rendering:pixelated;background:repeating-conic-gradient(#2c2752 0 25%,#221e42 0 50%) 0 0/8px 8px;border-radius:5px;flex:none}
+.item small{color:var(--mute);display:block;font-size:13px}
+.item span{overflow:hidden;text-overflow:ellipsis}
+.scroller{direction:ltr;flex:1 1 300px;min-height:260px;overflow:auto;background:#0c0a1c;border:1px solid var(--line);border-radius:14px;padding:10px}
+.scroller canvas{display:block;touch-action:none;image-rendering:pixelated;cursor:crosshair}
+.scroller.pan canvas{cursor:grab}
+.hint{color:var(--mute);font-size:14px;margin:0}
+.spwrap{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start}
+.spbox{direction:ltr;background:#0c0a1c;border:1px solid var(--line);border-radius:14px;padding:10px;flex:1 1 320px;display:flex;justify-content:center}
+#spc{touch-action:none;cursor:crosshair;max-width:100%}
+.prev{background:var(--p1);border:1px solid var(--line);border-radius:14px;padding:10px;display:flex;flex-direction:column;gap:8px;align-items:center}
+.prev canvas{image-rendering:pixelated;background:repeating-conic-gradient(#2c2752 0 25%,#221e42 0 50%) 0 0/8px 8px;border-radius:6px}
+.sw{display:flex;flex-wrap:wrap;gap:4px;max-width:330px}
+.sw button{width:26px;height:26px;min-height:0;padding:0;border-radius:6px;border:2px solid #0006}
+.sw button.on{border-color:#fff}
+.form{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;background:var(--p1);border:1px solid var(--line);border-radius:14px;padding:14px;align-content:start}
+.form .full{grid-column:1/-1}
+.form p{margin:0}
+.badge{display:inline-block;font-size:12px;padding:1px 7px;border-radius:99px;background:#110e24;color:var(--mute);margin-inline-start:4px}
+.modal{position:fixed;inset:0;background:#07051299;display:flex;align-items:center;justify-content:center;padding:12px;z-index:20}
+.modal[hidden]{display:none}
+.box{background:var(--p1);border:1px solid var(--line);border-radius:16px;padding:16px;width:min(720px,100%);max-height:calc(100vh - 24px);overflow:auto;display:flex;flex-direction:column;gap:12px}
+.box.wide{width:min(1100px,100%);height:min(760px,100%)}
+.box textarea{width:100%;min-height:160px;direction:ltr;font:12px/1.4 ui-monospace,monospace}
+.stage{flex:1;min-height:200px;display:flex;align-items:center;justify-content:center;background:#000;border-radius:10px;overflow:hidden}
+.stage canvas{image-rendering:pixelated;touch-action:none;display:block}
+.boxhead{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.boxhead h2{font-size:24px;margin-inline-end:auto}
+.toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--acc);color:#221a00;padding:10px 16px;border-radius:12px;font-weight:700;z-index:30;opacity:0;transition:opacity .2s;pointer-events:none}
+.toast.show{opacity:1}
+@media (prefers-reduced-motion:reduce){.toast{transition:none}}
+@media (max-width:820px){
+ body{display:block}
+ .split{grid-template-columns:minmax(0,1fr);height:auto}
+ .side{max-height:none}
+ .lvside .items{flex-direction:row;overflow-x:auto;padding-bottom:4px}
+ .lvside .item{width:auto;flex:none}
+ .scroller{min-height:300px;max-height:60vh}
+ .acts{margin-inline-start:0}
+}
+</style>
+</head>
+<body>
+<header class="top">
+ <div class="brand"><svg viewBox="0 0 34 34" aria-hidden="true"><rect x="2" y="6" width="30" height="22" rx="7" fill="#ffcf3f"/><rect x="2" y="22" width="30" height="6" rx="3" fill="#e0a800"/><rect x="7" y="13" width="9" height="3" fill="#221a00"/><rect x="10" y="10" width="3" height="9" fill="#221a00"/><circle cx="23" cy="13" r="2.3" fill="#ff5d73"/><circle cx="27" cy="17" r="2.3" fill="#221a00"/></svg>صانع الألعاب</div>
+ <input id="ptitle" class="ptitle" aria-label="اسم اللعبة">
+ <div class="acts">
+  <button id="bUndo" title="تراجع (Ctrl+Z)">↶ تراجع</button>
+  <button id="bRedo" title="إعادة (Ctrl+Y)">↷</button>
+  <button id="bNew">جديد</button>
+  <button id="bOpen">فتح</button>
+  <button id="bSave">حفظ المشروع</button>
+  <button id="bPlay" class="play"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 1l10 6-10 6z" fill="currentColor"/></svg>تجربة</button>
+  <button id="bExport" class="hot">تصدير HTML</button>
+ </div>
+</header>
+<nav class="tabs" id="tabs">
+ <button data-tab="level" class="on">المراحل</button>
+ <button data-tab="sprites">الرسوم</button>
+ <button data-tab="objects">الكائنات</button>
+ <button data-tab="settings">إعدادات اللعبة</button>
+</nav>
+<main id="main"></main>
+<div class="modal" id="modal" hidden><div class="box" id="mbox"></div></div>
+<div class="toast" id="toast"></div>
+<input type="file" id="fOpen" accept=".json,.html,.htm,application/json,text/html" hidden>
+<input type="file" id="fImg" accept="image/*" hidden>
+
+<script>
+/* ===== محرك اللعبة: نفس الكود يُستخدم في التجربة وفي ملف HTML المُصدَّر ===== */
+function GameRuntime(canvas, D, opt) {
+  opt = opt || {};
+  var ctx = canvas.getContext('2d');
+  var T = D.tileSize, W = D.width, H = D.height, G = +D.gravity || 0.6;
+  var TOP = D.mode === 'topdown';
+  canvas.width = W; canvas.height = H;
+  var spr = {}, objs = {};
+  D.sprites.forEach(function (s) {
+    var c = document.createElement('canvas'); c.width = s.w; c.height = s.h;
+    var x = c.getContext('2d');
+    for (var i = 0; i < s.px.length; i++) if (s.px[i]) { x.fillStyle = s.px[i]; x.fillRect(i % s.w, (i / s.w) | 0, 1, 1); }
+    spr[s.id] = c;
+  });
+  D.objects.forEach(function (o) { objs[o.id] = o; });
+  var STATIC = { solid: 1, oneway: 1, decor: 1 };
+  var keys = {}, pressed = {}, tk = {}, tkPrev = {}, ptrs = new Map();
+  var state = 'title', frame = 0, endT = 0, li = 0, score = 0, lives = 3, L, cols, rows, grid, ents, player, spawn, coinsLeft = 0;
+  var cam = { x: 0, y: 0 }, banner = 0, shake = 0, parts = [], msg = '', msgT = 0, ac = null;
+  var touch = D.touch === 'always' || (D.touch !== 'never' && (('ontouchstart' in window) || navigator.maxTouchPoints > 0));
+  var btns = [];
+  (function () {
+    var B, m = 16;
+    if (!TOP) {
+      B = Math.min(H * 0.17, 68);
+      btns = [{ k: 'left', x: m, y: H - B - m, w: B, h: B }, { k: 'right', x: m * 1.6 + B, y: H - B - m, w: B, h: B }, { k: 'up', x: W - B - m, y: H - B - m, w: B, h: B }];
+    } else {
+      B = Math.min(H * 0.13, 54);
+      var cx = m + B * 1.5, cy = H - m - B * 1.5;
+      btns = [{ k: 'up', x: cx - B / 2, y: cy - B * 1.5, w: B, h: B }, { k: 'down', x: cx - B / 2, y: cy + B / 2, w: B, h: B }, { k: 'left', x: cx - B * 1.5, y: cy - B / 2, w: B, h: B }, { k: 'right', x: cx + B / 2, y: cy - B / 2, w: B, h: B }];
+    }
+  })();
+  function down(k) { return keys[k] || tk[k]; }
+  function unlock() {
+    if (ac || !D.sound) return;
+    try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { ac = null; }
+  }
+  var SND = { jump: [440, 880, .14, 'square'], coin: [988, 1568, .12, 'square'], hurt: [320, 70, .32, 'sawtooth'], win: [523, 1047, .45, 'triangle'], spring: [260, 1300, .22, 'square'], stomp: [220, 60, .15, 'square'], life: [660, 1320, .3, 'triangle'], lose: [300, 60, .7, 'triangle'], check: [700, 1100, .2, 'triangle'] };
+  function snd(n) {
+    if (!ac || !D.sound) return;
+    try {
+      var p = SND[n], t = ac.currentTime, o = ac.createOscillator(), g = ac.createGain();
+      o.type = p[3]; o.frequency.setValueAtTime(p[0], t); o.frequency.exponentialRampToValueAtTime(p[1], t + p[2]);
+      g.gain.setValueAtTime(.12, t); g.gain.exponentialRampToValueAtTime(.001, t + p[2]);
+      o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t + p[2] + .02);
+    } catch (e) {}
+  }
+  var KM = { ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', ArrowUp: 'up', KeyW: 'up', Space: 'up', ArrowDown: 'down', KeyS: 'down', Enter: 'start' };
+  function kd(e) {
+    var k = KM[e.code]; if (!k) return;
+    e.preventDefault(); unlock();
+    if (state !== 'play') { if (!e.repeat) startOrRestart(); return; }
+    if (!keys[k]) pressed[k] = 1; keys[k] = 1;
+  }
+  function ku(e) { var k = KM[e.code]; if (k) keys[k] = 0; }
+  function toGame(e) { var r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height }; }
+  function hitBtn(p) { if (!touch) return null; for (var i = 0; i < btns.length; i++) { var b = btns[i]; if (p.x >= b.x - 10 && p.x <= b.x + b.w + 10 && p.y >= b.y - 10 && p.y <= b.y + b.h + 10) return b.k; } return null; }
+  function syncTouch() { tk = {}; ptrs.forEach(function (k) { if (k) tk[k] = 1; }); for (var k in tk) if (!tkPrev[k]) pressed[k] = 1; tkPrev = tk; }
+  function pd(e) {
+    e.preventDefault(); unlock();
+    if (state !== 'play') { startOrRestart(); return; }
+    try { canvas.setPointerCapture(e.pointerId); } catch (er) {}
+    ptrs.set(e.pointerId, hitBtn(toGame(e))); syncTouch();
+  }
+  function pm(e) { if (ptrs.has(e.pointerId)) { ptrs.set(e.pointerId, hitBtn(toGame(e))); syncTouch(); } }
+  function pu(e) { ptrs.delete(e.pointerId); syncTouch(); }
+  window.addEventListener('keydown', kd); window.addEventListener('keyup', ku);
+  canvas.addEventListener('pointerdown', pd); canvas.addEventListener('pointermove', pm);
+  canvas.addEventListener('pointerup', pu); canvas.addEventListener('pointercancel', pu);
+
+  function startOrRestart() {
+    if (state === 'title') { score = 0; lives = D.lives || 3; li = opt.startLevel || 0; load(li); state = 'play'; }
+    else if ((state === 'win' || state === 'lose') && endT > 40) state = 'title';
+  }
+  function mk(o, tx, ty) {
+    var pad = T * (o.type === 'player' ? .16 : (o.type === 'coin' || o.type === 'life') ? .18 : .1);
+    var top = o.type === 'hazard' ? T * .45 : o.type === 'spring' ? T * .35 : pad;
+    return { o: o, tx: tx, ty: ty, px: pad, py: top, x: tx * T + pad, y: ty * T + top, w: T - pad * 2, h: T - top, vx: 0, vy: 0, dir: -1, face: 1, alive: true, ground: false, t: 0, inv: 0, coy: 0, jb: 0, sq: 0 };
+  }
+  function load(i) {
+    L = D.levels[i]; cols = L.cols; rows = L.rows; grid = new Uint8Array(cols * rows); ents = []; player = null; coinsLeft = 0; parts = [];
+    for (var y = 0; y < rows; y++) for (var x = 0; x < cols; x++) {
+      var id = L.tiles[y * cols + x], o = id && objs[id]; if (!o) continue;
+      if (o.type === 'solid') grid[y * cols + x] = 1;
+      else if (o.type === 'oneway') grid[y * cols + x] = 2;
+      else if (o.type === 'decor') continue;
+      else if (o.type === 'player') { if (!player) player = mk(o, x, y); }
+      else { ents.push(mk(o, x, y)); if (o.type === 'coin') coinsLeft++; }
+    }
+    if (!player) player = mk({ type: 'player', speed: 3, jump: 11, color: '#ff5d73' }, 1, 1);
+    player.dir = 1;
+    spawn = { x: player.x, y: player.y };
+    camUpdate(true); banner = 100;
+  }
+  function solidAt(tx, ty, e) {
+    if (tx < 0 || tx >= cols) return 1;
+    if (ty < 0) return TOP ? 1 : 0;
+    if (ty >= rows) return TOP ? 1 : 0;
+    var g = grid[ty * cols + tx];
+    return g === 1 || (TOP && g === 2) ? 1 : 0;
+  }
+  function moveX(e, dx) {
+    if (!dx) return false;
+    e.x += dx;
+    var t0 = Math.floor(e.y / T), t1 = Math.floor((e.y + e.h - .01) / T), tx, ty;
+    if (dx > 0) { tx = Math.floor((e.x + e.w - .01) / T); for (ty = t0; ty <= t1; ty++) if (solidAt(tx, ty)) { e.x = tx * T - e.w; e.vx = 0; return true; } }
+    else { tx = Math.floor(e.x / T); for (ty = t0; ty <= t1; ty++) if (solidAt(tx, ty)) { e.x = (tx + 1) * T; e.vx = 0; return true; } }
+    return false;
+  }
+  function moveY(e, dy) {
+    if (!dy) return false;
+    var prevB = e.y + e.h; e.y += dy;
+    var t0 = Math.floor(e.x / T), t1 = Math.floor((e.x + e.w - .01) / T), tx, ty;
+    if (dy > 0) {
+      ty = Math.floor((e.y + e.h - .01) / T);
+      for (tx = t0; tx <= t1; tx++) {
+        var one = !TOP && ty >= 0 && ty < rows && tx >= 0 && tx < cols && grid[ty * cols + tx] === 2 && prevB <= ty * T + .5;
+        if (solidAt(tx, ty) || one) { e.y = ty * T - e.h; e.vy = 0; e.ground = true; return true; }
+      }
+    } else {
+      ty = Math.floor(e.y / T);
+      for (tx = t0; tx <= t1; tx++) if (solidAt(tx, ty)) { e.y = (ty + 1) * T; e.vy = 0; return true; }
+    }
+    return false;
+  }
+  function groundAt(tx, ty) { return solidAt(tx, ty) || (ty >= 0 && ty < rows && tx >= 0 && tx < cols && grid[ty * cols + tx] === 2); }
+  function hit(a, b) { return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y; }
+  function burst(x, y, c, n) { for (var i = 0; i < n; i++) parts.push({ x: x, y: y, vx: (Math.random() - .5) * 5, vy: -Math.random() * 4 - 1, l: 30, c: c }); }
+  function hurt(fall) {
+    if (player.inv > 0 && !fall) return;
+    lives--; snd('hurt'); shake = 14;
+    if (lives <= 0) { state = 'lose'; endT = 0; snd('lose'); return; }
+    player.x = spawn.x; player.y = spawn.y; player.vx = player.vy = 0; player.inv = 100; camUpdate(true);
+  }
+  function complete() {
+    snd('win'); li++;
+    if (li >= D.levels.length) { state = 'win'; endT = 0; } else load(li);
+  }
+  function updPlayer() {
+    var p = player, o = p.o, sp = +o.speed || 3, jp = +o.jump || 11;
+    var ix = (down('right') ? 1 : 0) - (down('left') ? 1 : 0);
+    if (ix) p.face = ix;
+    if (p.inv > 0) p.inv--;
+    if (!TOP) {
+      p.vx += (ix * sp - p.vx) * (p.ground ? .3 : .16);
+      if (Math.abs(p.vx) < .05) p.vx = 0;
+      p.coy = p.ground ? 6 : Math.max(0, p.coy - 1);
+      p.jb = pressed.up ? 7 : Math.max(0, p.jb - 1);
+      if (p.jb && p.coy) { p.vy = -jp; p.jb = 0; p.coy = 0; snd('jump'); }
+      if (!down('up') && p.vy < -jp * .45) p.vy = -jp * .45;
+      p.vy = Math.min(p.vy + G, T * .45);
+      moveX(p, p.vx); p.ground = false; moveY(p, p.vy);
+      if (p.y > rows * T + T) hurt(true);
+    } else {
+      var iy = (down('down') ? 1 : 0) - (down('up') ? 1 : 0), m = Math.hypot(ix, iy) || 1;
+      p.vx = ix / m * sp; p.vy = iy / m * sp; moveX(p, p.vx); moveY(p, p.vy);
+    }
+  }
+  function updEnt(e) {
+    var o = e.o; e.t++; if (e.sq > 0) e.sq--;
+    if (o.type !== 'enemy') return;
+    var sp = +o.speed || 1, ai = o.ai || 'patrol', grav = !TOP && o.gravity !== false && ai !== 'vertical';
+    if (ai === 'patrol') {
+      if (moveX(e, e.dir * sp)) e.dir *= -1;
+      else if (grav && e.ground && o.edge !== false) {
+        var ax = Math.floor((e.dir > 0 ? e.x + e.w + 1 : e.x - 1) / T), ay = Math.floor((e.y + e.h + 2) / T);
+        if (!groundAt(ax, ay)) e.dir *= -1;
+      }
+    } else if (ai === 'vertical') {
+      if (moveY(e, e.dir * sp)) e.dir *= -1;
+      if (e.t % 160 === 0) e.dir *= -1;
+    } else if (ai === 'chase') {
+      var dx = player.x - e.x, dy = player.y - e.y, d = Math.hypot(dx, dy) || 1;
+      if (d < (+o.range || 7) * T) {
+        if (TOP) { moveX(e, dx / d * sp); moveY(e, dy / d * sp); }
+        else if (Math.abs(dx) > 2) { e.dir = dx > 0 ? 1 : -1; moveX(e, e.dir * sp); }
+      }
+    } else if (ai === 'jumper') {
+      if (e.ground && e.t % 80 === 0) e.vy = -(+o.jump || 9);
+      if (!e.ground) moveX(e, e.dir * sp * .6);
+      if (TOP && e.t % 80 === 0) e.dir *= -1;
+    }
+    if (grav) { e.vy = Math.min(e.vy + G, T * .45); e.ground = false; moveY(e, e.vy); if (e.y > rows * T + T) e.alive = false; }
+    e.face = e.dir;
+  }
+  function interact() {
+    for (var i = 0; i < ents.length; i++) {
+      var e = ents[i]; if (!e.alive || !hit(player, e)) continue;
+      var o = e.o;
+      if (o.type === 'coin') { e.alive = false; score += +o.points || 0; coinsLeft--; snd('coin'); burst(e.x + e.w / 2, e.y + e.h / 2, '#ffe066', 8); }
+      else if (o.type === 'life') { e.alive = false; lives++; snd('life'); burst(e.x + e.w / 2, e.y, '#ff8fa3', 10); }
+      else if (o.type === 'hazard') hurt();
+      else if (o.type === 'enemy') {
+        if (!TOP && o.stomp !== false && player.vy > 0 && player.y + player.h - player.vy <= e.y + T * .25) {
+          e.alive = false; player.vy = -(+player.o.jump || 11) * .65; score += +o.points || 0; snd('stomp'); burst(e.x + e.w / 2, e.y + e.h / 2, '#ffffff', 10);
+        } else hurt();
+      }
+      else if (o.type === 'spring') { if (TOP || player.vy > 0) { player.vy = -(+o.jump || 16); e.sq = 10; snd('spring'); if (TOP) player.y -= 2; } }
+      else if (o.type === 'checkpoint') { if (!e.on) { e.on = true; spawn = { x: e.tx * T + player.px, y: e.ty * T + player.py }; snd('check'); burst(e.x + e.w / 2, e.y, '#9bf6ff', 10); msg = 'تم الحفظ'; msgT = 70; } }
+      else if (o.type === 'goal') {
+        if (o.needAll && coinsLeft > 0) { if (msgT < 10) { msg = 'اجمع كل العملات أولاً (' + coinsLeft + ')'; msgT = 80; } }
+        else { complete(); return; }
+      }
+    }
+  }
+  function camUpdate(snap) {
+    var lw = cols * T, lh = rows * T;
+    var tx = player.x + player.w / 2 - W / 2, ty = player.y + player.h / 2 - H / 2;
+    tx = lw <= W ? (lw - W) / 2 : Math.max(0, Math.min(tx, lw - W));
+    ty = lh <= H ? (lh - H) / 2 : Math.max(0, Math.min(ty, lh - H));
+    if (snap) { cam.x = tx; cam.y = ty; } else { cam.x += (tx - cam.x) * .15; cam.y += (ty - cam.y) * .15; }
+  }
+  function step() {
+    frame++;
+    if (state !== 'play') { endT++; pressed = {}; return; }
+    if (banner > 0) banner--; if (shake > 0) shake--; if (msgT > 0) msgT--;
+    updPlayer();
+    if (state !== 'play') { pressed = {}; return; }
+    for (var i = 0; i < ents.length; i++) if (ents[i].alive) updEnt(ents[i]);
+    interact();
+    if (state === 'play') camUpdate(false);
+    for (i = parts.length - 1; i >= 0; i--) { var q = parts[i]; q.x += q.vx; q.y += q.vy; q.vy += .2; if (--q.l <= 0) parts.splice(i, 1); }
+    pressed = {};
+  }
+  function drawObj(o, x, y, flip, sy) {
+    var c = spr[o.sprite]; sy = sy || 1;
+    if (c) {
+      if (flip || sy !== 1) { ctx.save(); ctx.translate(x + (flip ? T : 0), y + T * (1 - sy)); ctx.scale(flip ? -1 : 1, sy); ctx.drawImage(c, 0, 0, T, T); ctx.restore(); }
+      else ctx.drawImage(c, x, y, T, T);
+    } else { ctx.fillStyle = o.color || '#ff00ff'; ctx.fillRect(x, y + T * (1 - sy), T, T * sy); }
+  }
+  var FONT = '"Tajawal","Segoe UI",Tahoma,Arial,sans-serif';
+  function txt(s, x, y, size, col, align) {
+    ctx.font = 'bold ' + size + 'px ' + FONT; ctx.textAlign = align || 'center'; ctx.textBaseline = 'middle';
+    ctx.lineWidth = Math.max(3, size / 6); ctx.strokeStyle = 'rgba(0,0,0,.75)'; ctx.lineJoin = 'round';
+    ctx.strokeText(s, x, y); ctx.fillStyle = col || '#fff'; ctx.fillText(s, x, y);
+  }
+  function heart(x, y, s) {
+    ctx.fillStyle = '#ff5d73'; ctx.beginPath();
+    ctx.moveTo(x, y + s * .3); ctx.bezierCurveTo(x, y, x - s * .5, y, x - s * .5, y + s * .3);
+    ctx.bezierCurveTo(x - s * .5, y + s * .6, x, y + s * .8, x, y + s); ctx.bezierCurveTo(x, y + s * .8, x + s * .5, y + s * .6, x + s * .5, y + s * .3);
+    ctx.bezierCurveTo(x + s * .5, y, x, y, x, y + s * .3); ctx.fill();
+  }
+  function arrow(b) {
+    ctx.fillStyle = 'rgba(255,255,255,.18)'; ctx.strokeStyle = 'rgba(255,255,255,.5)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(b.x + b.w / 2, b.y + b.h / 2, b.w / 2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    if (tk[b.k]) { ctx.fillStyle = 'rgba(255,255,255,.25)'; ctx.fill(); }
+    var cx = b.x + b.w / 2, cy = b.y + b.h / 2, s = b.w * .22, a = { right: 0, down: Math.PI / 2, left: Math.PI, up: -Math.PI / 2 }[b.k];
+    ctx.save(); ctx.translate(cx, cy); ctx.rotate(a); ctx.fillStyle = 'rgba(255,255,255,.85)';
+    ctx.beginPath(); ctx.moveTo(s, 0); ctx.lineTo(-s * .7, -s); ctx.lineTo(-s * .7, s); ctx.closePath(); ctx.fill(); ctx.restore();
+  }
+  function render() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false;
+    if (!L) { ctx.fillStyle = D.bg || '#000'; ctx.fillRect(0, 0, W, H); }
+    else {
+      ctx.fillStyle = L.bg || D.bg || '#000'; ctx.fillRect(0, 0, W, H);
+      var sx = shake ? (Math.random() - .5) * 6 : 0, sy = shake ? (Math.random() - .5) * 6 : 0;
+      var ox = Math.round(cam.x - sx), oy = Math.round(cam.y - sy);
+      var x0 = Math.max(0, Math.floor(ox / T)), x1 = Math.min(cols - 1, Math.floor((ox + W) / T));
+      var y0 = Math.max(0, Math.floor(oy / T)), y1 = Math.min(rows - 1, Math.floor((oy + H) / T));
+      for (var y = y0; y <= y1; y++) for (var x = x0; x <= x1; x++) {
+        var o = objs[L.tiles[y * cols + x]];
+        if (o && STATIC[o.type]) drawObj(o, x * T - ox, y * T - oy, false);
+      }
+      for (var i = 0; i < ents.length; i++) {
+        var e = ents[i]; if (!e.alive) continue;
+        var dx = e.x - e.px - ox, dy = e.y - e.py - oy;
+        if (dx < -T || dx > W || dy < -T || dy > H) continue;
+        if (e.o.type === 'coin' || e.o.type === 'life') dy += Math.sin(frame / 9 + e.tx) * 2;
+        if (e.o.type === 'checkpoint' && e.on) { ctx.globalAlpha = .35; ctx.fillStyle = '#9bf6ff'; ctx.beginPath(); ctx.arc(dx + T / 2, dy + T / 2, T * .55, 0, 7); ctx.fill(); ctx.globalAlpha = 1; }
+        drawObj(e.o, dx, dy, e.face > 0 ? false : (e.o.type === 'enemy'), e.sq ? .6 : 1);
+      }
+      if (!(player.inv > 0 && frame % 8 < 4)) drawObj(player.o, player.x - player.px - ox, player.y - player.py - oy, player.face < 0);
+      for (i = 0; i < parts.length; i++) { var q = parts[i]; ctx.globalAlpha = q.l / 30; ctx.fillStyle = q.c; ctx.fillRect(q.x - ox - 2, q.y - oy - 2, 4, 4); }
+      ctx.globalAlpha = 1;
+    }
+    if (state === 'play') {
+      if (D.hud !== false) {
+        ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fillRect(0, 0, W, 34);
+        for (var h = 0; h < Math.min(lives, 8); h++) heart(20 + h * 22, 8, 18);
+        if (lives > 8) txt('+' + (lives - 8), 20 + 8 * 22, 17, 15, '#fff');
+        txt('النقاط ' + score, W - 12, 17, 18, '#ffe066', 'right');
+        if (D.levels.length > 1) txt(L.name || ('المرحلة ' + (li + 1)), W / 2, 17, 15, '#fff');
+      }
+      if (banner > 0) { ctx.globalAlpha = Math.min(1, banner / 30); txt(L.name || ('المرحلة ' + (li + 1)), W / 2, H * .3, 34, '#fff'); ctx.globalAlpha = 1; }
+      if (msgT > 0) txt(msg, W / 2, H * .42, 20, '#9bf6ff');
+      if (touch) for (var b = 0; b < btns.length; b++) arrow(btns[b]);
+    } else {
+      ctx.fillStyle = 'rgba(10,6,30,.62)'; ctx.fillRect(0, 0, W, H);
+      var big = Math.min(46, W / 12);
+      if (state === 'title') {
+        txt(D.title || 'لعبتي', W / 2, H * .36, big, '#ffe066');
+        if (frame % 60 < 42) txt(D.startText || 'اضغط للبدء', W / 2, H * .56, 22, '#fff');
+        txt(TOP ? 'الأسهم أو WASD للحركة' : 'الأسهم للحركة • المسافة أو السهم الأعلى للقفز', W / 2, H * .72, 15, '#c9c3ff');
+      } else {
+        txt(state === 'win' ? (D.winText || 'فزت!') : (D.loseText || 'انتهت اللعبة'), W / 2, H * .38, big, state === 'win' ? '#7dff9e' : '#ff8fa3');
+        txt('النقاط ' + score, W / 2, H * .55, 24, '#ffe066');
+        if (endT > 40 && frame % 60 < 42) txt('اضغط لإعادة اللعب', W / 2, H * .7, 18, '#fff');
+      }
+    }
+  }
+  var last = performance.now(), acc = 0, raf = 0, dead = false;
+  function loop(t) {
+    if (dead) return;
+    acc += Math.min(100, t - last); last = t;
+    while (acc >= 1000 / 60) { step(); acc -= 1000 / 60; }
+    render(); raf = requestAnimationFrame(loop);
+  }
+  var ro = null;
+  function fit() {
+    var p = canvas.parentElement; if (!p) return;
+    var s = Math.min(p.clientWidth / W, p.clientHeight / H); if (!(s > 0)) return;
+    canvas.style.width = Math.floor(W * s) + 'px'; canvas.style.height = Math.floor(H * s) + 'px';
+  }
+  if (opt.fit !== false) { fit(); if (window.ResizeObserver) { ro = new ResizeObserver(fit); ro.observe(canvas.parentElement); } else window.addEventListener('resize', fit); }
+  if (opt.autostart) { state = 'title'; startOrRestart(); }
+  raf = requestAnimationFrame(loop);
+  return {
+    stop: function () {
+      dead = true; cancelAnimationFrame(raf);
+      window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku); window.removeEventListener('resize', fit);
+      canvas.removeEventListener('pointerdown', pd); canvas.removeEventListener('pointermove', pm);
+      canvas.removeEventListener('pointerup', pu); canvas.removeEventListener('pointercancel', pu);
+      if (ro) ro.disconnect(); if (ac) try { ac.close(); } catch (e) {}
+    }
+  };
+}
+</script>
+
+<script>
+{
+/* ===== المحرر ===== */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const KEY = 'gm2d-project-v1';
+const TYPES = { player: 'البطل', solid: 'جدار صلب', oneway: 'منصة يُقفز من تحتها', decor: 'زينة (بدون تصادم)', coin: 'عملة / نقاط', life: 'حياة إضافية', enemy: 'عدو', hazard: 'خطر (يؤذي)', spring: 'نابض (يقذف للأعلى)', checkpoint: 'نقطة حفظ', goal: 'نهاية المرحلة' };
+const AIS = { patrol: 'يتمشى ذهاباً وإياباً', chase: 'يلاحق البطل', jumper: 'يقفز', vertical: 'يتحرك للأعلى والأسفل', static: 'ثابت' };
+const PAL = ['#000000', '#1b1530', '#ffffff', '#c9c9d6', '#7d7d92', '#3b3570', '#ef476f', '#a4133c', '#ff8a3d', '#ffd166', '#ffd60a', '#e09f00', '#7ee081', '#4cc764', '#2b8a3e', '#06d6a0', '#3a86ff', '#1d4ed8', '#8ecae6', '#9b5de5', '#f15bb5', '#ffb4a2', '#8d5524', '#5c3a1e'];
+
+/* --- مشروع المثال --- */
+function gen(w, h, f) { const a = []; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) a.push(f(x, y) || ''); return a; }
+function fromMap(rows, pal) { const a = []; for (const r of rows) for (const ch of r.padEnd(16, '.').slice(0, 16)) a.push(pal[ch] || ''); return a; }
+function sampleProject() {
+  let n = 1; const S = [], O = [];
+  const sp = (name, px) => { const id = n++; S.push({ id, name, w: 16, h: 16, px }); return id; };
+  const ob = (name, type, sprite, extra) => { const id = n++; O.push(Object.assign({ id, name, type, sprite, color: '#ff5d73' }, extra || {})); return id; };
+  const hero = sp('البطل', fromMap(['................', '....kkkkkkkk....', '...kooooooook...', '..kooooooooook..', '..koowkoowkook..', '..koowkoowkook..', '..kooooooooook..', '..koonooooonok..', '..kooookkkoook..', '...kooooooook...', '....kkkkkkkk....', '...kbbbbbbbbk...', '..kbkbbbbbbkbk..', '..kk.kbbbbk.kk..', '....kdk..kdk....', '....kkk..kkk....'], { k: '#1b1530', o: '#ff8a3d', w: '#ffffff', n: '#ffb4a2', b: '#3a86ff', d: '#5c3a1e' }));
+  const grass = sp('عشب', gen(16, 16, (x, y) => y === 0 ? '#9cf09e' : y < 3 ? '#4cc764' : y === 3 ? ((x * 7) % 5 < 2 ? '#2b8a3e' : '#8d5524') : ((x * 13 + y * 7) % 11 === 0 ? '#5c3a1e' : '#8d5524')));
+  const dirt = sp('تراب', gen(16, 16, (x, y) => ((x * 13 + y * 7) % 11 === 0 || (x * 5 + y * 3) % 17 === 0) ? '#5c3a1e' : '#8d5524'));
+  const brick = sp('طوب', gen(16, 16, (x, y) => { const off = Math.floor(y / 4) % 2 ? 4 : 0; if (y % 4 === 3 || (x + off) % 8 === 7) return '#6b2b1a'; return y % 4 === 0 ? '#f08a6b' : '#c65d3b'; }));
+  const wood = sp('منصة خشب', gen(16, 16, (x, y) => y === 0 ? '#e9b77a' : y < 4 ? ((x % 8 === 7) ? '#7a4a2a' : '#c08552') : y === 4 ? '#7a4a2a' : ''));
+  const coin = sp('عملة', gen(16, 16, (x, y) => { const dx = x - 7.5, dy = y - 7.5, d = Math.hypot(dx / .72, dy); if (d > 7.2) return; if (d > 6) return '#b07d00'; if (Math.abs(dx) < 1 && Math.abs(dy) < 4) return '#fff3b0'; return d < 4.6 ? '#ffd60a' : '#f4b400'; }));
+  const heartS = sp('قلب', gen(16, 16, (x, y) => { const X = (x - 7.5) / 6.8, Y = -(y - 7) / 6.8, v = Math.pow(X * X + Y * Y - 1, 3) - X * X * Y * Y * Y; if (v > 0) return; return (x < 6 && y < 6 && y > 2) ? '#ffc2cf' : '#ef476f'; }));
+  const slime = sp('وحش', gen(16, 16, (x, y) => { const d = Math.hypot((x - 7.5) / 7.6, (y - 15.5) / 11.5); if (y < 4 || d > 1) return; if (d > .86) return '#3c1053'; if ((x === 5 || x === 10) && y >= 8 && y <= 10) return y === 8 ? '#ffffff' : '#1b1530'; if (y === 12 && x > 5 && x < 10) return '#3c1053'; return (y < 8 && x < 7) ? '#d8b4fe' : '#9b5de5'; }));
+  const spike = sp('أشواك', gen(16, 16, (x, y) => { const lx = x % 8; if (y < 5) return; if (Math.abs(lx - 3.5) <= (y - 5) / 10 * 4) return lx < 4 ? '#eef0ff' : '#9a9ab0'; if (y === 15) return '#5a5a70'; }));
+  const springS = sp('نابض', gen(16, 16, (x, y) => { if (y >= 13 && x > 0 && x < 15) return y === 13 ? '#c9c9d6' : '#7d7d92'; if (y >= 7 && y <= 12 && x >= 3 && x <= 12) return ((x + y * 2) % 5 < 2) ? '#e5e5ef' : ''; if (y >= 5 && y <= 6 && x > 0 && x < 15) return y === 5 ? '#ff8fa3' : '#ef476f'; }));
+  const flag = sp('علم النهاية', gen(16, 16, (x, y) => { if (y <= 1 && x >= 2 && x <= 4) return '#ffd60a'; if (x >= 3 && x <= 3 && y > 1 && y < 14) return '#e5e5ef'; if (y >= 14 && x >= 1 && x <= 6) return '#7d7d92'; if (y >= 2 && y <= 9 && x >= 4 && x - 4 <= 10 - Math.abs(y - 5.5) * .6) return ((x + y) % 4 < 2) ? '#06d6a0' : '#05a77c'; }));
+  const check = sp('نقطة حفظ', gen(16, 16, (x, y) => { if (x === 4 && y > 1 && y < 14) return '#c9c9d6'; if (y >= 14 && x >= 2 && x <= 7) return '#7d7d92'; if (y >= 2 && y <= 7 && x >= 5 && x <= 12) return y < 5 ? '#3a86ff' : '#1d4ed8'; }));
+  const cloud = sp('غيمة', gen(16, 16, (x, y) => { const c = [[5, 9, 4], [9, 7, 5], [12, 10, 3.5]]; let inside = false; for (const [a, b, r] of c) if (Math.hypot(x - a, y - b) <= r) inside = true; if (!inside || y > 12) return; return y > 10 ? '#dbe7ff' : '#ffffff'; }));
+  const bush = sp('شجيرة', gen(16, 16, (x, y) => { const c = [[4, 12, 4], [8, 10, 5], [12, 12, 4]]; let inside = false; for (const [a, b, r] of c) if (Math.hypot(x - a, y - b) <= r) inside = true; if (!inside) return; return (y < 9 && x < 9) ? '#7ee081' : '#2b8a3e'; }));
+  const P = ob('البطل', 'player', hero, { speed: 3.2, jump: 11 }), Gr = ob('عشب', 'solid', grass), Dt = ob('تراب', 'solid', dirt), Br = ob('طوب', 'solid', brick), Wd = ob('منصة', 'oneway', wood),
+    C = ob('عملة', 'coin', coin, { points: 10 }), Hl = ob('قلب', 'life', heartS), E = ob('وحش', 'enemy', slime, { speed: 1.1, ai: 'patrol', points: 50, gravity: true, edge: true, stomp: true, jump: 9, range: 7 }),
+    Sk = ob('أشواك', 'hazard', spike), Sp = ob('نابض', 'spring', springS, { jump: 16 }), Ck = ob('نقطة حفظ', 'checkpoint', check), Gl = ob('علم النهاية', 'goal', flag, { needAll: false }),
+    Cl = ob('غيمة', 'decor', cloud), Bu = ob('شجيرة', 'decor', bush);
+  function level(name, cols, rows, gaps, items, bg) {
+    const t = new Array(cols * rows).fill(0), set = (x, y, id) => { if (x >= 0 && x < cols && y >= 0 && y < rows) t[y * cols + x] = id; };
+    for (let x = 0; x < cols; x++) if (!gaps.some(([a, b]) => x >= a && x <= b)) { set(x, rows - 2, Gr); set(x, rows - 1, Dt); }
+    for (const [id, x, y, x2] of items) for (let i = x; i <= (x2 ?? x); i++) set(i, y, id);
+    return { id: n++, name, cols, rows, bg, tiles: t };
+  }
+  const L1 = level('المرحلة الأولى', 64, 12, [[18, 20], [40, 42]], [[Cl, 5, 2], [Cl, 14, 1], [Cl, 27, 3], [Cl, 38, 2], [Cl, 50, 1], [Cl, 60, 3], [Bu, 9, 9], [Bu, 25, 9], [Bu, 49, 9],
+    [P, 2, 9], [C, 6, 7, 8], [Wd, 11, 7, 14], [C, 11, 5, 14], [Br, 22, 7, 24], [C, 23, 5], [E, 15, 9], [E, 30, 9], [E, 47, 9], [Sk, 33, 9, 34], [Ck, 28, 9], [Sp, 37, 9], [C, 37, 3, 38],
+    [Wd, 44, 6, 47], [Hl, 46, 5], [Br, 52, 9], [Br, 53, 8, 53], [Br, 53, 9], [Br, 54, 7], [Br, 54, 8], [Br, 54, 9], [C, 56, 7, 58], [Gl, 61, 9]], '#8ecae6');
+  const L2 = level('المرحلة الثانية', 40, 12, [[12, 14], [26, 28]], [[Cl, 3, 1], [Cl, 18, 2], [Cl, 33, 1], [P, 1, 9], [Wd, 6, 7, 9], [C, 6, 6, 9], [E, 10, 9], [Wd, 15, 5, 18], [C, 15, 4, 18], [Hl, 16, 2],
+    [Ck, 19, 9], [E, 21, 9], [Wd, 22, 7, 25], [Sk, 24, 9, 25], [C, 27, 4, 28], [Sp, 29, 9], [E, 32, 9], [Br, 34, 9, 35], [Br, 35, 8], [Gl, 37, 9]], '#ffc8a2');
+  return { title: 'مغامرة البكسل', width: 640, height: 384, tileSize: 32, mode: 'platformer', gravity: 0.6, lives: 3, bg: '#8ecae6', sound: true, hud: true, touch: 'auto',
+    startText: 'اضغط للبدء', winText: 'فزت! أحسنت', loseText: 'انتهت اللعبة', sprites: S, objects: O, levels: [L1, L2], nextId: n };
+}
+function blankProject() {
+  const p = sampleProject(), cols = 40, rows = 12, t = new Array(cols * rows).fill(0);
+  const gr = p.objects.find(o => o.name === 'عشب').id, dt = p.objects.find(o => o.name === 'تراب').id, pl = p.objects.find(o => o.type === 'player').id;
+  for (let x = 0; x < cols; x++) { t[(rows - 2) * cols + x] = gr; t[(rows - 1) * cols + x] = dt; }
+  t[(rows - 3) * cols + 2] = pl;
+  p.title = 'لعبتي الجديدة'; p.levels = [{ id: p.nextId++, name: 'المرحلة الأولى', cols, rows, bg: '#8ecae6', tiles: t }];
+  return p;
+}
+
+/* --- الحالة والحفظ والتراجع --- */
+let P, committed, undoS = [], redoS = [];
+const ui = { tab: 'level', lv: 0, obj: 0, sp: 0, tool: 'pen', zoom: 32, spTool: 'pen', color: '#1b1530', mirror: false, grid: true };
+function valid(p) { return p && Array.isArray(p.sprites) && Array.isArray(p.objects) && Array.isArray(p.levels) && p.levels.length > 0; }
+try { const s = JSON.parse(localStorage.getItem(KEY)); if (valid(s)) P = s; } catch (e) {}
+if (!P) P = sampleProject();
+committed = JSON.stringify(P);
+function commit() {
+  const j = JSON.stringify(P); if (j === committed) return;
+  undoS.push(committed); if (undoS.length > 80) undoS.shift(); redoS = []; committed = j;
+  try { localStorage.setItem(KEY, j); } catch (e) {}
+  updUndo();
+}
+function restore(j) { P = JSON.parse(j); committed = j; cache.clear(); try { localStorage.setItem(KEY, j); } catch (e) {} clampUI(); renderAll(); }
+function undo() { if (!undoS.length) return; redoS.push(committed); restore(undoS.pop()); updUndo(); }
+function redo() { if (!redoS.length) return; undoS.push(committed); restore(redoS.pop()); updUndo(); }
+function updUndo() { $('#bUndo').disabled = !undoS.length; $('#bRedo').disabled = !redoS.length; }
+function nid() { return P.nextId++; }
+function clampUI() {
+  ui.lv = Math.min(ui.lv, P.levels.length - 1);
+  if (!P.objects.some(o => o.id === ui.obj)) ui.obj = P.objects[0]?.id || 0;
+  if (!P.sprites.some(s => s.id === ui.sp)) ui.sp = P.sprites[0]?.id || 0;
+}
+clampUI();
+if (innerWidth < 600) ui.zoom = 24;
+const objById = id => P.objects.find(o => o.id === id);
+const sprById = id => P.sprites.find(s => s.id === id);
+
+/* --- كاش الرسوم --- */
+const cache = new Map();
+function sprCanvas(id) {
+  if (cache.has(id)) return cache.get(id);
+  const s = sprById(id); if (!s) return null;
+  const c = document.createElement('canvas'); c.width = s.w; c.height = s.h; const x = c.getContext('2d');
+  s.px.forEach((col, i) => { if (col) { x.fillStyle = col; x.fillRect(i % s.w, (i / s.w) | 0, 1, 1); } });
+  const r = { c, url: c.toDataURL() }; cache.set(id, r); return r;
+}
+function objThumb(o) { const r = o && sprCanvas(o.sprite); return r ? r.url : ''; }
+function thumbImg(url, color) { return url ? `<img src="${url}" alt="">` : `<span class="thumb" style="background:${esc(color || '#ff00ff')}"></span>`; }
+
+/* --- عام --- */
+function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2200); }
+function openModal(html, wide) { const b = $('#mbox'); b.className = 'box' + (wide ? ' wide' : ''); b.innerHTML = html; $('#modal').hidden = false; }
+function closeModal() { if (runner) { runner.stop(); runner = null; } $('#modal').hidden = true; $('#mbox').innerHTML = ''; }
+$('#modal').addEventListener('click', e => { if (e.target.id === 'modal' || e.target.closest('[data-close]')) closeModal(); });
+function renderAll() { $('#ptitle').value = P.title || ''; document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === ui.tab)); render(); }
+function render() { ({ level: renderLevel, sprites: renderSprites, objects: renderObjects, settings: renderSettings })[ui.tab](); }
+$('#tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; ui.tab = b.dataset.tab; renderAll(); });
+$('#ptitle').addEventListener('input', e => { P.title = e.target.value; });
+$('#ptitle').addEventListener('change', commit);
+
+/* ======== تبويب المراحل ======== */
+let lvHover = null, lvDown = null, lvPan = null;
+function renderLevel() {
+  const L = P.levels[ui.lv];
+  $('#main').innerHTML = `<div class="split">
+  <aside class="side lvside">
+    <h3>الأدوات</h3>
+    <div class="grp" id="lvTools">
+      ${[['pen', 'رسم'], ['rect', 'مستطيل'], ['erase', 'ممحاة'], ['pan', 'تحريك']].map(([k, l]) => `<button data-tool="${k}" class="${ui.tool === k ? 'on' : ''}">${l}</button>`).join('')}
+    </div>
+    <h3>القطع</h3>
+    <div class="items" id="lvPal">${P.objects.map(o => `<button class="item ${o.id === ui.obj ? 'sel' : ''}" data-o="${o.id}">${thumbImg(objThumb(o), o.color)}<span>${esc(o.name)}<small>${esc(TYPES[o.type] || o.type)}</small></span></button>`).join('')}</div>
+    <button id="lvNewObj">+ كائن جديد</button>
+  </aside>
+  <section class="work">
+    <div class="bar">
+      <label>المرحلة<select id="lvSel">${P.levels.map((l, i) => `<option value="${i}" ${i === ui.lv ? 'selected' : ''}>${i + 1}. ${esc(l.name)}</option>`).join('')}</select></label>
+      <div class="grp"><button id="lvAdd">+ مرحلة</button><button id="lvDup">نسخ</button><button id="lvUp" title="تحريك للأمام">▲</button><button id="lvDel" class="danger">حذف</button></div>
+      <label>الاسم<input id="lvName" value="${esc(L.name)}"></label>
+      <label>العرض (مربعات)<input type="number" id="lvCols" min="5" max="400" value="${L.cols}"></label>
+      <label>الارتفاع<input type="number" id="lvRows" min="5" max="200" value="${L.rows}"></label>
+      <label>الخلفية<input type="color" id="lvBg" value="${esc(L.bg || P.bg)}"></label>
+      <label>التكبير<input type="range" id="lvZoom" min="12" max="56" step="4" value="${ui.zoom}"></label>
+      <label class="row"><input type="checkbox" id="lvGrid" ${ui.grid ? 'checked' : ''}>شبكة</label>
+    </div>
+    <div class="scroller ${ui.tool === 'pan' ? 'pan' : ''}" id="lvScroll"><canvas id="lvc"></canvas></div>
+    <p class="hint">اختر قطعة ثم ارسم على الشبكة. الإطار المتقطع يوضح حجم شاشة اللعبة. البطل واحد في كل مرحلة. تغيير الارتفاع يحافظ على أسفل المرحلة.</p>
+  </section></div>`;
+  drawLevel();
+}
+function drawLevel() {
+  const c = $('#lvc'); if (!c) return;
+  const L = P.levels[ui.lv], z = ui.zoom, x = c.getContext('2d');
+  c.width = L.cols * z; c.height = L.rows * z; x.imageSmoothingEnabled = false;
+  x.fillStyle = L.bg || P.bg; x.fillRect(0, 0, c.width, c.height);
+  const om = new Map(P.objects.map(o => [o.id, o]));
+  for (let ty = 0; ty < L.rows; ty++) for (let tx = 0; tx < L.cols; tx++) {
+    const id = L.tiles[ty * L.cols + tx]; if (!id) continue;
+    const o = om.get(id); if (!o) continue;
+    const s = sprCanvas(o.sprite);
+    if (s) x.drawImage(s.c, tx * z, ty * z, z, z); else { x.fillStyle = o.color || '#f0f'; x.fillRect(tx * z, ty * z, z, z); }
+  }
+  if (ui.grid) {
+    x.strokeStyle = 'rgba(0,0,0,.14)'; x.lineWidth = 1; x.beginPath();
+    for (let i = 0; i <= L.cols; i++) { x.moveTo(i * z + .5, 0); x.lineTo(i * z + .5, c.height); }
+    for (let i = 0; i <= L.rows; i++) { x.moveTo(0, i * z + .5); x.lineTo(c.width, i * z + .5); }
+    x.stroke();
+  }
+  const sw = P.width / P.tileSize * z, sh = P.height / P.tileSize * z;
+  x.setLineDash([6, 4]); x.strokeStyle = 'rgba(255,255,255,.75)'; x.lineWidth = 2;
+  x.strokeRect(1, Math.max(1, c.height - sh), Math.min(sw, c.width) - 2, Math.min(sh, c.height) - 2); x.setLineDash([]);
+  if (lvDown && ui.tool === 'rect' && lvHover) {
+    const a = lvDown, b = lvHover;
+    x.fillStyle = 'rgba(255,207,63,.3)'; x.strokeStyle = '#ffcf3f';
+    const rx = Math.min(a.x, b.x) * z, ry = Math.min(a.y, b.y) * z, rw = (Math.abs(a.x - b.x) + 1) * z, rh = (Math.abs(a.y - b.y) + 1) * z;
+    x.fillRect(rx, ry, rw, rh); x.strokeRect(rx + 1, ry + 1, rw - 2, rh - 2);
+  } else if (lvHover && ui.tool !== 'pan') { x.strokeStyle = ui.tool === 'erase' ? '#ff5d73' : '#ffcf3f'; x.lineWidth = 2; x.strokeRect(lvHover.x * z + 1, lvHover.y * z + 1, z - 2, z - 2); }
+}
+function lvCell(e) {
+  const c = $('#lvc'), r = c.getBoundingClientRect(), L = P.levels[ui.lv];
+  const x = Math.floor((e.clientX - r.left) / r.width * L.cols), y = Math.floor((e.clientY - r.top) / r.height * L.rows);
+  return x >= 0 && y >= 0 && x < L.cols && y < L.rows ? { x, y } : null;
+}
+function lvSet(x, y, id) {
+  const L = P.levels[ui.lv];
+  if (id && objById(id)?.type === 'player') L.tiles.forEach((t, i) => { if (t && objById(t)?.type === 'player') L.tiles[i] = 0; });
+  L.tiles[y * L.cols + x] = id;
+}
+function lvPaint(p) { if (p) lvSet(p.x, p.y, ui.tool === 'erase' ? 0 : ui.obj); }
+function resizeLevel(L, cols, rows) {
+  const t = new Array(cols * rows).fill(0), dy = rows - L.rows;
+  for (let y = 0; y < L.rows; y++) for (let x = 0; x < L.cols; x++) { const ny = y + dy; if (x < cols && ny >= 0 && ny < rows) t[ny * cols + x] = L.tiles[y * L.cols + x]; }
+  L.cols = cols; L.rows = rows; L.tiles = t;
+}
+const main = $('#main');
+main.addEventListener('pointerdown', e => {
+  if (e.target.id === 'lvc') {
+    e.preventDefault(); e.target.setPointerCapture(e.pointerId);
+    if (ui.tool === 'pan') { const s = $('#lvScroll'); lvPan = { x: e.clientX, y: e.clientY, sl: s.scrollLeft, st: s.scrollTop }; return; }
+    const p = lvCell(e); if (!p) return; lvDown = p; lvHover = p;
+    if (ui.tool !== 'rect') lvPaint(p);
+    drawLevel();
+  } else if (e.target.id === 'spc') { e.preventDefault(); e.target.setPointerCapture(e.pointerId); spDown = true; spApply(e); }
+});
+main.addEventListener('pointermove', e => {
+  if (e.target.id === 'lvc') {
+    if (lvPan) { const s = $('#lvScroll'); s.scrollLeft = lvPan.sl - (e.clientX - lvPan.x); s.scrollTop = lvPan.st - (e.clientY - lvPan.y); return; }
+    const p = lvCell(e); lvHover = p;
+    if (lvDown && p && ui.tool !== 'rect') lvPaint(p);
+    drawLevel();
+  } else if (e.target.id === 'spc' && spDown && (ui.spTool === 'pen' || ui.spTool === 'erase')) spApply(e);
+});
+function endPtr(e) {
+  if (lvPan) { lvPan = null; return; }
+  if (lvDown) {
+    if (ui.tool === 'rect' && lvHover) {
+      const a = lvDown, b = lvHover, id = ui.obj;
+      const isPl = objById(id)?.type === 'player';
+      if (isPl) lvSet(b.x, b.y, id);
+      else for (let y = Math.min(a.y, b.y); y <= Math.max(a.y, b.y); y++) for (let x = Math.min(a.x, b.x); x <= Math.max(a.x, b.x); x++) lvSet(x, y, id);
+    }
+    lvDown = null; drawLevel(); commit();
+  }
+  if (spDown) { spDown = false; cache.delete(ui.sp); refreshSpList(); commit(); }
+}
+main.addEventListener('pointerup', endPtr); main.addEventListener('pointercancel', endPtr);
+main.addEventListener('pointerleave', e => { if (e.target.id === 'lvc') { lvHover = null; drawLevel(); } }, true);
+
+main.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const L = P.levels[ui.lv];
+  if (b.dataset.tool) { ui.tool = b.dataset.tool; document.querySelectorAll('#lvTools button').forEach(x => x.classList.toggle('on', x === b)); $('#lvScroll').classList.toggle('pan', ui.tool === 'pan'); return; }
+  if (b.dataset.o && b.closest('#lvPal')) { ui.obj = +b.dataset.o; if (ui.tool === 'erase' || ui.tool === 'pan') ui.tool = 'pen'; renderLevel(); return; }
+  switch (b.id) {
+    case 'lvNewObj': ui.tab = 'objects'; addObject(); return;
+    case 'lvAdd': { const pl = P.objects.find(o => o.type === 'player'), nl = { id: nid(), name: 'مرحلة ' + (P.levels.length + 1), cols: 40, rows: 12, bg: P.bg, tiles: new Array(480).fill(0) };
+      const gr = P.objects.find(o => o.type === 'solid'); if (gr) for (let x = 0; x < 40; x++) { nl.tiles[10 * 40 + x] = gr.id; nl.tiles[11 * 40 + x] = gr.id; }
+      if (pl) nl.tiles[9 * 40 + 2] = pl.id; P.levels.push(nl); ui.lv = P.levels.length - 1; commit(); renderLevel(); return; }
+    case 'lvDup': { const c = JSON.parse(JSON.stringify(L)); c.id = nid(); c.name += ' (نسخة)'; P.levels.splice(ui.lv + 1, 0, c); ui.lv++; commit(); renderLevel(); return; }
+    case 'lvUp': if (ui.lv > 0) { P.levels.splice(ui.lv - 1, 0, P.levels.splice(ui.lv, 1)[0]); ui.lv--; commit(); renderLevel(); } return;
+    case 'lvDel': if (P.levels.length < 2) { toast('لازم تبقى مرحلة واحدة على الأقل'); return; } P.levels.splice(ui.lv, 1); ui.lv = Math.max(0, ui.lv - 1); commit(); renderLevel(); toast('حُذفت المرحلة (تقدر تتراجع)'); return;
+  }
+  sprClick(b) || objClick(b) || setClick(b);
+});
+main.addEventListener('input', e => {
+  const t = e.target, L = P.levels[ui.lv];
+  switch (t.id) {
+    case 'lvName': L.name = t.value; return;
+    case 'lvBg': L.bg = t.value; drawLevel(); return;
+    case 'lvZoom': ui.zoom = +t.value; drawLevel(); return;
+    case 'lvGrid': ui.grid = t.checked; drawLevel(); return;
+  }
+  sprInput(t) || objInput(t) || setInput(t);
+});
+main.addEventListener('change', e => {
+  const t = e.target, L = P.levels[ui.lv];
+  if (t.id === 'lvSel') { ui.lv = +t.value; renderLevel(); return; }
+  if (t.id === 'lvCols' || t.id === 'lvRows') {
+    const cols = Math.max(5, Math.min(400, +$('#lvCols').value || L.cols)), rows = Math.max(5, Math.min(200, +$('#lvRows').value || L.rows));
+    resizeLevel(L, cols, rows); commit(); renderLevel(); return;
+  }
+  if (t.id === 'lvName') { commit(); const o = $('#lvSel').options[ui.lv]; if (o) o.textContent = (ui.lv + 1) + '. ' + L.name; return; }
+  if (t.id === 'lvZoom' || t.id === 'lvGrid') return;
+  if (t.id === 'spSize' || t.id === 'fImg') return;
+  commit();
+});
+
+/* ======== تبويب الرسوم ======== */
+let spDown = false;
+function renderSprites() {
+  const s = sprById(ui.sp);
+  $('#main').innerHTML = `<div class="split">
+  <aside class="side">
+    <h3>الرسوم</h3>
+    <div class="grp"><button id="spAdd">+ جديد</button><button id="spDup">نسخ</button><button id="spDel" class="danger">حذف</button></div>
+    <div class="items" id="spList"></div>
+  </aside>
+  <section class="work">${s ? `
+    <div class="bar">
+      <label>الاسم<input id="spName" value="${esc(s.name)}"></label>
+      <label>الحجم<select id="spSize">${[8, 12, 16, 24, 32, 48, 64].map(v => `<option ${v === s.w ? 'selected' : ''} value="${v}">${v}×${v}</option>`).join('')}</select></label>
+      <div class="grp" id="spTools">${[['pen', 'قلم'], ['erase', 'ممحاة'], ['fill', 'تعبئة'], ['pick', 'قطّارة']].map(([k, l]) => `<button data-sptool="${k}" class="${ui.spTool === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <label>اللون<input type="color" id="spColor" value="${esc(ui.color)}"></label>
+      <label class="row"><input type="checkbox" id="spMirror" ${ui.mirror ? 'checked' : ''}>رسم متناظر</label>
+    </div>
+    <div class="bar">
+      <div class="sw" id="spSw">${PAL.map(c => `<button data-c="${c}" style="background:${c}" class="${c === ui.color ? 'on' : ''}" aria-label="${c}"></button>`).join('')}</div>
+      <div class="grp"><button id="spFlipH">قلب أفقي</button><button id="spFlipV">قلب عمودي</button><button id="spClear" class="danger">مسح</button><button id="spImport">استيراد صورة</button></div>
+    </div>
+    <div class="spwrap">
+      <div class="spbox" id="spBox"><canvas id="spc"></canvas></div>
+      <div class="prev"><canvas id="spp" width="96" height="96" style="width:96px;height:96px"></canvas><span class="hint">معاينة</span>
+        <span class="hint">مستخدمة في: ${esc(P.objects.filter(o => o.sprite === s.id).map(o => o.name).join('، ') || 'لا شيء')}</span></div>
+    </div>` : '<p class="hint">ما في رسوم. اضغط «+ جديد».</p>'}
+  </section></div>`;
+  refreshSpList(); drawSprite();
+}
+function refreshSpList() {
+  const el = $('#spList'); if (!el) return;
+  el.innerHTML = P.sprites.map(s => `<button class="item ${s.id === ui.sp ? 'sel' : ''}" data-s="${s.id}">${thumbImg(sprCanvas(s.id).url)}<span>${esc(s.name)}<small>${s.w}×${s.h}</small></span></button>`).join('');
+  drawPreview();
+}
+function drawSprite() {
+  const c = $('#spc'), s = sprById(ui.sp); if (!c || !s) return;
+  const box = $('#spBox'), avail = Math.min(box.clientWidth - 24, 520), cs = Math.max(4, Math.floor(avail / s.w));
+  c.width = s.w * cs; c.height = s.h * cs; const x = c.getContext('2d');
+  for (let i = 0; i < s.px.length; i++) {
+    const px = i % s.w, py = (i / s.w) | 0;
+    x.fillStyle = s.px[i] || (((px + py) % 2) ? '#2c2752' : '#221e42'); x.fillRect(px * cs, py * cs, cs, cs);
+  }
+  if (cs >= 8) {
+    x.strokeStyle = 'rgba(255,255,255,.08)'; x.beginPath();
+    for (let i = 0; i <= s.w; i++) { x.moveTo(i * cs + .5, 0); x.lineTo(i * cs + .5, c.height); x.moveTo(0, i * cs + .5); x.lineTo(c.width, i * cs + .5); }
+    x.stroke();
+    if (ui.mirror) { x.strokeStyle = 'rgba(255,207,63,.6)'; x.beginPath(); x.moveTo(c.width / 2, 0); x.lineTo(c.width / 2, c.height); x.stroke(); }
+  }
+  drawPreview();
+}
+function drawPreview() {
+  const c = $('#spp'), s = sprById(ui.sp); if (!c || !s) return;
+  const x = c.getContext('2d'); x.clearRect(0, 0, 96, 96); x.imageSmoothingEnabled = false;
+  cache.delete(s.id); x.drawImage(sprCanvas(s.id).c, 0, 0, 96, 96);
+}
+function spApply(e) {
+  const s = sprById(ui.sp), c = $('#spc'); if (!s) return;
+  const r = c.getBoundingClientRect(), x = Math.floor((e.clientX - r.left) / r.width * s.w), y = Math.floor((e.clientY - r.top) / r.height * s.h);
+  if (x < 0 || y < 0 || x >= s.w || y >= s.h) return;
+  const i = y * s.w + x;
+  const put = (xx, v) => { s.px[y * s.w + xx] = v; if (ui.mirror) s.px[y * s.w + (s.w - 1 - xx)] = v; };
+  if (ui.spTool === 'pen') put(x, ui.color);
+  else if (ui.spTool === 'erase') put(x, '');
+  else if (ui.spTool === 'pick') { ui.color = s.px[i] || ui.color; ui.spTool = 'pen'; renderSprites(); return; }
+  else if (ui.spTool === 'fill') {
+    const target = s.px[i], col = ui.color; if (target === col) return;
+    const st = [i], seen = new Uint8Array(s.px.length);
+    while (st.length) { const k = st.pop(); if (seen[k] || s.px[k] !== target) continue; seen[k] = 1; s.px[k] = col; const kx = k % s.w;
+      if (kx > 0) st.push(k - 1); if (kx < s.w - 1) st.push(k + 1); if (k >= s.w) st.push(k - s.w); if (k < s.px.length - s.w) st.push(k + s.w); }
+  }
+  drawSprite();
+}
+function sprClick(b) {
+  const s = sprById(ui.sp);
+  if (b.dataset.s) { ui.sp = +b.dataset.s; renderSprites(); return true; }
+  if (b.dataset.sptool) { ui.spTool = b.dataset.sptool; document.querySelectorAll('#spTools button').forEach(x => x.classList.toggle('on', x === b)); return true; }
+  if (b.dataset.c) { ui.color = b.dataset.c; $('#spColor').value = ui.color; document.querySelectorAll('#spSw button').forEach(x => x.classList.toggle('on', x === b)); if (ui.spTool === 'erase' || ui.spTool === 'pick') { ui.spTool = 'pen'; document.querySelectorAll('#spTools button').forEach(x => x.classList.toggle('on', x.dataset.sptool === 'pen')); } return true; }
+  switch (b.id) {
+    case 'spAdd': { const id = nid(); P.sprites.push({ id, name: 'رسمة ' + P.sprites.length, w: 16, h: 16, px: new Array(256).fill('') }); ui.sp = id; commit(); renderSprites(); return true; }
+    case 'spDup': if (s) { const id = nid(); P.sprites.push({ ...JSON.parse(JSON.stringify(s)), id, name: s.name + ' (نسخة)' }); ui.sp = id; commit(); renderSprites(); } return true;
+    case 'spDel': if (s) { P.sprites = P.sprites.filter(x => x !== s); P.objects.forEach(o => { if (o.sprite === s.id) o.sprite = 0; }); cache.delete(s.id); clampUI(); commit(); renderSprites(); toast('حُذفت الرسمة (تقدر تتراجع)'); } return true;
+    case 'spFlipH': if (s) { const n = s.px.slice(); for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) n[y * s.w + x] = s.px[y * s.w + s.w - 1 - x]; s.px = n; done(); } return true;
+    case 'spFlipV': if (s) { const n = s.px.slice(); for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) n[y * s.w + x] = s.px[(s.h - 1 - y) * s.w + x]; s.px = n; done(); } return true;
+    case 'spClear': if (s) { s.px = s.px.map(() => ''); done(); } return true;
+    case 'spImport': $('#fImg').click(); return true;
+  }
+  return false;
+  function done() { cache.delete(s.id); drawSprite(); refreshSpList(); commit(); }
+}
+function sprInput(t) {
+  const s = sprById(ui.sp);
+  if (t.id === 'spName' && s) { s.name = t.value; return true; }
+  if (t.id === 'spColor') { ui.color = t.value; document.querySelectorAll('#spSw button').forEach(x => x.classList.remove('on')); return true; }
+  if (t.id === 'spMirror') { ui.mirror = t.checked; drawSprite(); return true; }
+  if (t.id === 'spSize' && s) {
+    const n = +t.value, px = new Array(n * n).fill('');
+    for (let y = 0; y < Math.min(n, s.h); y++) for (let x = 0; x < Math.min(n, s.w); x++) px[y * n + x] = s.px[y * s.w + x];
+    s.w = s.h = n; s.px = px; cache.delete(s.id); commit(); renderSprites(); return true;
+  }
+  return false;
+}
+$('#fImg').addEventListener('change', e => {
+  const f = e.target.files[0]; e.target.value = ''; const s = sprById(ui.sp); if (!f || !s) return;
+  const url = URL.createObjectURL(f), img = new Image();
+  img.onload = () => {
+    const c = document.createElement('canvas'); c.width = s.w; c.height = s.h; const x = c.getContext('2d');
+    const k = Math.min(s.w / img.width, s.h / img.height), w = img.width * k, h = img.height * k;
+    x.drawImage(img, (s.w - w) / 2, (s.h - h) / 2, w, h);
+    const d = x.getImageData(0, 0, s.w, s.h).data;
+    s.px = s.px.map((_, i) => d[i * 4 + 3] < 110 ? '' : '#' + [0, 1, 2].map(j => d[i * 4 + j].toString(16).padStart(2, '0')).join(''));
+    URL.revokeObjectURL(url); cache.delete(s.id); commit(); renderSprites(); toast('تم استيراد الصورة');
+  };
+  img.onerror = () => toast('ما قدرت أقرأ الصورة');
+  img.src = url;
+});
+
+/* ======== تبويب الكائنات ======== */
+function addObject() {
+  const id = nid(); P.objects.push({ id, name: 'كائن ' + P.objects.length, type: 'solid', sprite: P.sprites[0]?.id || 0, color: '#ff5d73', speed: 1.2, jump: 10, points: 10, ai: 'patrol', gravity: true, edge: true, stomp: true, range: 7 });
+  ui.obj = id; commit(); renderAll();
+}
+function renderObjects() {
+  const o = objById(ui.obj);
+  const num = (k, l, step, def) => `<label>${l}<input type="number" step="${step}" data-f="${k}" value="${esc(o[k] ?? def)}"></label>`;
+  const chk = (k, l, def) => `<label class="row"><input type="checkbox" data-f="${k}" ${(o[k] ?? def) ? 'checked' : ''}>${l}</label>`;
+  let extra = '';
+  if (o) {
+    const t = o.type;
+    if (t === 'player') extra = num('speed', 'السرعة', .1, 3) + (P.mode === 'topdown' ? '' : num('jump', 'قوة القفز', .5, 11));
+    if (t === 'enemy') extra = `<label>السلوك<select data-f="ai">${Object.entries(AIS).map(([k, v]) => `<option value="${k}" ${o.ai === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>` +
+      num('speed', 'السرعة', .1, 1) + num('points', 'نقاط عند هزيمته', 5, 50) + (o.ai === 'chase' ? num('range', 'مدى الرؤية (مربعات)', 1, 7) : '') + (o.ai === 'jumper' ? num('jump', 'قوة القفز', .5, 9) : '') +
+      (P.mode === 'topdown' ? '' : chk('gravity', 'يتأثر بالجاذبية', true) + chk('edge', 'يرجع عند حافة الأرض', true) + chk('stomp', 'ينهزم إذا قفزت عليه', true));
+    if (t === 'coin') extra = num('points', 'النقاط', 5, 10);
+    if (t === 'spring') extra = num('jump', 'قوة القذف', .5, 16);
+    if (t === 'goal') extra = chk('needAll', 'لازم تجمع كل العملات قبلها', false);
+  }
+  $('#main').innerHTML = `<div class="split">
+  <aside class="side">
+    <h3>الكائنات</h3>
+    <div class="grp"><button id="obAdd">+ جديد</button><button id="obDup">نسخ</button><button id="obDel" class="danger">حذف</button></div>
+    <div class="items">${P.objects.map(x => `<button class="item ${x.id === ui.obj ? 'sel' : ''}" data-ob="${x.id}">${thumbImg(objThumb(x), x.color)}<span>${esc(x.name)}<small>${esc(TYPES[x.type])}</small></span></button>`).join('')}</div>
+  </aside>
+  <section class="work">${o ? `<div class="form">
+    <label>الاسم<input data-f="name" value="${esc(o.name)}"></label>
+    <label>النوع<select data-f="type">${Object.entries(TYPES).map(([k, v]) => `<option value="${k}" ${o.type === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+    <label>الرسمة<select data-f="sprite"><option value="0">بدون (لون فقط)</option>${P.sprites.map(s => `<option value="${s.id}" ${o.sprite === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
+    <label>لون بديل<input type="color" data-f="color" value="${esc(o.color || '#ff5d73')}"></label>
+    ${extra}
+    <div class="full" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">${thumbImg(objThumb(o), o.color).replace('<img', '<img style="width:64px;height:64px"')}
+      <button id="obEditSpr" ${o.sprite ? '' : 'disabled'}>تعديل الرسمة</button><button id="obPlace">ضعه في المرحلة</button></div>
+    <p class="full hint">${typeHelp(o.type)}</p>
+  </div>` : '<p class="hint">ما في كائنات بعد.</p>'}</section></div>`;
+}
+function typeHelp(t) {
+  return { player: 'الشخصية اللي يتحكم بيها اللاعب بالأسهم أو أزرار اللمس.', solid: 'أرض أو حائط ما يُخترق.', oneway: 'تقدر تقفز من تحتها وتوقف فوقها.', decor: 'للزينة فقط، ما تتصادم وياها.',
+    coin: 'تُجمع وتعطي نقاط.', life: 'تزيد عدد الأرواح.', enemy: 'يؤذي البطل عند اللمس. بألعاب المنصات تقدر تهزمه بالقفز فوقه.', hazard: 'أي لمسة تنقص روح.',
+    spring: 'يقذف البطل للأعلى.', checkpoint: 'إذا خسرت روح ترجع لهنا.', goal: 'لمسه ينقلك للمرحلة التالية، وبعد آخر مرحلة تفوز.' }[t] || '';
+}
+function objClick(b) {
+  const o = objById(ui.obj);
+  if (b.dataset.ob) { ui.obj = +b.dataset.ob; renderObjects(); return true; }
+  switch (b.id) {
+    case 'obAdd': addObject(); return true;
+    case 'obDup': if (o) { const id = nid(); P.objects.push({ ...o, id, name: o.name + ' (نسخة)' }); ui.obj = id; commit(); renderObjects(); } return true;
+    case 'obDel': if (o) { P.objects = P.objects.filter(x => x !== o); P.levels.forEach(L => { L.tiles = L.tiles.map(t => t === o.id ? 0 : t); }); clampUI(); commit(); renderObjects(); toast('حُذف الكائن من كل المراحل (تقدر تتراجع)'); } return true;
+    case 'obEditSpr': if (o?.sprite) { ui.sp = o.sprite; ui.tab = 'sprites'; renderAll(); } return true;
+    case 'obPlace': ui.tab = 'level'; ui.tool = 'pen'; renderAll(); return true;
+  }
+  return false;
+}
+function objInput(t) {
+  const k = t.dataset.f; const o = objById(ui.obj); if (!k || !o || !t.closest('.form') || ui.tab !== 'objects') return false;
+  if (t.type === 'checkbox') o[k] = t.checked;
+  else if (t.type === 'number') o[k] = +t.value;
+  else if (k === 'sprite') o[k] = +t.value;
+  else o[k] = t.value;
+  if (k === 'type' || k === 'sprite' || k === 'ai') { commit(); renderObjects(); }
+  else if (k === 'name' || k === 'color') { const it = document.querySelector(`[data-ob="${o.id}"] span`); if (it && k === 'name') it.firstChild.textContent = o.name; }
+  return true;
+}
+
+/* ======== تبويب الإعدادات ======== */
+function renderSettings() {
+  const f = (k, l, type, extra) => `<label>${l}<input type="${type}" data-g="${k}" value="${esc(P[k])}" ${extra || ''}></label>`;
+  $('#main').innerHTML = `<div class="form" style="max-width:980px">
+    <label class="full">اسم اللعبة<input data-g="title" value="${esc(P.title)}"></label>
+    <label>نوع اللعبة<select data-g="mode"><option value="platformer" ${P.mode !== 'topdown' ? 'selected' : ''}>منصات (جانبية مع جاذبية وقفز)</option><option value="topdown" ${P.mode === 'topdown' ? 'selected' : ''}>منظر علوي (حركة بأربع اتجاهات)</option></select></label>
+    <label>حجم الشاشة<select data-g="screen">${[[640, 384], [800, 480], [480, 320], [960, 540], [384, 640], [512, 512]].map(([w, h]) => `<option value="${w}x${h}" ${P.width === w && P.height === h ? 'selected' : ''}>${w}×${h}${h > w ? ' (طولي)' : ''}</option>`).join('')}<option value="custom" ${[[640, 384], [800, 480], [480, 320], [960, 540], [384, 640], [512, 512]].some(([w, h]) => P.width === w && P.height === h) ? '' : 'selected'}>مخصص</option></select></label>
+    ${f('width', 'العرض (بكسل)', 'number', 'min="160" max="1920"')}${f('height', 'الارتفاع (بكسل)', 'number', 'min="120" max="1920"')}
+    <label>حجم المربع<select data-g="tileSize">${[16, 24, 32, 40, 48, 64].map(v => `<option ${v === P.tileSize ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+    ${f('gravity', 'الجاذبية', 'number', 'step="0.05" min="0.05" max="3"')}
+    ${f('lives', 'عدد الأرواح', 'number', 'min="1" max="99"')}
+    ${f('bg', 'لون الخلفية الافتراضي', 'color')}
+    <label>أزرار اللمس<select data-g="touch"><option value="auto" ${P.touch === 'auto' ? 'selected' : ''}>تلقائي (بالموبايل)</option><option value="always" ${P.touch === 'always' ? 'selected' : ''}>دائماً</option><option value="never" ${P.touch === 'never' ? 'selected' : ''}>أبداً</option></select></label>
+    <label class="row"><input type="checkbox" data-g="sound" ${P.sound ? 'checked' : ''}>أصوات</label>
+    <label class="row"><input type="checkbox" data-g="hud" ${P.hud !== false ? 'checked' : ''}>إظهار النقاط والأرواح</label>
+    ${f('startText', 'نص البداية', 'text')}${f('winText', 'نص الفوز', 'text')}${f('loseText', 'نص الخسارة', 'text')}
+    <p class="full hint">كل التغييرات تُحفظ تلقائياً في هذا المتصفح. استخدم «حفظ المشروع» لتاخذ نسخة تفتحها لاحقاً أو على جهاز ثاني.</p>
+  </div>`;
+}
+function setInput(t) {
+  const k = t.dataset.g; if (!k) return false;
+  if (k === 'screen') { if (t.value !== 'custom') { const [w, h] = t.value.split('x').map(Number); P.width = w; P.height = h; commit(); renderSettings(); } return true; }
+  if (t.type === 'checkbox') P[k] = t.checked;
+  else if (t.type === 'number') { const v = +t.value; if (!isNaN(v) && t.value !== '') P[k] = k === 'width' || k === 'height' ? Math.max(120, Math.min(1920, Math.round(v))) : v; }
+  else if (k === 'tileSize') P[k] = +t.value;
+  else P[k] = t.value;
+  if (k === 'title') $('#ptitle').value = P.title;
+  return true;
+}
+function setClick() { return false; }
+
+/* ======== التجربة ======== */
+let runner = null;
+function play(fromLevel) {
+  const lv = fromLevel ? ui.lv : 0;
+  openModal(`<div class="boxhead"><h2>تجربة: ${esc(P.title)}</h2>
+    ${P.levels.length > 1 ? `<button id="plFrom">${fromLevel ? 'من البداية' : 'من المرحلة المفتوحة'}</button>` : ''}<button data-close>إغلاق</button></div>
+    <div class="stage" id="stage"><canvas id="game"></canvas></div>
+    <p class="hint">الأسهم أو WASD للحركة، المسافة للقفز. على الموبايل تظهر أزرار على الشاشة.</p>`, true);
+  runner = GameRuntime($('#game'), JSON.parse(JSON.stringify(P)), { startLevel: lv, autostart: true });
+  $('#plFrom')?.addEventListener('click', () => { runner.stop(); runner = null; play(!fromLevel); });
+}
+$('#bPlay').addEventListener('click', () => play(ui.tab === 'level' && ui.lv > 0));
+
+/* ======== التصدير والحفظ ======== */
+let dl = null;
+try { if (window.claude && claude.use) claude.use('downloads').then(d => { dl = d; }).catch(() => {}); } catch (e) {}
+function fileBase() { return (P.title || 'game').replace(/[\\/:*?"<>|]+/g, '').trim().slice(0, 60) || 'game'; }
+async function saveFile(name, text, mime) {
+  if (dl) {
+    try { await dl.save({ filename: name, data: text }); toast('تم الحفظ: ' + name); return true; }
+    catch (e) { if (e && e.code === 'declined') { toast('أُلغي الحفظ'); return false; } }
+  }
+  try {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: mime })); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    toast('جاري التنزيل: ' + name); return true;
+  } catch (e) { toast('التنزيل غير متاح هنا، استخدم «نسخ الكود»'); return false; }
+}
+function buildHTML() {
+  const data = JSON.stringify(P).replace(/</g, '\\u003c');
+  return '<!DOCTYPE html>\n<html lang="ar" dir="rtl">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">\n<title>' + esc(P.title || 'لعبتي') + '</title>\n' +
+    '<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}body{display:flex;align-items:center;justify-content:center;touch-action:none;-webkit-user-select:none;user-select:none}canvas{image-rendering:pixelated;image-rendering:crisp-edges;display:block;touch-action:none}</style>\n' +
+    '</head>\n<body>\n<canvas id="game"></canvas>\n<script>\nconst DATA=' + data + ';\n' + GameRuntime.toString() + '\nGameRuntime(document.getElementById("game"), DATA);\n<\/script>\n</body>\n</html>\n';
+}
+$('#bExport').addEventListener('click', () => {
+  if (!P.levels.some(L => L.tiles.some(t => objById(t)?.type === 'player'))) toast('تنبيه: ما في بطل بأي مرحلة');
+  const html = buildHTML(), kb = Math.round(new Blob([html]).size / 1024);
+  openModal(`<div class="boxhead"><h2>تصدير اللعبة</h2><button data-close>إغلاق</button></div>
+    <p>ملف HTML واحد فيه كل شي (الرسوم، المراحل، المحرك) بحجم ${kb} كيلوبايت. افتحه بأي متصفح، أو ارفعه على أي استضافة مثل GitHub Pages أو itch.io.</p>
+    <div class="grp"><button class="hot" id="exDl">تنزيل ${esc(fileBase())}.html</button><button id="exCopy">نسخ الكود</button></div>
+    <p class="hint">إذا ما اشتغل التنزيل: اضغط «نسخ الكود» والصقه بملف نصي واحفظه باسم game.html. وتقدر تفتح ملف HTML المُصدَّر من زر «فتح» حتى تكمل تعديله.</p>
+    <textarea readonly id="exCode"></textarea>`);
+  $('#exCode').value = html;
+  $('#exDl').onclick = () => saveFile(fileBase() + '.html', html, 'text/html');
+  $('#exCopy').onclick = async () => {
+    try { await navigator.clipboard.writeText(html); toast('تم نسخ الكود'); }
+    catch (e) { const t = $('#exCode'); t.focus(); t.select(); try { document.execCommand('copy'); toast('تم نسخ الكود'); } catch (er) { toast('حدد النص وانسخه يدوياً'); } }
+  };
+});
+$('#bSave').addEventListener('click', () => { commit(); saveFile(fileBase() + '.json', JSON.stringify(P), 'application/json'); });
+$('#bOpen').addEventListener('click', () => $('#fOpen').click());
+$('#fOpen').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try {
+    let text = await f.text(), p;
+    if (/^\s*</.test(text)) { const m = text.match(/const DATA=(.*);\n/); if (!m) throw 0; p = JSON.parse(m[1]); }
+    else p = JSON.parse(text);
+    if (!valid(p)) throw 0;
+    p.nextId = Math.max(p.nextId || 1, ...p.sprites.map(s => s.id + 1), ...p.objects.map(o => o.id + 1), ...p.levels.map(l => (l.id || 0) + 1));
+    P = p; cache.clear(); ui.lv = 0; clampUI(); commit(); renderAll(); toast('تم فتح: ' + (P.title || f.name));
+  } catch (er) { toast('الملف غير صالح'); }
+});
+$('#bNew').addEventListener('click', () => {
+  openModal(`<div class="boxhead"><h2>مشروع جديد</h2><button data-close>إلغاء</button></div>
+    <p>المشروع الحالي ينحفظ بسجل التراجع، فتقدر ترجعله بزر «تراجع». يُفضل تحفظه كملف قبل.</p>
+    <div class="grp"><button class="hot" id="nwBlank">مرحلة فارغة (مع الرسوم الجاهزة)</button><button id="nwSample">المثال الجاهز</button></div>`);
+  $('#nwBlank').onclick = () => { P = blankProject(); after(); };
+  $('#nwSample').onclick = () => { P = sampleProject(); after(); };
+  function after() { cache.clear(); ui.lv = 0; clampUI(); commit(); closeModal(); ui.tab = 'level'; renderAll(); }
+});
+$('#bUndo').addEventListener('click', undo); $('#bRedo').addEventListener('click', redo);
+window.addEventListener('keydown', e => {
+  if (!$('#modal').hidden) { if (e.key === 'Escape') closeModal(); return; }
+  if (e.target.matches('input,textarea,select')) return;
+  if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+  else if ((e.ctrlKey || e.metaKey) && e.code === 'KeyY') { e.preventDefault(); redo(); }
+});
+let rsT; window.addEventListener('resize', () => { clearTimeout(rsT); rsT = setTimeout(() => { if (ui.tab === 'sprites') drawSprite(); }, 120); });
+updUndo(); renderAll();
+}
+</script>
+</body>
+</html>
