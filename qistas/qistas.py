@@ -106,7 +106,8 @@ def shop_open():
 def scale_alert(e, c, clip, img, img_a):
     if not (CFG.get('tg_token') and CFG.get('tg_chat')): return None   # التنبيه يبين بالهاتف بس
     cam = cam_of(c.get('cam') or '') or {}; n = (e.get('n') or 1) - (e.get('sold') or 0)
-    t = ('🌙 بعد الدوام: ' if e.get('shut') else '⚖️ ') + 'طلعت %d علبة من «%s»%s الساعة %s' % (n, c.get('name') or e['sid'], (' (كاميرا %s)' % cam.get('name')) if cam else '', time.strftime('%H:%M', time.localtime(e['t'])))
+    what = 'نقص وزن %d غرام' % e['g'] if e.get('kind') == 'unsure' and e.get('g') else 'نقص وزن (ما متأكد كم علبة)' if e.get('kind') == 'unsure' else 'طلعت %d علبة' % n
+    t = ('🌙 بعد الدوام: ' if e.get('shut') else '⚖️ ') + '%s من «%s»%s الساعة %s' % (what, c.get('name') or e['sid'], (' (كاميرا %s)' % cam.get('name')) if cam else '', time.strftime('%H:%M', time.localtime(e['t'])))
     t += ('' if e.get('shut') else ' وما انباعت خلال %d دقيقة' % max(1, round(S.SALE_WAIT / 60))) + ' — ' + (CFG.get('site') or '')
     if e.get('tg') == 'fail': t = '⏰ متأخرة (الإنترنت كان مقطوع): ' + t
     return notify(t, clip, (img, img_a))
@@ -169,6 +170,24 @@ def parse_csv(txt):
     if ci < 0: raise ValueError('ما لگيت عمود الرمز (باركود) بالسطر الأول')
     g = lambda r, i: r[i].strip() if 0 <= i < len(r) else ''
     return [{'code': g(r, ci), 'qty': g(r, qi) or 1, 't': g(r, ti) or None, 'ref': g(r, ri)} for r in R[1:] if g(r, ci)]
+def parse_prod_csv(txt):
+    """دفتر المنتجات CSV: باركود، اسم، وزن العلبة بالغرام (الوزن اختياري: قسطاس يتعلّمه). السطر الأول أسماء أعمدة أو بيانات."""
+    txt = txt.lstrip('\ufeff'); first = (txt.splitlines() or [''])[0]
+    sep = ';' if ';' in first else '\t' if '\t' in first else ','
+    R = [r for r in csv.reader(io.StringIO(txt), delimiter=sep) if r and any(x.strip() for x in r)]
+    if not R: return []
+    H = [h.strip().lower() for h in R[0]]; f = lambda rx: next((i for i, h in enumerate(H) if re.search(rx, h)), -1)
+    ci, ni, gi = f(r'barcode|code|sku|باركود|رمز|كود'), f(r'name|item|product|اسم|منتج|مادة'), f(r'gram|weight|g\b|وزن|غرام')
+    if ci < 0: ci, ni, gi = 0, 1, 2   # بلا أسماء أعمدة: باركود، اسم، وزن
+    else: R = R[1:]
+    g = lambda r, i: r[i].strip() if 0 <= i < len(r) else ''
+    out = []
+    for r in R[:20000]:
+        w = g(r, gi).replace('غ', '').replace('g', '').strip()
+        try: w = float(w) if w else None
+        except ValueError: w = None
+        if g(r, ci): out.append({'code': g(r, ci), 'name': g(r, ni), 'g': w})
+    return out
 def ev_out(e):
     """حدث بشكل ثابت للبرامج الثانية."""
     c = (S.cfg.get(e['sid']) or {}) if S else {}; med = lambda f: '/api/v1/media/' + f if f else None
@@ -179,7 +198,8 @@ def ev_out(e):
             'violation': e.get('viol'), 'violation_seen': bool(e.get('seen')),
             'img': med(e.get('img')), 'img_after': med(e.get('img_a')), 'clip': med(e.get('clip')), 'clip_ready': bool(e.get('clip_done'))}
 def hook_out(x):
-    return {k: x.get(k) for k in ('id', 'name', 'code', 'cam', 'online', 'calibrated', 'now', 'taken', 'back', 'out', 'fill', 'wait', 'alerts', 'staff', 'board', 'hook')} | {'sensor_ok': x.get('sensor')}
+    return {k: x.get(k) for k in ('id', 'name', 'code', 'cam', 'online', 'calibrated', 'now', 'taken', 'back', 'out', 'fill', 'wait', 'alerts', 'staff', 'board', 'hook')} | {
+        'sensor_ok': x.get('sensor'), 'product': x.get('prod') or None, 'box_grams': x.get('box_g'), 'load_grams': x.get('load_g'), 'grams_calibrated': x.get('gpr'), 'product_check': bool(x.get('chk'))}
 def flag_notify(e):
     if not (CFG.get('tg_token') and CFG.get('tg_chat')): return
     c = (S.cfg.get(e['sid']) or {}); img = S.p('img', e['img_a']) if e.get('img_a') else S.p('img', e['img']) if e.get('img') else None
@@ -315,9 +335,11 @@ class H(http.server.BaseHTTPRequestHandler):
         try:
             if m == 'GET': return self.api_get(parts, qs)
             ct = (self.headers.get('Content-Type') or '').lower()
-            data = self.raw(8 * 1024 * 1024 if parts == ['sales'] else 64 * 1024)
+            data = self.raw(8 * 1024 * 1024 if parts in (['sales'], ['products']) else 64 * 1024)
             if parts == ['sales'] and ('csv' in ct or 'text/plain' in ct):
                 j = {'items': parse_csv(data.decode('utf-8-sig', 'replace'))}
+            elif parts == ['products'] and ('csv' in ct or 'text/plain' in ct):
+                j = {'items': parse_prod_csv(data.decode('utf-8-sig', 'replace'))}
             else: j = self.body(data=data)
             return self.api_post(parts, j)
         except (ValueError, TypeError, KeyError) as e: return self.send(400, {'error': str(e)})
@@ -341,6 +363,8 @@ class H(http.server.BaseHTTPRequestHandler):
                 out = [ev_out(e) for e in E[:lim]] if since else [ev_out(e) for e in E[-lim:]]
             return self.send(200, {'events': out, 'next_since': out[-1]['t'] if out else since})
         if parts == ['cameras']: return self.send(200, {'cameras': pub_cfg()['cameras']})
+        if parts == ['products']:
+            with S.lock: return self.send(200, {'products': [{'code': p['code'], 'name': p['name'], 'grams': p['g']} for p in S.prod_list()]})
         if len(parts) == 3 and parts[0] == 'cameras' and parts[2] == 'snapshot.jpg':
             if not cam_of(parts[1]): return self.send(404, {'error': 'الكاميرا مو موجودة'})
             jpg = snapshot(parts[1])
@@ -373,6 +397,9 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.send(200, {'ok': True, 'minutes': S.staff_mode({'id': parts[1], 'why': j.get('why'), 'min': j.get('min')})})
         if parts == ['cameras']:
             r = camera(j); return self.send(200, {'ok': True, 'id': r.get('id'), 'cameras': r['cameras']})
+        if parts == ['products']:
+            if 'items' not in j and 'delete' not in j: raise ValueError('ابعث {"items":[{"code":"…","name":"…","g":120}]} أو CSV')
+            return self.send(200, {'ok': True, 'products': S.products(j)})
         return self.send(404, {'error': 'مو موجود', 'help': '/api/v1'})
     def do_HEAD(self): self.do_GET()
     def do_GET(self):
@@ -394,7 +421,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if p == '/api/state':
             st = S.state(); names = {x['id']: x['name'] for x in st['scales']}
             for x in st['scales']: x.pop('events', None)
-            with S.lock: feed = [dict(e) for e in S.ev[-600:] if e.get('kind') in ('taken', 'returned', 'unsure', 'restock') or e.get('sale')]
+            with S.lock: feed = [dict(e) for e in S.ev[-600:] if e.get('kind') in ('taken', 'returned', 'unsure', 'restock', 'newprod') or e.get('sale')]
             feed = sorted(feed, key=lambda e: -e['t'])[:80]
             for e in feed: e['name'] = names.get(e['sid'], e['sid'])
             return self.send(200, st | {'feed': feed, 'cfg': pub_cfg(), 'shop_open': shop_open(), 'ip': lan_ip(), 'port': CFG['port'], 'demo': bool(DEMO['b'])})
@@ -411,7 +438,7 @@ class H(http.server.BaseHTTPRequestHandler):
         p = urllib.parse.urlsplit(self.path).path
         if not self.same_origin(): return self.send(403, {'error': 'مرفوض'})
         if p == '/api/v1' or p.startswith('/api/v1/'): return self.api('POST', p, {})
-        try: j = self.body(4 * 1024 * 1024 if p == '/api/sales' else 64 * 1024)
+        try: j = self.body(4 * 1024 * 1024 if p in ('/api/sales', '/api/products') else 64 * 1024)
         except Exception as e: return self.send(400, {'error': str(e)})
         if p == '/api/login':
             ip = self.client_address[0]; f = FAILS.get(ip, [0, 0])
@@ -432,6 +459,7 @@ class H(http.server.BaseHTTPRequestHandler):
             elif p == '/api/settings': r = settings(j)
             elif p == '/api/keys': r = api_keys(j)
             elif p == '/api/seen': r = S.seen(j)
+            elif p == '/api/products': r = S.products({'items': parse_prod_csv(j['csv'])} if j.get('csv') else j)
             elif p == '/api/webhooks': r = webhooks(j)
             elif p == '/api/camera': r = camera(j)
             elif p == '/api/demo': r = demo_on() if j.get('on') else demo_off()
@@ -505,6 +533,8 @@ def demo_on():
         S.set({'id': demo.DEV, 'name': c['name'] if c.get('unit_d') else 'علّاگة تجربة (شاحن)', 'cam': 'demo' if vid else '', 'code': c.get('code') or 'DEMO'})
         with S.lock:
             if not c.get('unit_d'): c['unit_d'] = -demo.UNIT; c['samples'] = [-demo.UNIT]; S.det[demo.DEV].unit_d = -demo.UNIT
+            if not c.get('gpr'): c['gpr'] = 120.0 / -demo.UNIT   # التجربة: الچنگال معاير بالغرام (علبة الشاحن 120 غرام)
+        if 'DEMO' not in S.prods: S.products({'items': [{'code': 'DEMO', 'name': 'شاحن تجربة', 'g': 120}, {'code': 'DEMO-2', 'name': 'كيبل تجربة', 'g': 45}]})
         end = time.time() + 15
         while time.time() < end and S.det[demo.DEV].level is None: time.sleep(0.5)
         try: S.set({'id': demo.DEV, 'now': int(b.packs)})

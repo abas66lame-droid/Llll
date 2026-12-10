@@ -1,7 +1,7 @@
 // نسخة تجربة «قسطاس» على الإنترنت: نفس صفحة الهاتف بالضبط، بس بدل حاسبة المحل أكو ميزان وكاميرا وهميات هنا بالمتصفح.
 (()=>{
 const T=()=>Date.now()/1000,UNIT=1;
-const M={packs:20,hand:0,ev:[],logged:false,imgs:{},n:0,wait:60,
+const M={chk:null,prods:[{code:'8806094',name:'شاحن سامسونگ 25 واط',g:118},{code:'6941001',name:'كيبل تايب سي 1 متر',g:46},{code:'6941002',name:'سماعة بلوتوث',g:182},{code:'6941003',name:'باور بانك 10000',g:265}],packs:20,hand:0,ev:[],logged:false,imgs:{},n:0,wait:60,
  sc:{id:'ms-DEMO',name:'شاحن سامسونگ 25 واط',cam:'c1',code:'8806094'},
  cams:[{id:'c1',name:'عارضة الشواحن',host:'192.168.1.64',user:'admin',channel:2,has_password:true}],
  cfg:{site:'فرع التجربة',open:'09:00',close:'23:00',sale_wait_min:1,tg:false,tg_chat:'',scales:[],api_keys:[],webhooks:[]},live:[]};
@@ -25,9 +25,9 @@ function tick(){const t=T();for(const e of M.ev)if(e.sale=='wait'&&t>=e.due){e.s
 const day=t=>new Date(t*1000).toDateString();
 function state(){tick();const t=T(),E=M.ev.filter(e=>day(e.t)==day(t)),taken=E.filter(e=>e.kind=='taken').reduce((a,e)=>a+e.n,0),back=-E.filter(e=>e.kind=='returned').reduce((a,e)=>a+e.n,0);
  return{day:'',sale_wait:M.wait,demo:true,shop_open:true,ip:'192.168.1.20',port:8780,cfg:Object.assign({},M.cfg,{cameras:M.cams}),
-  scales:[Object.assign({},M.sc,{online:true,sensor:true,sat:false,calibrated:true,calibrating:false,moving:t<M.hand,board:M.sc.id,staff:M.staff&&t<M.staff[1]?M.staff:null,hook:1,taken,back,out:taken-back,fill:0,ask:0,now:M.packs,
+  scales:[Object.assign({},M.sc,{online:true,sensor:true,sat:false,calibrated:true,calibrating:false,gpr:true,gcal:'',chk:M.chk,prod:(M.prods.find(p=>p.code==M.sc.code)||{}).name||'',box_g:(M.prods.find(p=>p.code==M.sc.code)||{}).g||null,load_g:M.packs*((M.prods.find(p=>p.code==M.sc.code)||{}).g||0),moving:t<M.hand,board:M.sc.id,staff:M.staff&&t<M.staff[1]?M.staff:null,hook:1,taken,back,out:taken-back,fill:0,ask:0,now:M.packs,
    wait:E.filter(e=>e.sale=='wait').length,alerts:E.filter(e=>e.sale=='alert').length,live:M.live.filter((_,i)=>i%2==0)})],
-  feed:M.ev.slice().sort((a,b)=>b.t-a.t).slice(0,80).map(e=>Object.assign({},e,{name:M.sc.name}))}}
+  products:M.prods,feed:M.ev.slice().sort((a,b)=>b.t-a.t).slice(0,80).map(e=>Object.assign({},e,{name:M.sc.name}))}}
 const R=(b,st)=>new Response(JSON.stringify(b),{status:st||200,headers:{'Content-Type':'application/json'}});
 const err=m=>R({error:m},400);
 const find=id=>M.ev.find(e=>e.id==id);
@@ -37,7 +37,8 @@ const API={
  '/api/demo':j=>err(j.on?'شغّال من قبل':'هاي نسخة تجربة: البرنامج الحقيقي يشتغل على حاسبة المحل'),
  '/api/demo_take':j=>{const n=+j.n;if(!n||Math.abs(n)>5)return err('من 1 لـ 5');if(n>0&&M.packs<n)return err('العلّاگة بيها '+M.packs+' بس');const t=T();M.hand=t+2;
   setTimeout(()=>{M.packs-=n},1000);setTimeout(()=>add(n,t+1),2600);return R({ok:true,r:M.packs-n})},
- '/api/scale':j=>{if(j.name)M.sc.name=String(j.name).slice(0,40);if('cam'in j)M.sc.cam=j.cam;if('code'in j)M.sc.code=String(j.code);if('now'in j){const n=parseInt(j.now);if(isNaN(n)||n<0)return err('اكتب رقم');M.packs=n}
+ '/api/products':j=>{const L=String(j.csv||'').split(/\r?\n/).map(l=>l.split(/[,;\t]/).map(x=>x.trim()));for(const r of L){if(!r[0]||!/\d/.test(r[0]))continue;const g=parseFloat(r[2]);const p=M.prods.find(p=>p.code==r[0]);if(p){if(r[1])p.name=r[1];if(g)p.g=g}else M.prods.push({code:r[0],name:r[1]||'',g:g||null})}return R({ok:true,r:M.prods.length})},
+ '/api/scale':j=>{if(j.gcal)return err('بالتجربة الچنگال معاير بالغرام من قبل. بالحقيقي: الفني يعلّگ وزن معروف مرة وحدة');if(j.same)M.chk=null;if(j.name_p&&j.code&&!M.prods.some(p=>p.code==j.code))M.prods.push({code:String(j.code),name:String(j.name_p),g:null});if('code'in j)M.chk=null;if(j.name)M.sc.name=String(j.name).slice(0,40);if('cam'in j)M.sc.cam=j.cam;if('code'in j)M.sc.code=String(j.code);if('now'in j){const n=parseInt(j.now);if(isNaN(n)||n<0)return err('اكتب رقم');M.packs=n}
   if(j.calib)return err('بالتجربة الميزان معاير من قبل. بالحقيقي: تدوس هنا وتشيل علبة وحدة');return R({ok:true})},
  '/api/sold':j=>{const e=find(j.eid);if(!e||!['wait','alert','sold'].includes(e.sale))return err('الحدث ما ينتظر بيع');if(j.no){if(e.sale=='wait')e.due=T()}else if(e.sale!='sold'){const w=j.why||'sold',L=e.n-(e.sold||0),q=j.qty==null?L:parseInt(j.qty);
   if(!['sold','move','service','back'].includes(w))return err('السبب غير صالح');if(!(q>=1&&q<=L))return err('العدد لازم من 1 لـ '+L);acc(e,w,q);if(w=='sold')e.by='يدوي';if((w=='move'||w=='service')&&!e.staff&&!e.viol)e.viol=w}return R({ok:true})},

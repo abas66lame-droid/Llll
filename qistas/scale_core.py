@@ -28,6 +28,11 @@ def jwrite(fp, obj):
             time.sleep(0.1 * (i + 1))
 DAY = lambda t: time.strftime('%Y-%m-%d', time.localtime(t))
 
+def bg_fits(g, bg):
+    """الغرامات تتقسم على وزن العلبة بعدد صحيح؟ None إذا ما نعرف وزن العلبة."""
+    if not bg: return None
+    x = abs(g) / bg; return abs(x - round(x)) <= 0.25 and round(x) >= 1
+
 class Det:
     """كاشف الأحداث من الوزن الخام. unit_d = تغيّر الوزن الخام لما تطلع علبة وحدة (بإشارته)، None قبل المعايرة.
     (مراجعة 2026-12-08) النافذة بالثواني مو بعدد القراءات (لوحة HX711 بـ 80 قراءة/ث كانت تضيّع الشيل)، وتذبذب القطعة نتعلّمه بس من
@@ -141,6 +146,10 @@ class Scales:
         self.cfg = jread(self.p('scales.json'), {}) or {}; self.ev = jread(self.p('events.json'), []) or []
         self.dev = {}; self.lock = threading.RLock(); self.det = {}; self.live = {}; self.hand = {}; self.calib = {}; self.staff = {}; self.emit = None   # emit: كل تغيير يطلع للـAPI (webhook)
         self.refs = jread(self.p('sale_refs.json'), {}) or {}   # الميزان ← وقت ضغط «عرّفه وزن العلبة»
+        # (قرار 2026-12-10: «المنتجات متغيرة والوضع متغير كامل»، «اريد النظام دقيق للغاية ماريده صعب») الچنگال ينعاير بالغرام مرة وحدة بعمره
+        # (gpr = غرام لكل وحدة خام، empty = قراءة الچنگال فارغ)، ووزن علبة كل منتج بدفتر وحد للشركة (products.json: باركود ← غرام).
+        # المنتج يتبدّل؟ وزن علبته من الدفتر يصير وزن الچنگال وحده، وإذا انعلّگ شي ما يطابق نسأل الموظف بدوسة وحدة.
+        self.prods = jread(self.p('products.json'), {}) or {}; self.gcal = {}
         threading.Thread(target=self.discover_loop, daemon=True).start(); threading.Thread(target=self.sale_loop, daemon=True).start()
         self.rec_sync()
     def p(self, *a): return os.path.join(self.D, *a)
@@ -242,6 +251,8 @@ class Scales:
         cs = self.calib.get(sid)
         if cs and time.time() - cs > self.CALIB_S:   # (مراجعة 2026-12-08) المعايرة ما تبقى مفتوحة للأبد: بعد 3 دقايق بلا شيل نرجع لوزن العلبة القديم
             self.calib.pop(sid, None); self.det[sid].unit_d = self.cfg[sid].get('unit_d'); self.log('[قسطاس] %s: المعايرة انتهى وقتها بلا شيل' % self.cfg[sid]['name'])
+        gc = self.gcal.get(sid)
+        if gc and time.time() - gc[0] > self.CALIB_S: self.gcal.pop(sid, None)   # معايرة الغرام بلا وزن خلال 3 دقايق: تنلغي
         det = self.det[sid]; was = det.moving; ev = det.feed(t, raw)
         if det.level is not None: self.live[sid].append((round(t, 2), det.level if not det.moving else float(raw)))
         if det.moving and not was and self.snap:   # الإيد وصلت للعلّاگة: صورة الكاميرا هسة (مو بعد ما تروح)
@@ -252,6 +263,59 @@ class Scales:
         try: jpg = self.snap(cam)
         except Exception: jpg = None
         if jpg: self.hand[sid] = (t, jpg)
+
+    # ---------- الغرام ودفتر المنتجات ----------
+    def load_g(self, sid, lv=None):
+        """كم غرام معلّگ على الچنگال (يحتاج معايرة الغرام). None إذا ما نعرف."""
+        c = self.cfg.get(sid) or {}; g = c.get('gpr'); det = self.det.get(sid)
+        lv = det.level if lv is None and det else lv
+        if not g or c.get('empty') is None or lv is None: return None
+        return -(lv - c['empty']) * g
+    def box_g(self, sid):
+        c = self.cfg.get(sid) or {}
+        return abs(c['unit_d'] * c['gpr']) if c.get('unit_d') and c.get('gpr') else None
+    def _save_prods(self): jwrite(self.p('products.json'), self.prods)
+    def _learn_prod(self, sid):
+        """الچنگال يعرف وزن علبته بالغرام: ينحفظ بدفتر المنتجات حتى أي چنگال ثاني يعلّگ نفس المنتج يعرفه وحده."""
+        c = self.cfg[sid]; code = str(c.get('code') or '').strip(); g = self.box_g(sid)
+        if not code or not g: return
+        p = self.prods.setdefault(code, {'name': '', 'g': None, 'ss': []})
+        p['ss'] = (p.get('ss') or [])[-19:] + [round(g, 1)]; p['g'] = round(statistics.median(p['ss']), 1); p['t'] = time.time()
+        self._save_prods()
+    def _unit_from_prod(self, sid):
+        """وزن علبة المنتج من الدفتر ← وزن الچنگال الخام (بلا ما أحد يشيل علبة ويعاير)."""
+        c = self.cfg[sid]; p = self.prods.get(str(c.get('code') or '').strip()) or {}
+        if not (c.get('gpr') and p.get('g')): return False
+        c['unit_d'] = p['g'] / c['gpr']; c['samples'] = [c['unit_d']]; c['alt'] = []; self.det[sid].unit_d = c['unit_d']; return True
+    def guess(self, grams, n_max=60):
+        """شنو المنتج اللي ينعلّگ؟ المنتجات اللي وزن علبتها يقسم الوزن بعدد صحيح، الأقرب أول."""
+        out = []
+        for code, p in self.prods.items():
+            g = p.get('g')
+            if not g or g < 5: continue
+            x = grams / g; k = round(x)
+            if 1 <= k <= n_max and abs(x - k) <= 0.08: out.append((abs(x - k), code, p.get('name') or code, k))
+        return [{'code': c, 'name': nm, 'n': k} for _, c, nm, k in sorted(out)[:4]]
+    def products(self, j):
+        """دفتر المنتجات: {items:[{code,name,g}]} يضيف أو يعدّل، {delete: code} يمسح. يرجّع العدد."""
+        with self.lock:
+            if j.get('delete'): self.prods.pop(str(j['delete']).strip(), None)
+            for it in j.get('items') or []:
+                if not isinstance(it, dict): continue
+                code = str(it.get('code') or '').strip()[:40]
+                if not code: continue
+                p = self.prods.setdefault(code, {'name': '', 'g': None, 'ss': []})
+                if it.get('name'): p['name'] = str(it['name']).strip()[:60]
+                g = it.get('g', it.get('grams'))
+                if g not in (None, ''):
+                    g = float(g)
+                    if not 1 <= g <= 20000: raise ValueError('وزن العلبة لازم من 1 لـ 20000 غرام (%s)' % code)
+                    p['g'] = round(g, 1); p['ss'] = [p['g']]
+            for sid, c in self.cfg.items():   # چنگالات منتجها انضاف وزنه هسة
+                if c.get('code') in self.prods and not c.get('unit_d'): self._unit_from_prod(sid)
+            self._save_prods(); self.save(); return len(self.prods)
+    def prod_list(self):
+        return sorted(({'code': k, 'name': v.get('name') or '', 'g': v.get('g')} for k, v in self.prods.items()), key=lambda x: x['name'] or x['code'])
 
     # ---------- الأحداث ----------
     def event(self, sid, ev):
@@ -264,10 +328,20 @@ class Scales:
         if h and abs(h[0] - ev['t0']) < 30:
             f = '%s.jpg' % eid; open(self.p('img', f), 'wb').write(h[1]); e['img'] = f
         nz = self.det[sid].noise() or 0
+        gc = self.gcal.get(sid)
+        if gc and abs(ev['d']) >= 20 * nz and (gc[2] == 'hang' and ev['t0'] >= gc[0] - 0.5 or gc[2] == 'off' and gc[3] and abs(ev['d'] / -gc[3] - 1) < 0.15):
+            # معايرة الغرام: «علّگ الوزن المعروف» ثم «شيله». ما تنحسب شيل ولا رجوع
+            if gc[2] == 'hang':
+                c['gpr'] = -gc[1] / ev['d']; c['empty'] = (self.det[sid].base or 0) - ev['d']; self.gcal[sid] = [time.time(), gc[1], 'off', ev['d']]
+                if not self._unit_from_prod(sid): self._learn_prod(sid)
+                self.log('[قسطاس] %s: انعاير بالغرام' % c['name'])
+            else: self.gcal.pop(sid, None)
+            e['kind'] = 'cal'; self.ev.append(e); self.save(); return e
+        if c.get('gpr'): e['g'] = round(ev['d'] * c['gpr'])   # كم غرام طلع (سالب = انحط)
         # (مراجعة 2026-12-08) إذا وزن العلبة معروف من قبل، تغيير بالاتجاه المعاكس (رجّعوا علبة) ما يصير هو «علبة وحدة»: كان يقلب الحساب كله
         if sid in self.calib and ev['t0'] >= self.calib[sid] - 0.5 and abs(ev['d']) >= 20 * nz and not (u and ev['d'] * u < 0):   # «شيل علبة وحدة هسة»: أول تغيير بعد الضغطة = علبة وحدة
             self.calib.pop(sid, None); c['unit_d'] = ev['d']; c['samples'] = [ev['d']]; c['alt'] = []; self.det[sid].unit_d = ev['d']
-            e.update(n=1, x=1.0, kind='taken', calib=True); self.log('[قسطاس] %s: عرفنا وزن العلبة' % c['name'])
+            e.update(n=1, x=1.0, kind='taken', calib=True); self.log('[قسطاس] %s: عرفنا وزن العلبة' % c['name']); self._learn_prod(sid); c.pop('chk', None)
             if getattr(self, 'on_calib', None): threading.Thread(target=self.on_calib, daemon=True).start()   # أول ميزان جاهز: وضع الوزن ينشغل
         elif u:   # وقت المعايرة: تغيير ما ينفع معايرة (بالاتجاه المعاكس) ينحسب بوزن العلبة القديم
             x = ev['d'] / u; n = round(x); e['x'] = round(x, 2)
@@ -277,6 +351,19 @@ class Scales:
                 e.update(n=n, kind='returned' if back else 'restock')
             elif n != 0 and abs(x - n) <= 0.25: e.update(n=n, kind='taken' if n > 0 else 'restock' if self._restocking(sid) else 'returned')
             elif n == 0 and abs(x) < 0.25: e.update(n=0, kind='touch')
+        lg = self.load_g(sid)
+        if lg is not None and e.get('g') is not None and e['g'] < 0 and lg - (-e['g']) < max(15, 0.5 * (self.box_g(sid) or 0)):
+            # الچنگال كان فارغ وانعلّگ عليه: نفس المنتج؟ إذا الوزن الجديد يتقسم على وزن علبته = تعبئة عادية، وإلا منتج جديد
+            bg = self.box_g(sid); x = lg / bg if bg else 0
+            if bg and (abs(x - round(x)) > 0.15 or round(x) < 1) or not bg and not c.get('code'):   # منتج مختار وزنه مو معروف: يتعلّمه من أول «كم علبة؟»
+                if c.get('unit_d'): c['prev_unit'] = c['unit_d']
+                c['unit_d'] = None; self.det[sid].unit_d = None
+                c['chk'] = {'t': ev['t'], 'eid': eid, 'g': round(lg), 'cand': self.guess(lg)}
+                e.update(kind='newprod', n=None)
+            elif e['kind'] == 'unsure' and not c.get('unit_d'): e['kind'] = 'restock'   # منتج مختار وزنه بعد ما معروف: تعليق = تعبئة (العدد يبين بعد أول «كم علبة؟»)
+        elif e['kind'] == 'unsure' and lg is not None and e.get('g') and bg_fits(e['g'], self.box_g(sid)) is False and len([p for p in self.ev[-30:] if p['sid'] == sid and p['kind'] == 'unsure']) >= 1:
+            # ثاني «ما متأكد» ورا بعض: غالباً المنتج تبدّل بدون ما الچنگال يفرغ
+            c['chk'] = {'t': ev['t'], 'eid': eid, 'g': round(lg), 'cand': self.guess(lg)}
         with self.lock:
             last = next((p for p in reversed(self.ev) if p['sid'] == sid), None)
             if last and e['kind'] in ('taken', 'returned') and last['kind'] in ('taken', 'returned') and not last.get('calib') and not last.get('fixed') \
@@ -285,6 +372,8 @@ class Scales:
                 if last.get('cov'): self._uncover(last)   # رجّعها وشالها مرة ثانية: العلب الطالعة رجعت تنتظر
             self.ev.append(e)
             if last and last.get('undo') == e['id']: self._emit('update', last)
+            if e['kind'] == 'unsure' and ((e.get('g') or 0) > 0 or (u and e.get('x') is not None and e['x'] > 0.5)):
+                self.sale_wait(e, ev['t'])   # ما نعرف كم علبة، بس الوزن نقص: ينتظر سبب مثل أي شيل، وإلا تنبيه بالغرام
             if e['kind'] == 'taken' and (e['n'] or 0) > 0 and not e.get('calib'):
                 st = self.staff.get(sid)
                 if st and time.time() < st[0] and st[1] in ('move', 'service'): e['staff'] = st[1]; self._acc(e, st[1], e['n'])   # موظف داس «شيل للنقل/الصيانة» قبل ما يشيل: ما تنتظر بيع
@@ -451,7 +540,7 @@ class Scales:
                 with self.lock:
                     for e in self.ev[-500:]:
                         if e.get('sale') == 'wait':
-                            if e['kind'] != 'taken' or (e.get('n') or 0) <= 0: e['sale'] = None; continue   # صارت «لمسة» أو صحّحتها
+                            if not (e['kind'] == 'taken' and (e.get('n') or 0) > 0 or e['kind'] == 'unsure'): e['sale'] = None; continue   # صارت «لمسة» أو صحّحتها
                             if now < e['due']: continue
                             if not e.get('clip_done') and self.rec and self.cfg[e['sid']].get('cam') and now < e['due'] + 60: continue   # ننتظر المقطع شوية
                             e['sale'] = 'alert'; e['alert_t'] = now; go.append(dict(e)); self._emit('alert', e)
@@ -491,7 +580,16 @@ class Scales:
                 if len(A) == 3 and md and all(abs(a / md - 1) < 0.1 for a in A):
                     c['samples'] = list(A); c['unit_d'] = md; c['alt'] = []; self.det[e['sid']].unit_d = md
                     self.log('[قسطاس] %s: وزن العلبة انصلح من 3 تصحيحات متفقة' % c['name'])
+            if n and c.get('unit_d'): self._learn_prod(e['sid'])
         self.save(); return n
+    def _fill_chk(self, sid):
+        """سؤال «منتج جديد؟» انجاوب: حدث التعليق يصير تعبئة بعدد العلب (إذا نعرف وزن العلبة)."""
+        c = self.cfg[sid]; ch = c.pop('chk', None); c.pop('prev_unit', None)
+        e = self.find(ch['eid']) if ch else None; bg = self.box_g(sid)
+        if e and e['kind'] == 'newprod':
+            e['kind'] = 'restock'
+            if bg and e.get('g'): e['n'] = -max(1, round(-e['g'] / bg))
+            self._emit('update', e)
     def set(self, j):
         with self.lock: return self._set(j)
     def _set(self, j):   # (مراجعة 2026-12-08) بالقفل: حفظ من خيط ثاني وقت التعديل كان يطلع «dictionary changed size»
@@ -500,11 +598,27 @@ class Scales:
         c = self.cfg[sid]
         if 'name' in j: c['name'] = str(j['name'])[:40] or c['name']
         if 'cam' in j: c['cam'] = str(j['cam'])[:80]; self.rec_sync()
-        if 'code' in j: c['code'] = str(j['code']).strip()[:40]   # رمز المنتج بالكاشير (باركود) حتى المبيعات تنطابق
+        if 'code' in j:   # المنتج (باركود الكاشير). منتج ثاني: وزن علبته من دفتر المنتجات، وإذا ما بالدفتر يتعلّمه من أول شيل
+            new, old = str(j['code']).strip()[:40], str(c.get('code') or '').strip(); c['code'] = new
+            if j.get('name_p') and new: self.prods.setdefault(new, {'name': '', 'g': None, 'ss': []})['name'] = str(j['name_p']).strip()[:60]; self._save_prods()
+            if new and new != old or c.get('chk'):
+                if not self._unit_from_prod(sid):
+                    if c.get('chk') or old: c['unit_d'] = None; self.det[sid].unit_d = None; c['samples'] = []; c['alt'] = []
+                    else: self._learn_prod(sid)   # أول مرة نكتب رمز لچنگال وزنه معروف: الدفتر يتعلّم
+                self._fill_chk(sid)
+            elif new and not old: self._learn_prod(sid)
+        if j.get('same'):   # «✓ نفس المنتج»: رجّع وزن العلبة القديم
+            if c.get('prev_unit'): c['unit_d'] = c['prev_unit']; self.det[sid].unit_d = c['unit_d']
+            self._fill_chk(sid)
+        if j.get('gcal'):   # معايرة الغرام: الچنگال فارغ، علّگ وزن معروف، وبعدين شيله
+            g = float(j['gcal'])
+            if not 50 <= g <= 4500: raise ValueError('الوزن المعروف لازم من 50 لـ 4500 غرام')
+            self.gcal[sid] = [time.time(), g, 'hang', None]
         if j.get('calib'):   # (مراجعة 2026-12-08) معايرة جديدة تنسى وزن العلبة القديم وقتها (لو كان غلط، مثلاً 3 علب، الشيل الوحد كان ينبلع كميلان)
             self.calib[sid] = time.time(); self.det[sid].unit_d = None
         if 'now' in j:   # «كم علبة بيها هسة؟»: منها نعرف وزن العلّاگة فارغة
             lv = self.det[sid].level; u = c.get('unit_d')
+            if lv is not None and int(j['now']) == 0: c['empty'] = lv; self.save(); return c   # «الچنگال فارغ هسة»
             if lv is None or not u: raise ValueError('عرّفني وزن العلبة أول')
             c['empty'] = lv + int(j['now']) * u
         self.save(); return c
@@ -539,7 +653,10 @@ class Scales:
                         'sensor': (sensor and tn - ((d.get('dead_h') or {}).get(sid) or 0) > 5) or not online, 'sat': bool(tn - ((d.get('sat_h') or {}).get(sid) or 0) < 30), 'board': self.parent(sid), 'hook': int(sid.split(':h')[1]) if ':h' in sid else 1,
                         'addr': d.get('addr') or '', 'fw': d.get('fw'), 'calibrated': bool(u), 'calibrating': sid in self.calib, 'moving': bool(det and det.moving),
                         'staff': [self.staff[sid][1], self.staff[sid][0]] if sid in self.staff and tn < self.staff[sid][0] else None,
+                        'gpr': bool(c.get('gpr')), 'gcal': (self.gcal.get(sid) or [0, 0, ''])[2] if tn - (self.gcal.get(sid) or [0])[0] < self.CALIB_S else '',
+                        'prod': (self.prods.get(c.get('code') or '') or {}).get('name') or '', 'box_g': round(self.box_g(sid)) if self.box_g(sid) else None,
+                        'load_g': round(self.load_g(sid)) if self.load_g(sid) is not None else None, 'chk': c.get('chk'),
                         'out': taken - back, 'taken': taken, 'back': back, 'ask': sum(1 for e in E if e['kind'] == 'unsure'), 'now': now,
                         'live': [[t, round((v - base) / -u, 2) if u else round(v - base)] for t, v in lv[::2]],
                         'events': [dict(e) for e in sorted(E, key=lambda e: -e['t'])[:100]]})
-        return {'day': day, 'scales': out, 'sale_wait': self.SALE_WAIT}
+        return {'day': day, 'scales': out, 'sale_wait': self.SALE_WAIT, 'products': self.prod_list()[:5000]}

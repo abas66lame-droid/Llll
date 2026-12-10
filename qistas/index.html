@@ -100,14 +100,17 @@ function rScales(){
   const warn=!s.online?'القطعة مو متصلة':!s.sensor?'الحسّاس ما يقرا (تأكد من السلك)':s.sat?'الحسّاس واصل حدّه (ثقيل كلش أو سلك مفصول)':'';
   h+=`<div class="card" data-sid="${esc(s.id)}"><div class="row"><span class="dot ${s.online?'on':'off'}"></span><h2>${esc(s.name)}</h2><span class="sp"></span><button class="b s" data-a="rename">✏️</button></div>
   ${warn?`<div class="warn">⚠ ${warn}</div>`:''}
-  ${s.calibrating?`<div class="warn">👉 شيل <b>علبة وحدة بس</b> من العلّاگة هسة… (عندك 3 دقايق)</div>`:!s.calibrated?`<div class="warn">أول مرة: لازم أتعلّم وزن العلبة. دوس «عرّفه وزن العلبة» وشيل علبة وحدة.</div>`:''}
+  ${s.gcal=='hang'?`<div class="warn">👉 علّگ <b>الوزن المعروف</b> على الچنگال هسة… (عندك 3 دقايق)</div>`:s.gcal=='off'?`<div class="warn">✓ انعاير بالغرام. هسة شيل الوزن.</div>`:''}
+  ${s.chk?`<div class="warn">🔄 انعلّگ شي جديد (${s.chk.g} غرام). شنو هو؟<div class="row" style="margin-top:8px">${(s.chk.cand||[]).map(c=>`<button class="b" data-a="pick" data-code="${esc(c.code)}">✓ ${esc(c.name)} (${c.n})</button>`).join('')}${s.code?`<button class="b s" data-a="same">نفس المنتج</button>`:''}<button class="b s" data-a="prod">منتج ثاني</button></div></div>`
+   :s.calibrating?`<div class="warn">👉 شيل <b>علبة وحدة بس</b> من العلّاگة هسة… (عندك 3 دقايق)</div>`:!s.calibrated?`<div class="warn">${s.gpr?'اختار المنتج، أو أول ما ينشال منه شي قسطاس يسألك «كم علبة؟» ويتعلّم وزنها.':'أول مرة: دوس «عرّفه من علبة وحدة» وشيل علبة وحدة. (أو الفني يعاير الچنگال بالغرام مرة وحدة)'}</div>`:''}
   <div class="row" style="margin-top:10px"><div class="stat"><div class="big">${s.taken}</div><div class="mut">طلعت اليوم</div></div>
   <div class="stat"><div class="big">${s.now??'—'}</div><div class="mut">بالعلّاگة هسة</div></div>
   <div class="stat"><div class="big">${s.wait}</div><div class="mut">⏳ تنتظر البيع</div></div>${s.alerts?`<div class="stat" style="border:1px solid var(--bad)"><div class="big" style="color:var(--bad)">${s.alerts}</div><div class="mut">🚨 ما انباعت</div></div>`:''}</div>
   <canvas data-live="${esc(s.id)}"></canvas>
+  <div class="row" style="margin-top:10px"><div class="sp"><div class="mut">📦 المنتج</div><b>${esc(s.prod||s.code||'ما محدد')}</b>${s.code&&s.prod?` <span class="mut" dir="ltr">${esc(s.code)}</span>`:''}${s.box_g?`<div class="mut">العلبة ${s.box_g} غرام${s.load_g!=null?' · معلّگ هسة '+s.load_g+' غرام':''}</div>`:''}</div><button class="b s" data-a="prod">غيّر المنتج</button></div>
   <label>الكاميرا اللي تشوف هالعلّاگة</label><select data-a="cam">${camOpts(s.cam)}</select>
-  <label>رمز المنتج (الباركود) حتى نطابق ويّه الكاشير</label><input data-a="code" value="${esc(s.code)}" inputmode="numeric" placeholder="اختياري">
-  <div class="row" style="margin-top:10px"><button class="b" data-a="calib">⚖️ عرّفه وزن العلبة</button><button class="b s" data-a="now">كم بيها هسة؟</button></div>
+  ${s.gpr?'':`<div class="mut" style="margin-top:10px">مرة وحدة بعمر الچنگال (الفني وقت التركيب):</div><div class="row"><button class="b" data-a="gcal">⚖️ عاير الچنگال بالغرام</button></div>`}
+  <details style="margin-top:8px"><summary class="mut">أدوات أخرى</summary><div class="row" style="margin-top:6px"><button class="b s" data-a="calib">عرّفه من علبة وحدة</button><button class="b s" data-a="now">كم بيها هسة؟</button><button class="b s" data-a="zero">الچنگال فارغ هسة</button></div></details>
   ${s.staff?`<div class="warn">🧑‍🔧 وضع موظف (${({move:'🚚 نقل',service:'🔧 صيانة',restock:'📦 تعبئة'})[s.staff[0]]}) لحد ${hm(s.staff[1])}: ${s.staff[0]=='restock'?'العلب اللي تنعلّگ هسة تنحسب تعبئة، مو «رجعت».':'اللي يطلع هسة ما ينتظر بيع.'} <button class="b s" data-a="staff-off">إلغاء</button></div>`
    :`<div class="mut" style="margin-top:10px">موظف راح يشيل علب مو للبيع؟ دوس قبل ما يشيل:</div><div class="row"><button class="b s" data-a="staff-move">🚚 شيل للنقل</button><button class="b s" data-a="staff-service">🔧 شيل للصيانة</button><button class="b s" data-a="staff-restock">📦 راح أعبّي</button></div>`}</div>`}
  $('#t-scales').innerHTML=h;
@@ -116,6 +119,12 @@ function rScales(){
 function spark(cv,pts){const w=cv.clientWidth,h=60,d=devicePixelRatio||1;cv.width=w*d;cv.height=h*d;const g=cv.getContext('2d');g.scale(d,d);if(pts.length<2)return;
  const v=pts.map(p=>p[1]);let lo=Math.min(...v),hi=Math.max(...v);if(hi-lo<0.3){const m=(hi+lo)/2;lo=m-0.5;hi=m+0.5}const r=hi-lo;g.strokeStyle='#4ea3ff';g.lineWidth=2;g.beginPath();
  pts.forEach((p,i)=>{const x=w-(i/(pts.length-1))*w,y=h-4-((p[1]-lo)/r)*(h-8);i?g.lineTo(x,y):g.moveTo(x,y)});g.stroke()}
+async function pickProd(sid){   // اختار من دفتر المنتجات، أو اكتب باركود جديد
+ const P=ST.products||[],L=P.map(p=>`${p.name||p.code} — ${p.code}`);
+ const v=await ask(P.length?'اكتب اسم المنتج أو الباركود (أو اختار من القائمة):':'اكتب باركود المنتج:','',0,L);if(v===null||!v.trim())return;
+ let code=v.trim();const m=code.match(/ — (\S+)$/);if(m)code=m[1];else{const f=P.find(p=>p.name==code);if(f)code=f.code}
+ const b={id:sid,code};if(!P.some(p=>p.code==code)){const n=await ask('منتج جديد. شنو اسمه؟ (اختياري)','');if(n)b.name_p=n}
+ await post('/api/scale',b);toast('✓ انحفظ المنتج')}
 $('#t-scales').addEventListener('focusin',e=>{if(e.target.matches('input,select'))editing=true});
 $('#t-scales').addEventListener('focusout',()=>setTimeout(()=>editing=false,300));
 $('#t-scales').addEventListener('change',async e=>{const a=e.target.dataset.a,sid=e.target.closest('[data-sid]')?.dataset.sid;if(!sid)return;
@@ -125,13 +134,18 @@ $('#t-scales').addEventListener('click',async e=>{const d=e.target.closest('butt
 $('#t-scales').addEventListener('click',async e=>{const b=e.target.closest('button[data-a]');if(!b)return;const sid=b.closest('[data-sid]').dataset.sid,a=b.dataset.a;
  try{if(a=='rename'){const n=await ask('اسم العلّاگة (مثلاً: شاحن سامسونگ 25 واط)',ST.scales.find(x=>x.id==sid)?.name);if(n)await post('/api/scale',{id:sid,name:n})}
   if(a=='calib'){await post('/api/scale',{id:sid,calib:1});toast('هسة شيل علبة وحدة بس')}
+  if(a=='prod')await pickProd(sid);
+  if(a=='pick')await post('/api/scale',{id:sid,code:b.dataset.code}),toast('✓ انحفظ المنتج');
+  if(a=='same')await post('/api/scale',{id:sid,same:1}),toast('✓ نفس المنتج');
+  if(a=='zero'){if(await ask('الچنگال فارغ هسة؟ (ماكو ولا علبة عليه)',null,1))await post('/api/scale',{id:sid,now:0}),toast('✓ انحفظ')}
+  if(a=='gcal'){const g=await ask('فرّغ الچنگال أول. شكد وزن الشي المعروف اللي راح تعلّگه؟ (بالغرام، مثلاً ثقل معايرة 1000)','1000');if(g){await post('/api/scale',{id:sid,gcal:parseFloat(g)});toast('هسة علّگ الوزن، وبعدين شيله')}}
   if(a.startsWith('staff-')){const w=a.slice(6);await post('/api/staff',{id:sid,why:w,min:3});toast(w=='off'?'انلغى':'✓ 3 دقايق: شيل هسة');await load();rScales(true);return}
   if(a=='now'){const n=await ask('كم علبة بالعلّاگة هسة؟ (عدّهن)');if(n!==null&&n.trim()!=='')await post('/api/scale',{id:sid,now:parseInt(n)}),toast('✓ انحفظ')}
   load()}catch(x){toast('❌ '+x.message)}});
 // ---------- التنبيهات ----------
 const WHY={sold:'✓ انباعت',move:'🚚 نقل',service:'🔧 صيانة',back:'↩ رجعت'};
 const VIOL={restock:'تعبئة بدون «📦 راح أعبّي»',move:'نقل بدون «🚚 شيل للنقل»',service:'صيانة بدون «🔧 شيل للصيانة»'};
-const KIND={taken:'طلعت',returned:'رجعت',unsure:'❓ مو متأكد',restock:'📦 تعبئة',touch:'لمسة'};
+const KIND={taken:'طلعت',returned:'رجعت',unsure:'❓ مو متأكد',restock:'📦 تعبئة',touch:'لمسة',newprod:'🔄 منتج جديد'};
 let FK='';
 function rFeed(force){
  const F=ST.feed,k=JSON.stringify(F);if(!force&&k==FK)return;
@@ -142,7 +156,7 @@ function rFeed(force){
   const n=Math.abs(e.n||0),W=e.why||{},left=Math.max(0,n-(e.sold||0)),
    rs=Object.keys(WHY).filter(k=>W[k]).map(k=>`<span class="tag k">${WHY[k]}${n>1?' '+W[k]:''}${k=='sold'&&e.by?' ('+esc(e.by)+')':''}</span>`).join(' ')||(e.sale=='sold'?`<span class="tag k">✓ انباعت${e.by?' ('+esc(e.by)+')':''}</span>`:''),
    st=(e.staff?'<span class="tag">🧑‍🔧 موظف</span> ':'')+rs+(e.sale=='alert'?` <span class="tag a">🚨 ما انباعت${left<n?' '+left:''}</span>`:e.sale=='wait'?` <span class="tag w">⏳ تنتظر البيع${left<n?' '+left:''}</span>`:'');
-  const t=e.kind=='unsure'?'❓ مو متأكد كم علبة':`${KIND[e.kind]||e.kind} ${n} علبة`;
+  const t=e.kind=='unsure'?'❓ مو متأكد كم علبة'+(e.g?` (${e.g>0?'نقص':'زاد'} ${Math.abs(e.g)} غرام)`:''):e.kind=='newprod'?`🔄 انعلّگ منتج جديد${e.g?' ('+Math.abs(e.g)+' غرام)':''}`:`${KIND[e.kind]||e.kind} ${n} علبة`;
   const vt=e.viol?` <span class="tag ${e.seen?'':'w'}">⚠️ ${esc(VIOL[e.viol]||e.viol)}${e.seen?' ✓':''}</span>`:'';
   h+=`<div class="card ${e.sale=='alert'?'alert':e.kind=='unsure'||(e.viol&&!e.seen)?'ask':''}" data-e="${esc(e.id)}"><div class="row"><b>${t}</b><span class="sp"></span><span class="mut">${day(e.t)} ${hm(e.t)}</span></div>
   <div class="row mut">${esc(e.name)} ${st}${vt}${e.shut?' <span class="tag a">🌙 بعد الدوام</span>':''}${e.tg=='sent'?' <span class="tag">📨 وصل تلگرام</span>':e.tg=='fail'?' <span class="tag w">📨 ما وصل، يعيد</span>':''}</div>
@@ -196,6 +210,9 @@ function rSet(force){
   </form>
   <div class="card"><h3>🧪 وضع التجربة</h3><div class="mut">ميزان وكاميرا وهميات داخل البرنامج، حتى تجرّب كلشي من الهاتف قبل ما توصل القطع.</div>
   <p><button class="b ${ST.demo?'r':''}" type="button" id="demo">${ST.demo?'طفّي وضع التجربة':'🧪 شغّل وضع التجربة'}</button></p></div>
+  <div class="card"><h3>📦 دفتر المنتجات (${(ST.products||[]).length})</h3><div class="mut">وزن علبة كل منتج. قسطاس يتعلّمه وحده من الشيل، وتگدر ترفع ملف CSV: باركود، اسم، وزن العلبة بالغرام (الوزن اختياري). لما منتج يتبدّل على چنگال، وزنه ينعرف من هنا بلا معايرة.</div>
+  <input type="file" id="prods" accept=".csv,.txt,text/csv" style="margin-top:8px">
+  ${(ST.products||[]).slice(0,30).map(p=>`<div class="row" style="margin:4px 0"><span class="sp">${esc(p.name||'—')} <span class="mut" dir="ltr">${esc(p.code)}</span></span><span class="mut">${p.g?p.g+' غ':'يتعلّم'}</span></div>`).join('')}${(ST.products||[]).length>30?`<div class="mut">… و${ST.products.length-30} غيرها</div>`:''}</div>
   <div class="card"><h3>🧾 مبيعات الكاشير</h3><div class="mut">ارفع ملف CSV من برنامج الكاشير (عمود باركود، وعدد، ووقت). كل علبة انباعت تنشال من «تنتظر البيع».</div><input type="file" id="sales" accept=".csv,.txt,text/csv" style="margin-top:8px"></div>
   <div class="card"><h3>🔌 الربط ببرامج ثانية (API)</h3><div class="mut">للكاشير وبرنامج الكاميرات: يبعثون المبيعات، ويقرون العلّاگات والتنبيهات والمقاطع. العنوان:</div>
   <div dir="ltr" style="margin:6px 0;font-weight:600;word-break:break-all">http://${esc(ST.ip)}:${esc(ST.port)}/api/v1</div><div class="mut">الشرح الكامل ويّا الأمثلة (دزّه لمبرمج الكاشير):</div><div dir="ltr" style="margin:4px 0;word-break:break-all">http://${esc(ST.ip)}:${esc(ST.port)}/api/v1/docs</div>
@@ -225,6 +242,7 @@ function parseSales(txt){const L=txt.replace(/^﻿/,'').split(/\r?\n/).filter(l=
  const H=L[0].split(sp).map(h=>h.trim().toLowerCase()),f=re=>H.findIndex(h=>re.test(h));
  const ci=f(/barcode|code|sku|item|باركود|رمز|كود/),qi=f(/qty|quantity|كمية|الكمية|عدد/),ti=f(/time|date|وقت|الوقت|تاريخ|التاريخ/);if(ci<0)throw new Error('ما لگيت عمود الرمز (باركود) بالسطر الأول');
  return L.slice(1).map(l=>{const c=l.split(sp),t=ti>=0?Date.parse(String(c[ti]||'').trim().replace(' ','T')):NaN;return{code:String(c[ci]||'').trim(),qty:qi>=0?Math.max(1,parseInt(c[qi])||1):1,t:isNaN(t)?Date.now()/1000:t/1000}}).filter(x=>x.code)}
-$('#t-set').addEventListener('change',async e=>{if(e.target.id!='sales'||!e.target.files[0])return;try{const it=parseSales(await e.target.files[0].text());const r=await post('/api/sales',{items:it});toast('✓ '+it.length+' سطر، انطابقت '+r.r+' علبة')}catch(x){toast('❌ '+x.message)}e.target.value='';load()});
+$('#t-set').addEventListener('change',async e=>{if(e.target.id=='prods'&&e.target.files[0]){try{const r=await post('/api/products',{csv:await e.target.files[0].text()});toast('✓ الدفتر بيه '+r.r+' منتج');await load();rSet(true)}catch(x){toast('❌ '+x.message)}e.target.value='';return}
+ if(e.target.id!='sales'||!e.target.files[0])return;try{const it=parseSales(await e.target.files[0].text());const r=await post('/api/sales',{items:it});toast('✓ '+it.length+' سطر، انطابقت '+r.r+' علبة')}catch(x){toast('❌ '+x.message)}e.target.value='';load()});
 load();setInterval(()=>{if(!document.hidden&&!busy)load()},2000);
 </script></body></html>
