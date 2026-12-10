@@ -10,7 +10,7 @@
 #
 # التشغيل: python mizan.py   (أو Mizan.exe). الإعدادات والبيانات يمّ البرنامج: mizan.json و mizan_data/ (لا ترفعهن، بيهن كلمات سر).
 import hashlib, http.server, json, os, re, secrets, shutil, socket, socketserver, subprocess, sys, threading, time, urllib.parse, urllib.request
-import scale_core
+import scale_core, demo
 
 FROZEN = getattr(sys, 'frozen', False)
 HERE = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
@@ -83,7 +83,7 @@ def tg_send(method, fields, files=(), token=None, chat=None):
         with urllib.request.urlopen(rq, timeout=60) as r: return bool(json.loads(r.read().decode('utf-8', 'replace')).get('ok'))
     except Exception: return False
 def notify(text, clip=None, photos=()):
-    """كل إشعار يمر من هنا. يرجّع True إذا وصل."""
+    """كل إشعار يمر من هنا (تلگرام هسة، إشعار الهاتف بالمستقبل). يرجّع True إذا وصل."""
     if clip and os.path.exists(clip) and os.path.getsize(clip) < 48 * 1024 * 1024:
         if tg_send('sendVideo', {'caption': text, 'supports_streaming': 'true'}, [('video', 'mizan.mp4', open(clip, 'rb').read(), 'video/mp4')]): return True
     for f in photos:
@@ -97,6 +97,7 @@ def shop_open():
     lt = time.localtime(); cur = lt.tm_hour * 60 + lt.tm_min
     return (o <= cur < c) if o < c else (cur >= o or cur < c)
 def scale_alert(e, c, clip, img, img_a):
+    if not (CFG.get('tg_token') and CFG.get('tg_chat')): return None   # التنبيه يبين بالهاتف بس
     cam = cam_of(c.get('cam') or '') or {}; n = (e.get('n') or 1) - (e.get('sold') or 0)
     t = ('🌙 بعد الدوام: ' if e.get('shut') else '⚖️ ') + 'طلعت %d علبة من «%s»%s الساعة %s' % (n, c.get('name') or e['sid'], (' (كاميرا %s)' % cam.get('name')) if cam else '', time.strftime('%H:%M', time.localtime(e['t'])))
     t += ('' if e.get('shut') else ' وما انباعت خلال %d دقيقة' % max(1, round(S.SALE_WAIT / 60))) + ' — ' + (CFG.get('site') or '')
@@ -127,6 +128,9 @@ class H(http.server.BaseHTTPRequestHandler):
     def send(self, code, body=b'', ct='application/json; charset=utf-8', extra=()):
         if isinstance(body, (dict, list)): body = json.dumps(body, ensure_ascii=False).encode('utf-8')
         elif isinstance(body, str): body = body.encode('utf-8')
+        try: self._send(code, body, ct, extra)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError): pass   # الهاتف سدّ الصفحة قبل الجواب
+    def _send(self, code, body, ct, extra):
         self.send_response(code); self.send_header('Content-Type', ct); self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', 'no-store'); self.send_header('X-Content-Type-Options', 'nosniff'); self.send_header('X-Frame-Options', 'DENY')
         for k, v in extra: self.send_header(k, v)
@@ -167,7 +171,7 @@ class H(http.server.BaseHTTPRequestHandler):
             with S.lock: feed = [dict(e) for e in S.ev[-600:] if e.get('kind') in ('taken', 'returned', 'unsure', 'restock') or e.get('sale')]
             feed = sorted(feed, key=lambda e: -e['t'])[:80]
             for e in feed: e['name'] = names.get(e['sid'], e['sid'])
-            return self.send(200, st | {'feed': feed, 'cfg': pub_cfg(), 'shop_open': shop_open(), 'ip': lan_ip(), 'port': CFG['port']})
+            return self.send(200, st | {'feed': feed, 'cfg': pub_cfg(), 'shop_open': shop_open(), 'ip': lan_ip(), 'port': CFG['port'], 'demo': bool(DEMO['b'])})
         if p == '/api/cam.jpg':
             jpg = snapshot((qs.get('id') or [''])[0])
             return self.send(200, jpg, 'image/jpeg') if jpg else self.send(404, {'error': 'ماكو صورة من الكاميرا'})
@@ -199,6 +203,12 @@ class H(http.server.BaseHTTPRequestHandler):
             elif p == '/api/sales': r = S.sales(j)
             elif p == '/api/settings': r = settings(j)
             elif p == '/api/camera': r = camera(j)
+            elif p == '/api/demo': r = demo_on() if j.get('on') else demo_off()
+            elif p == '/api/demo_take':
+                if not DEMO['b']: raise ValueError('وضع التجربة مطفي')
+                n = int(j.get('n') or 1)
+                if not -5 <= n <= 5 or not n: raise ValueError('من 1 لـ 5')
+                DEMO['b'].take(n); r = int(DEMO['b'].packs - n)
             elif p == '/api/test_tg':
                 r = tg_send('sendMessage', {'text': '✅ ميزان مربوط بالتلگرام (%s)' % (CFG.get('site') or '')})
                 if not r: raise ValueError('ما وصلت. تأكد من رمز البوت ورقم المحادثة، وإن الحاسبة بيها إنترنت')
@@ -244,6 +254,42 @@ def camera(j):
         c.setdefault('name', 'كاميرا %s' % c['id'][1:]); SNAP.pop(c['id'], None); save_cfg(); S.rec_sync()
     return pub_cfg() | {'id': c['id']}
 
+# ---------- 🧪 وضع التجربة: ميزان وكاميرا وهميات داخل البرنامج، حتى تجرّب من الهاتف بلا قطع ----------
+DEMO = {'b': None}
+def demo_on():
+    with LOCK:
+        if DEMO['b']: return
+        DEMO['b'] = b = demo.Board(packs=20); CFG['demo'] = True; save_cfg()
+    S.SALE_WAIT = 60   # بالتجربة: دقيقة بدل نص ساعة، حتى تشوف التنبيه بسرعة
+    log('🧪 وضع التجربة اشتغل')
+    def setup():
+        vid = demo.make_video(FFMPEG, os.path.join(DATA, 'demo.mp4'))
+        if vid:
+            with LOCK:
+                CFG['cameras'] = [c for c in CFG.get('cameras', []) if c.get('id') != 'demo'] + [{'id': 'demo', 'name': '🧪 كاميرا تجربة', 'file': vid}]; save_cfg()
+        end = time.time() + 30
+        while time.time() < end and DEMO['b'] is b and demo.DEV not in S.cfg: time.sleep(0.5)
+        if DEMO['b'] is not b or demo.DEV not in S.cfg: return
+        c = S.cfg[demo.DEV]
+        S.set({'id': demo.DEV, 'name': c['name'] if c.get('unit_d') else 'علّاگة تجربة (شاحن)', 'cam': 'demo' if vid else '', 'code': c.get('code') or 'DEMO'})
+        with S.lock:
+            if not c.get('unit_d'): c['unit_d'] = -demo.UNIT; c['samples'] = [-demo.UNIT]; S.det[demo.DEV].unit_d = -demo.UNIT
+        end = time.time() + 15
+        while time.time() < end and S.det[demo.DEV].level is None: time.sleep(0.5)
+        try: S.set({'id': demo.DEV, 'now': int(b.packs)})
+        except Exception: pass
+    threading.Thread(target=setup, daemon=True).start()
+def demo_off():
+    with LOCK:
+        b, DEMO['b'] = DEMO['b'], None; CFG['demo'] = False
+        CFG['cameras'] = [c for c in CFG.get('cameras', []) if c.get('id') != 'demo']; save_cfg()
+    if b: b.stop()
+    with S.lock:
+        for k in [k for k in S.cfg if S.parent(k) == demo.DEV]: S.cfg.pop(k, None); S.det.pop(k, None)
+        S.dev.pop(demo.DEV, None)
+    S.SALE_WAIT = int(os.environ.get('MIZAN_SALE_WAIT') or int(CFG.get('sale_wait_min') or 30) * 60); S.save(); S.rec_sync()
+    log('🧪 وضع التجربة انطفى')
+
 class Srv(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True; allow_reuse_address = not sys.platform.startswith('win')
 
@@ -257,7 +303,8 @@ def main():
     scale_core.Scales.SALE_WAIT = int(os.environ.get('MIZAN_SALE_WAIT') or int(CFG.get('sale_wait_min') or 30) * 60)
     scale_core.Scales.CLIP_PRE, scale_core.Scales.CLIP_POST = 5, 10
     rec = scale_core.Rec(DATA, FFMPEG, lambda cid: cam_src(cid, 1), log)
-    S = scale_core.Scales(DATA, snap=lambda cid: snapshot(cid, fresh=True), log=log, hosts=lambda: CFG.get('scales') or [], rec=rec, alert=scale_alert, is_open=shop_open)
+    S = scale_core.Scales(DATA, snap=lambda cid: snapshot(cid, fresh=True), log=log, hosts=lambda: (CFG.get('scales') or []) + ([DEMO['b'].addr] if DEMO['b'] else []), rec=rec, alert=scale_alert, is_open=shop_open)
+    if CFG.get('demo'): demo_on()
     port = int(os.environ.get('MIZAN_PORT') or CFG.get('port') or 8780)
     try: srv = Srv(('0.0.0.0', port), H)
     except OSError as e: log('المنفذ %d مشغول (ميزان شغّال من قبل؟): %s' % (port, e)); sys.exit(1)

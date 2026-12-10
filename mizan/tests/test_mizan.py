@@ -109,6 +109,15 @@ try:
     check('التلگرام: رسالة تجربة', req('/api/test_tg', {})[0] == 200 and TG[-1][0] == 'sendMessage')
     check('الإعدادات: وقت غلط مرفوض', req('/api/settings', {'open': '25:00'})[0] == 400)
     check('الإعدادات: رمز البوت ما يرجع', b'TEST' not in req('/api/state')[1])
+    # 🧪 وضع التجربة: ميزان وكاميرا وهميات داخل البرنامج
+    check('وضع التجربة يشتغل', req('/api/demo', {'on': 1})[0] == 200 and state()['demo'])
+    dm = wait(lambda: next((x for x in state()['scales'] if x['id'] == 'ms-DEMO00000001' and x['calibrated'] and x['cam'] == 'demo' and x['now'] == 20), None), 60)
+    check('ميزان التجربة جاهز (معاير، كاميرته، 20 علبة)', dm, [(x['id'], x['calibrated'], x['cam'], x['now']) for x in state()['scales']])
+    before = ids(); check('«شيل علبة» من الهاتف', req('/api/demo_take', {'n': 1})[0] == 200)
+    ev = wait(lambda: next((e for e in state()['feed'] if e['id'] not in before and e['kind'] == 'taken' and e['sid'] == 'ms-DEMO00000001'), None), 15)
+    check('التجربة: طلعت 1 وتنتظر البيع', ev and ev['n'] == 1 and ev.get('sale') == 'wait', ev)
+    check('التجربة: مقطع الكاميرا الوهمية', wait(lambda: next((e for e in state()['feed'] if e['id'] == ev['id'] and e.get('clip')), None), 40))
+    check('ما تگدر تشيل أكثر من 5', req('/api/demo_take', {'n': 9})[0] == 400)
     # صفحة الهاتف نفسها
     if os.environ.get('CHROME'):
         from playwright.sync_api import sync_playwright
@@ -120,6 +129,8 @@ try:
             pg.fill('#pin', '123456'); pg.click('#go')
             pg.wait_for_selector('#t-scales .card h2', timeout=10000)
             check('الهاتف: كرت العلّاگة', 'شاحن تجربة' in pg.inner_text('#t-scales'))
+            pg.wait_for_selector('button[data-demo="1"]', timeout=5000); pg.click('button[data-demo="1"]'); pg.wait_for_selector('#toast', state='visible', timeout=3000)
+            check('الهاتف: زر «شيل علبة» بالتجربة', 'شلت' in pg.inner_text('#toast'))
             pg.screenshot(path=os.path.join(tmp, 'phone_scales.png'))
             pg.click('nav button[data-t=feed]'); pg.wait_for_selector('#t-feed .card', timeout=10000)
             txt = pg.inner_text('#t-feed')
@@ -136,6 +147,7 @@ try:
             check('الهاتف: بلا سحب عرضي', w); check('الهاتف: بلا أخطاء JS', not errs, errs)
             br.close()
         print('صور الهاتف:', tmp)
+    check('وضع التجربة ينطفي ويشيل ميزانه وكاميرته', req('/api/demo', {'on': 0})[0] == 200 and not state()['demo'] and not any(x['id'] == 'ms-DEMO00000001' for x in state()['scales']) and not any(c['id'] == 'demo' for c in state()['cfg']['cameras']))
     # قفل بعد 5 غلط
     op2 = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
     codes = [req('/api/login', {'pin': '99999%d' % i}, op=op2)[0] for i in range(6)]

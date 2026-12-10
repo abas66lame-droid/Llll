@@ -210,7 +210,8 @@ class Scales:
     # ---------- سحب القراءات ----------
     def poll(self, sid):
         while True:
-            d = self.dev[sid]
+            d = self.dev.get(sid)
+            if d is None: return   # القطعة انشالت (مثلاً وضع التجربة انطفى)
             try:
                 j = json.load(urllib.request.urlopen('http://%s/w?since=%d' % (d['addr'], d['seq']), timeout=3)); now = time.time()
                 if int(j.get('seq', 0)) < d['seq']: d['seq'] = 0; continue   # القطعة انطفت ورجعت
@@ -351,12 +352,12 @@ class Scales:
                 for e in go:
                     ok = False
                     if self.alert:
-                        try: ok = bool(self.alert(e, dict(self.cfg.get(e['sid']) or {}), self.p('clip', e['clip']) if e.get('clip') else None,
-                                                  self.p('img', e['img']) if e.get('img') else None, self.p('img', e['img_a']) if e.get('img_a') else None))
+                        try: ok = self.alert(e, dict(self.cfg.get(e['sid']) or {}), self.p('clip', e['clip']) if e.get('clip') else None,
+                                             self.p('img', e['img']) if e.get('img') else None, self.p('img', e['img_a']) if e.get('img_a') else None)
                         except Exception as x: self.log('[ميزان] الإنذار ما وصل: %s' % x)
                     with self.lock:
                         f = self.find(e['id'])
-                        if f: f['tg'] = 'sent' if ok else 'fail'; f['tg_t'] = time.time()
+                        if f: f['tg'] = 'off' if ok is None else 'sent' if ok else 'fail'; f['tg_t'] = time.time()   # None = ماكو تلگرام مربوط: ما نعيد
                     self.save()
             except Exception as x: self.log('[ميزان] فحص البيع: %s' % x)
     def fix(self, j):

@@ -1,0 +1,56 @@
+// نسخة تجربة «ميزان» على الإنترنت: نفس صفحة الهاتف بالضبط، بس بدل حاسبة المحل أكو ميزان وكاميرا وهميات هنا بالمتصفح.
+(()=>{
+const T=()=>Date.now()/1000,UNIT=1;
+const M={packs:20,hand:0,ev:[],logged:false,imgs:{},n:0,wait:60,
+ sc:{id:'ms-DEMO',name:'شاحن سامسونگ 25 واط',cam:'c1',code:'8806094'},
+ cams:[{id:'c1',name:'عارضة الشواحن',host:'192.168.1.64',user:'admin',channel:2,has_password:true}],
+ cfg:{site:'فرع التجربة',open:'09:00',close:'23:00',sale_wait_min:1,tg:false,tg_chat:'',scales:[]},live:[]};
+function scene(n,hand,t){   // صورة كاميرا مرسومة: لوح ثقوب، علّاگة، علب، وإيد إذا موجودة
+ const box=(i)=>{const x=150+i*14,y=118-i*7;return `<g transform="translate(${x},${y})"><rect width="120" height="92" rx="5" fill="#f4f6fb" stroke="#9aa6bd"/><rect width="120" height="26" rx="5" fill="#1f5fd1"/><text x="60" y="18" font-size="13" fill="#fff" text-anchor="middle" font-family="sans-serif">25W</text><rect x="38" y="40" width="44" height="34" rx="4" fill="#d9dfeb"/></g>`};
+ let b='';for(let i=Math.min(n,8)-1;i>=0;i--)b+=box(i);
+ const dots=[];for(let y=20;y<270;y+=24)for(let x=14;x<480;x+=24)dots.push(`<circle cx="${x}" cy="${y}" r="2.4" fill="#1b2130"/>`);
+ const h=hand?`<path d="M480 150 C430 140 380 150 300 160 C285 162 280 175 292 180 L340 182 C330 195 336 205 350 204 L480 200 Z" fill="#c98b62"/><path d="M300 160 C292 150 282 152 284 162" fill="none" stroke="#a86d48" stroke-width="3"/>`:'';
+ const s=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 270"><defs><linearGradient id="w" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5b6478"/><stop offset="1" stop-color="#3a4152"/></linearGradient></defs><rect width="480" height="270" fill="url(#w)"/>${dots.join('')}<rect x="120" y="96" width="210" height="8" rx="4" fill="#c4cad6"/><rect x="112" y="88" width="14" height="24" rx="3" fill="#8a93a5"/>${b}${h}<rect x="0" y="246" width="480" height="24" fill="#0008"/><text x="10" y="263" font-size="13" fill="#fff" font-family="monospace">CAM 2  ${new Date(t*1000).toLocaleTimeString('en-GB')}</text><text x="470" y="263" font-size="13" fill="#ffd27a" text-anchor="end" font-family="sans-serif">${n} علبة</text></svg>`;
+ return 'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(s)}
+function img(n,hand,t){const k='i'+(++M.n)+'.jpg';M.imgs[k]=scene(n,hand,t);return k}
+function add(n,t,extra){const before=M.packs+n;const e=Object.assign({id:'e'+Math.round(t*1000),sid:M.sc.id,t,d:-n,n,x:n,kind:n>0?'taken':'returned',fixed:false,img:img(before,true,t-1),img_a:img(before-n,false,t+2),clip_done:true},extra||{});
+ if(n>0&&!e.sale)Object.assign(e,{sale:'wait',due:t+M.wait,sold:0});M.ev.push(e);return e}
+// أمثلة قبل ما يدخل: وحدة انباعت بالكاشير، ووحدة ما انباعت (تنبيه)
+add(1,T()-2600,{sale:'sold',sold:1,by:'الكاشير'});add(2,T()-1500,{sale:'alert',tg:'sent',alert_t:T()-1440});M.packs=20;
+setInterval(()=>{const t=T(),hand=t<M.hand;M.live.push([t,M.packs+(hand?(Math.random()-.5)*1.2:(Math.random()-.5)*0.02)]);M.live=M.live.slice(-150)},200);
+function tick(){const t=T();for(const e of M.ev)if(e.sale=='wait'&&t>=e.due){e.sale='alert';e.alert_t=t}}
+const day=t=>new Date(t*1000).toDateString();
+function state(){tick();const t=T(),E=M.ev.filter(e=>day(e.t)==day(t)),taken=E.filter(e=>e.kind=='taken').reduce((a,e)=>a+e.n,0),back=-E.filter(e=>e.kind=='returned').reduce((a,e)=>a+e.n,0);
+ return{day:'',sale_wait:M.wait,demo:true,shop_open:true,ip:'192.168.1.20',port:8780,cfg:Object.assign({},M.cfg,{cameras:M.cams}),
+  scales:[Object.assign({},M.sc,{online:true,sensor:true,sat:false,calibrated:true,calibrating:false,moving:t<M.hand,board:M.sc.id,hook:1,taken,back,out:taken-back,fill:0,ask:0,now:M.packs,
+   wait:E.filter(e=>e.sale=='wait').length,alerts:E.filter(e=>e.sale=='alert').length,live:M.live.filter((_,i)=>i%2==0)})],
+  feed:M.ev.slice().sort((a,b)=>b.t-a.t).slice(0,80).map(e=>Object.assign({},e,{name:M.sc.name}))}}
+const R=(b,st)=>new Response(JSON.stringify(b),{status:st||200,headers:{'Content-Type':'application/json'}});
+const err=m=>R({error:m},400);
+const find=id=>M.ev.find(e=>e.id==id);
+const API={
+ '/api/login':j=>String(j.pin).trim()=='123456'?(M.logged=true,R({ok:true})):R({error:'الرمز غلط. بالتجربة الرمز 123456'},403),
+ '/api/logout':()=>(M.logged=false,R({ok:true})),
+ '/api/demo':j=>err(j.on?'شغّال من قبل':'هاي نسخة تجربة: البرنامج الحقيقي يشتغل على حاسبة المحل'),
+ '/api/demo_take':j=>{const n=+j.n;if(!n||Math.abs(n)>5)return err('من 1 لـ 5');if(n>0&&M.packs<n)return err('العلّاگة بيها '+M.packs+' بس');const t=T();M.hand=t+2;
+  setTimeout(()=>{M.packs-=n},1000);setTimeout(()=>add(n,t+1),2600);return R({ok:true,r:M.packs-n})},
+ '/api/scale':j=>{if(j.name)M.sc.name=String(j.name).slice(0,40);if('cam'in j)M.sc.cam=j.cam;if('code'in j)M.sc.code=String(j.code);if('now'in j){const n=parseInt(j.now);if(isNaN(n)||n<0)return err('اكتب رقم');M.packs=n}
+  if(j.calib)return err('بالتجربة الميزان معاير من قبل. بالحقيقي: تدوس هنا وتشيل علبة وحدة');return R({ok:true})},
+ '/api/sold':j=>{const e=find(j.eid);if(!e||!['wait','alert','sold'].includes(e.sale))return err('الحدث ما ينتظر بيع');if(j.no){if(e.sale=='wait')e.due=T()}else Object.assign(e,{sale:'sold',sold:e.n,by:'يدوي'});return R({ok:true})},
+ '/api/fix':j=>{const e=find(j.eid);if(!e)return err('الحدث مو موجود');if(j.restock){Object.assign(e,{kind:'restock',fixed:true,sale:null});return R({ok:true})}
+  const n=parseInt(j.n);if(isNaN(n)||Math.abs(n)>200)return err('العدد غير صالح');Object.assign(e,{n,fixed:true,kind:n>0?'taken':n<0?'returned':'touch'});
+  if(n>0&&!e.sale)Object.assign(e,{sale:'wait',due:T()+M.wait});if(n<=0&&['wait','alert'].includes(e.sale))e.sale=null;return R({ok:true})},
+ '/api/sales':j=>{let c=0;for(const it of j.items||[]){if(String(it.code).trim()!=M.sc.code)continue;let q=it.qty||1;for(const e of M.ev){if(q<=0)break;if(['wait','alert'].includes(e.sale)){const k=Math.min(q,e.n-(e.sold||0));e.sold=(e.sold||0)+k;q-=k;c+=k;if(e.sold>=e.n)Object.assign(e,{sale:'sold',by:'الكاشير'})}}}return R({ok:true,r:c})},
+ '/api/camera':j=>{if(j.delete){M.cams=M.cams.filter(c=>c.id!=j.id);return R({ok:true})}if(!j.host&&!j.rtsp)return err('اكتب عنوان جهاز التسجيل (IP) أو رابط RTSP');
+  M.cams.push({id:'c'+(M.cams.length+1),name:j.name||'كاميرا',host:j.host,user:j.user,channel:j.channel||1,has_password:!!j.password});return R({ok:true})},
+ '/api/settings':j=>{for(const k of['site','open','close','tg_chat'])if(k in j)M.cfg[k]=j[k];if(j.sale_wait_min){const v=+j.sale_wait_min;if(!(v>=1&&v<=720))return err('من 1 لـ 720 دقيقة');M.cfg.sale_wait_min=v;M.wait=v*60}
+  if(j.tg_token)M.cfg.tg=true;if(Array.isArray(j.scales))M.cfg.scales=j.scales;return R({ok:true})},
+ '/api/test_tg':()=>err('بالتجربة ما نرسل تلگرام. بالبرنامج الحقيقي توصلك رسالة هسة'),
+};
+const realFetch=window.fetch.bind(window);
+window.fetch=async(u,o)=>{const p=String(u).split('?')[0];if(!p.startsWith('/api/'))return realFetch(u,o);await new Promise(r=>setTimeout(r,120));
+ if(p=='/api/state')return M.logged?R(state()):R({error:'سجّل دخول'},401);
+ if(!M.logged&&p!='/api/login')return R({error:'سجّل دخول'},401);
+ const f=API[p];if(!f)return R({error:'مو موجود'},404);let j={};try{j=JSON.parse(o&&o.body||'{}')}catch(e){}return f(j)};
+window.MZ_URLS={img:f=>M.imgs[f]||'',clip:()=>'',snap:()=>scene(M.packs,T()<M.hand,T())};
+})();
