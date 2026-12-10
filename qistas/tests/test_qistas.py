@@ -52,6 +52,8 @@ try:
     wait(lambda: req('/')[0] == 200, 15)
     check('الصفحة تنفتح', 'قسطاس'.encode() in req('/')[1])
     check('بلا دخول = 401', req('/api/state', op=urllib.request.build_opener())[0] == 401)
+    no = urllib.request.build_opener(); ic = req('/icon-192.png', op=no); man = json.loads(req('/manifest.json', op=no)[1])
+    check('الشعار يطلع بلا دخول (أيقونة الشاشة الرئيسية)', ic[0] == 200 and ic[1][:8] == b'\x89PNG\r\n\x1a\n' and req('/apple-touch-icon.png', op=no)[0] == 200 and len(man.get('icons', [])) == 2)
     check('رمز غلط مرفوض', req('/api/login', {'pin': '000000'})[0] == 403)
     check('دخول من موقع غريب مرفوض', req('/api/login', {'pin': '123456'}, origin='http://evil.example')[0] == 403)
     st, _, hd = req('/api/login', {'pin': '123456'})

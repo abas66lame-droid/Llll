@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0b1a36"><link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#0b1a36"><link rel="manifest" href="/manifest.json"><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <title>قسطاس</title>
 <style>
 :root{--bg:#050d1f;--card:#0f2147;--card2:#16305f;--line:#24467f;--tx:#eef3ff;--mut:#9bb0d6;--ok:#2fd27a;--warn:#ffb020;--bad:#ff4d5e;--acc:#4ea3ff}
@@ -40,11 +40,14 @@ canvas{width:100%;height:60px;display:block;margin-top:8px}
 #login input{font-size:28px;text-align:center;letter-spacing:8px;direction:ltr}
 .empty{text-align:center;color:var(--mut);padding:30px 10px}
 .hide{display:none!important}
+.logo{width:1.9em;height:1.9em;vertical-align:middle;margin-inline-end:6px}.logo.lg{width:96px;height:96px;margin:0 0 4px}.brand{display:inline-flex;align-items:center}
 </style></head><body>
-<div id="login" class="hide"><div class="big">⚖️ قسطاس</div><p class="mut">اكتب رمز الدخول (6 أرقام).<br>تلگاه بشاشة البرنامج على حاسبة المحل.</p>
+<div id="login" class="hide"><div class="big"><svg class="logo lg" viewBox="0 0 200 200" aria-hidden="true"><g fill="#fff"><rect x="20" y="92" width="58" height="10" rx="5"/><rect x="122" y="92" width="58" height="10" rx="5"/><path d="M92 126 L80 166 Q79 172 85 172 H115 Q121 172 120 166 L108 126 Z"/><path d="M10 140 A20 15 0 0 0 50 140 Z M150 140 A20 15 0 0 0 190 140 Z"/></g><g stroke="#fff" stroke-width="3.5" stroke-linecap="round"><path d="M30 101 L15 140 M30 101 L45 140 M170 101 L155 140 M170 101 L185 140"/></g><circle cx="100" cy="97" r="29" fill="#101820" stroke="#19c3b0" stroke-width="11"/><circle cx="109" cy="88" r="6.5" fill="#fff"/></svg>
+<br>قسطاس</div><p class="mut">اكتب رمز الدخول (6 أرقام).<br>تلگاه بشاشة البرنامج على حاسبة المحل.</p>
 <input id="pin" inputmode="numeric" maxlength="6" autocomplete="one-time-code"><p><button class="b" id="go" style="width:100%">دخول</button></p><p id="lerr" class="mut"></p></div>
 <div id="app" class="hide">
-<header><b>⚖️ قسطاس</b><span class="site" id="site"></span><span class="dot" id="conn" title="الاتصال بحاسبة المحل"></span></header>
+<header><b class="brand"><svg class="logo" viewBox="0 0 200 200" aria-hidden="true"><g fill="#fff"><rect x="20" y="92" width="58" height="10" rx="5"/><rect x="122" y="92" width="58" height="10" rx="5"/><path d="M92 126 L80 166 Q79 172 85 172 H115 Q121 172 120 166 L108 126 Z"/><path d="M10 140 A20 15 0 0 0 50 140 Z M150 140 A20 15 0 0 0 190 140 Z"/></g><g stroke="#fff" stroke-width="3.5" stroke-linecap="round"><path d="M30 101 L15 140 M30 101 L45 140 M170 101 L155 140 M170 101 L185 140"/></g><circle cx="100" cy="97" r="29" fill="#101820" stroke="#19c3b0" stroke-width="11"/><circle cx="109" cy="88" r="6.5" fill="#fff"/></svg>
+قسطاس</b><span class="site" id="site"></span><span class="dot" id="conn" title="الاتصال بحاسبة المحل"></span></header>
 <main>
  <section id="t-scales"></section>
  <section id="t-feed" class="hide"></section>

@@ -28,7 +28,7 @@ jobs:
           Expand-Archive ff.zip -DestinationPath ff
           Copy-Item (Get-ChildItem ff -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName ffmpeg.exe
       - name: Build
-        run: python -m PyInstaller --onefile --console --name Qistas --add-binary "ffmpeg.exe;." --add-data "qistas/index.html;." --paths qistas --hidden-import scale_core qistas/qistas.py
+        run: python -m PyInstaller --onefile --console --name Qistas --add-binary "ffmpeg.exe;." --icon qistas/assets/qistas.ico --add-data "qistas/index.html;." --add-data "qistas/assets;assets" --paths qistas --hidden-import scale_core qistas/qistas.py
       - name: Smoke test (starts, serves the phone page, asks for the PIN)
         shell: pwsh
         run: |

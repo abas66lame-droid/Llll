@@ -51,3 +51,6 @@ cd qistas/tests && CHROME=/usr/bin/google-chrome python3 test_qistas.py
 - أكثر من حاسبة (فروع) ← لوحة وحدة للإدارة.
 
 قطعة الميزان نفسها (القطع، التوصيل، البرمجة): `firmware/README.md`.
+
+## الشعار
+الشعار «عين الميزان» بمجلد `assets/`. حتى يطلع على بوت التلگرام: افتح @BotFather ← `/setuserpic` ← اختار البوت ← دز الصورة `assets/qistas-bot.png`.

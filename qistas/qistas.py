@@ -124,6 +124,16 @@ def page():
         if os.path.exists(fp): return open(fp, 'rb').read()
     return 'index.html ناقص'.encode()
 
+ASSETS = {'/icon.svg': ('icon.svg', 'image/svg+xml'), '/icon-192.png': ('icon-192.png', 'image/png'),
+          '/icon-512.png': ('icon-512.png', 'image/png'), '/apple-touch-icon.png': ('icon-180.png', 'image/png'),
+          '/favicon.ico': ('qistas.ico', 'image/x-icon')}
+
+def asset(name):
+    for d in (HERE, BUNDLE):
+        fp = os.path.join(d, 'assets', name)
+        if os.path.exists(fp): return open(fp, 'rb').read()
+    return None
+
 def pub_cfg():
     return {'site': CFG.get('site'), 'open': CFG.get('open'), 'close': CFG.get('close'), 'sale_wait_min': CFG.get('sale_wait_min'),
             'tg': bool(CFG.get('tg_token') and CFG.get('tg_chat')), 'tg_chat': CFG.get('tg_chat') or '', 'scales': CFG.get('scales') or [],
@@ -169,7 +179,11 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         u = urllib.parse.urlsplit(self.path); p, qs = u.path, urllib.parse.parse_qs(u.query)
         if p in ('/', '/index.html'): return self.send(200, page(), 'text/html; charset=utf-8')
-        if p == '/manifest.json': return self.send(200, {'name': 'قسطاس', 'short_name': 'قسطاس', 'start_url': '/', 'display': 'standalone', 'dir': 'rtl', 'lang': 'ar', 'background_color': '#050d1f', 'theme_color': '#0b1a36'}, 'application/manifest+json')
+        if p == '/manifest.json': return self.send(200, {'name': 'قسطاس', 'short_name': 'قسطاس', 'start_url': '/', 'display': 'standalone', 'dir': 'rtl', 'lang': 'ar', 'background_color': '#050d1f', 'theme_color': '#0b1a36',
+                                                         'icons': [{'src': '/icon-192.png', 'sizes': '192x192', 'type': 'image/png'}, {'src': '/icon-512.png', 'sizes': '512x512', 'type': 'image/png'}]}, 'application/manifest+json')
+        if p in ASSETS:   # الشعار: عام بلا دخول حتى تطلع أيقونة الشاشة الرئيسية
+            data = asset(ASSETS[p][0])
+            return self.send(200, data, ASSETS[p][1]) if data else self.send(404, {'error': 'مو موجود'})
         if not p.startswith('/api/'): return self.send(404, {'error': 'مو موجود'})
         if not self.authed(): return self.send(401, {'error': 'سجّل دخول'})
         if p == '/api/state':
