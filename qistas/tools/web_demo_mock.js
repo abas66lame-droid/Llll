@@ -4,7 +4,7 @@ const T=()=>Date.now()/1000,UNIT=1;
 const M={packs:20,hand:0,ev:[],logged:false,imgs:{},n:0,wait:60,
  sc:{id:'ms-DEMO',name:'شاحن سامسونگ 25 واط',cam:'c1',code:'8806094'},
  cams:[{id:'c1',name:'عارضة الشواحن',host:'192.168.1.64',user:'admin',channel:2,has_password:true}],
- cfg:{site:'فرع التجربة',open:'09:00',close:'23:00',sale_wait_min:1,tg:false,tg_chat:'',scales:[]},live:[]};
+ cfg:{site:'فرع التجربة',open:'09:00',close:'23:00',sale_wait_min:1,tg:false,tg_chat:'',scales:[],api_keys:[],webhooks:[]},live:[]};
 function scene(n,hand,t){   // صورة كاميرا مرسومة: لوح ثقوب، علّاگة، علب، وإيد إذا موجودة
  const box=(i)=>{const x=150+i*14,y=118-i*7;return `<g transform="translate(${x},${y})"><rect width="120" height="92" rx="5" fill="#f4f6fb" stroke="#9aa6bd"/><rect width="120" height="26" rx="5" fill="#1f5fd1"/><text x="60" y="18" font-size="13" fill="#fff" text-anchor="middle" font-family="sans-serif">25W</text><rect x="38" y="40" width="44" height="34" rx="4" fill="#d9dfeb"/></g>`};
  let b='';for(let i=Math.min(n,8)-1;i>=0;i--)b+=box(i);
@@ -50,6 +50,11 @@ const API={
   M.cams.push({id:'c'+(M.cams.length+1),name:j.name||'كاميرا',host:j.host,user:j.user,channel:j.channel||1,has_password:!!j.password});return R({ok:true})},
  '/api/settings':j=>{for(const k of['site','open','close','tg_chat'])if(k in j)M.cfg[k]=j[k];if(j.sale_wait_min){const v=+j.sale_wait_min;if(!(v>=1&&v<=720))return err('من 1 لـ 720 دقيقة');M.cfg.sale_wait_min=v;M.wait=v*60}
   if(j.tg_token)M.cfg.tg=true;if(Array.isArray(j.scales))M.cfg.scales=j.scales;return R({ok:true})},
+ '/api/keys':j=>{const K=M.cfg.api_keys;if(j.delete){M.cfg.api_keys=K.filter(k=>k.id!=j.delete);return R({ok:true,r:{}})}
+  const id='k'+(K.length+1),key='qk_'+Array.from(crypto.getRandomValues(new Uint8Array(24)),b=>b.toString(16).padStart(2,'0')).join('');K.push({id,name:j.name||'مفتاح',t:T(),last:null});return R({ok:true,r:{id,key}})},
+ '/api/webhooks':j=>{const W=M.cfg.webhooks;if(j.delete){M.cfg.webhooks=W.filter(w=>w.id!=j.delete);return R({ok:true,r:{}})}
+  if(j.test)return err('بالتجربة ما نبعث لعناوين. بالبرنامج الحقيقي يوصل هسه');if(!/^https?:\/\/\S+$/.test(j.url||''))return err('اكتب عنوان يبدي بـ http:// أو https://');
+  const id='w'+(W.length+1);W.push({id,url:j.url,err:'بالتجربة ما نبعث'});return R({ok:true,r:{id,secret:'qs_تجربة_'+id,reached:false,err:'بالتجربة ما نبعث'}})},
  '/api/test_tg':()=>err('بالتجربة ما نرسل تلگرام. بالبرنامج الحقيقي توصلك رسالة هسة'),
 };
 const realFetch=window.fetch.bind(window);

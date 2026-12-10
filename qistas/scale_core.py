@@ -139,10 +139,15 @@ class Scales:
         self.snap, self.log, self.hosts, self.tick = snap, log, hosts, tick
         self.rec, self.alert, self.is_open = rec, alert, is_open
         self.cfg = jread(self.p('scales.json'), {}) or {}; self.ev = jread(self.p('events.json'), []) or []
-        self.dev = {}; self.lock = threading.RLock(); self.det = {}; self.live = {}; self.hand = {}; self.calib = {}; self.staff = {}   # الميزان ← وقت ضغط «عرّفه وزن العلبة»
+        self.dev = {}; self.lock = threading.RLock(); self.det = {}; self.live = {}; self.hand = {}; self.calib = {}; self.staff = {}; self.emit = None   # emit: كل تغيير يطلع للـAPI (webhook)
+        self.refs = jread(self.p('sale_refs.json'), {}) or {}   # الميزان ← وقت ضغط «عرّفه وزن العلبة»
         threading.Thread(target=self.discover_loop, daemon=True).start(); threading.Thread(target=self.sale_loop, daemon=True).start()
         self.rec_sync()
     def p(self, *a): return os.path.join(self.D, *a)
+    def _emit(self, typ, e):
+        if self.emit:
+            try: self.emit(typ, dict(e))
+            except Exception as x: self.log('[قسطاس] الإرسال للربط: %s' % x)
     def save(self):
         with self.lock:
             drop = self.ev[:-3000]; self.ev = self.ev[-3000:]
@@ -275,10 +280,12 @@ class Scales:
                     and 0 <= ev['t'] - last['t'] < 20 and e['n'] == -last['n']:
                 last['kind'] = e['kind'] = 'touch'; last['undo'] = e['id']   # شالها ورجّعها بنفس الثواني: ولا شي
             self.ev.append(e)
+            if last and last.get('undo') == e['id']: self._emit('update', last)
             if e['kind'] == 'taken' and (e['n'] or 0) > 0 and not e.get('calib'):
                 st = self.staff.get(sid)
                 if st and time.time() < st[0]: e['staff'] = st[1]; self._acc(e, st[1], e['n'])   # موظف داس «شيل للنقل/الصيانة» قبل ما يشيل: ما تنتظر بيع
                 else: self.sale_wait(e, ev['t'])
+            if e['kind'] != 'touch': self._emit('event', e)   # بعد ما ينحسب انتظار البيع (أو وضع الموظف)
             cam = c.get('cam')
             if cam and (self.rec or self.snap): threading.Thread(target=self.evidence, args=(e['id'], cam, ev['t0'], ev['t']), daemon=True).start()
             if e['kind'] == 'returned':   # (مراجعة 2026-12-08) تعبئة علبة علبة (3 ث بين كل وحدة) كانت تطلع «رجعت 1» ×10 وتنقص عدد اليوم 10
@@ -288,7 +295,7 @@ class Scales:
                     if p['kind'] not in ('returned', 'restock') or p.get('fixed') or tn - p['t'] > self.RESTOCK_GAP: break
                     chain.append(p); tn = p['t']
                 if -sum(p['n'] or 0 for p in chain) >= 3:
-                    for p in chain: p['kind'] = 'restock'; self._uncover(p)
+                    for p in chain: p['kind'] = 'restock'; self._uncover(p); self._emit('update', p)
                 else: self._cover(e)
         self.save(); return e
     # ---------- الدليل: مقطع + صورة بعد ----------
@@ -306,7 +313,7 @@ class Scales:
         f = '%s.mp4' % eid; ok = self.rec.clip(cam, t0 - self.CLIP_PRE, end, self.p('clip', f))
         with self.lock:
             e = self.find(eid)
-            if e: e['clip'] = f if ok else ''; e['clip_done'] = True
+            if e: e['clip'] = f if ok else ''; e['clip_done'] = True; self._emit('media', e)
         if not ok: self.log('[قسطاس] مقطع الحدث %s ما انقص (الكاميرا %s ما كانت تسجّل)' % (eid, cam))
         self.save()
     def find(self, eid): return next((x for x in reversed(self.ev) if x['id'] == eid), None)
@@ -323,6 +330,7 @@ class Scales:
         if m <= 0: return 0
         w = dict(e.get('why') or {}); w[why] = w.get(why, 0) + m; e['why'] = w; e['sold'] = (e.get('sold') or 0) + m
         if e['sold'] >= (e.get('n') or 1): e['sale'] = 'sold'
+        self._emit('settled' if e['sale'] == 'sold' else 'update', e)
         return m
     def _cover(self, r):
         """علبة رجعت للعلّاگة: تغطي أحدث علب طالعة من نفس العلّاگة تنتظر البيع (أو نبّهت). يرجّع كم غطّت."""
@@ -341,6 +349,7 @@ class Scales:
             w = dict(p.get('why') or {}); w['back'] = max(0, w.get('back', 0) - m); p['why'] = {a: b for a, b in w.items() if b}
             p['sold'] = max(0, (p.get('sold') or 0) - m)
             if p.get('sale') == 'sold' and self._left(p): p['sale'] = 'alert' if p.get('alert_t') else 'wait'
+            self._emit('update', p)
     def staff_mode(self, j):
         """موظف راح يشيل علب للنقل أو الصيانة: اللي يطلع من هالعلّاگة بالدقايق الجاية ما ينتظر بيع."""
         sid, why = str(j.get('id') or ''), str(j.get('why') or '')
@@ -362,21 +371,40 @@ class Scales:
                 self._acc(e, why, q)
                 if why == 'sold': e['by'] = 'يدوي'
         self.save(); return e.get('sale')
-    def sales(self, j):
-        """مبيعات الكاشير: [{"code": "123", "qty": 1, "t": وقت}]. كل علّاگة إلها رمز منتج (code)؛ البيع يغطي أقدم علب طالعة من نفس الرمز
-        طلعت قبل البيع أو بعده بنص ساعة."""
-        n = 0
+    def sales(self, j): return sum(r['covered'] for r in self.sales_detail(j.get('items') or []))
+    def sales_detail(self, items):
+        """مبيعات الكاشير: [{"code": "123", "qty": 1, "t": وقت، "ref": رقم الفاتورة}]. كل علّاگة إلها رمز منتج (code)؛ البيع يغطي أقدم علب
+        طالعة من نفس الرمز طلعت قبل البيع أو بعده بالمهلة. ref (اختياري): نفس الفاتورة إذا انرسلت مرتين ما تنحسب مرتين."""
+        if not isinstance(items, list): raise ValueError('items لازم قائمة')
+        rows = []
+        for it in items[:5000]:   # نتأكد من كل الأسطر قبل ما نغيّر شي
+            if not isinstance(it, dict): raise ValueError('كل سطر لازم {code, qty}')
+            q = it.get('qty'); q = 1 if q in (None, '') else int(float(q)); t = it.get('t')
+            rows.append((str(it.get('code') or '').strip()[:60], q, float(t) if t not in (None, '') else time.time(), str(it.get('ref') or '').strip()[:80]))
+        out = []
         with self.lock:
-            for it in (j.get('items') or [])[:2000]:
-                code, q = str(it.get('code') or '').strip(), int(it.get('qty') or 1); t = float(it.get('t') or time.time())
-                if not code or q <= 0: continue
+            for code, q, t, ref in rows:
+                r = {'code': code, 'qty': q, 'covered': 0}
+                if ref: r['ref'] = ref
+                key = ref and '%s|%s' % (ref, code)
+                if not code or q <= 0: r['skip'] = 'بلا رمز أو العدد صفر'; out.append(r); continue
+                if key and key in self.refs: r['dup'] = True; out.append(r); continue
                 hooks = {sid for sid, c in self.cfg.items() if str(c.get('code') or '').strip() == code}
+                if not hooks: r['unknown_code'] = True
+                left = q
                 for e in self.ev:
-                    if q <= 0: break
+                    if left <= 0: break
                     if e['sid'] in hooks and e.get('sale') in ('wait', 'alert') and abs(e['t'] - t) <= self.SALE_WAIT:
-                        k = self._acc(e, 'sold', min(q, self._left(e))); q -= k; n += k
-                        if k: e['by'] = 'الكاشير'
-        self.save(); return n
+                        k = self._acc(e, 'sold', min(left, self._left(e))); left -= k
+                        if k: e['by'] = 'الكاشير'; r.setdefault('events', []).append(e['id'])
+                r['covered'] = q - left
+                if key: self.refs[key] = time.time()
+                out.append(r)
+            if len(self.refs) > 20000 or any(time.time() - v > 3 * 86400 for v in list(self.refs.values())[:1]):
+                self.refs = {k: v for k, v in self.refs.items() if time.time() - v < 3 * 86400}
+                self.refs = dict(list(self.refs.items())[-20000:])
+            jwrite(self.p('sale_refs.json'), self.refs)
+        self.save(); return out
     def sale_loop(self):
         while True:
             time.sleep(min(5, max(0.5, self.SALE_WAIT / 10)))
@@ -388,7 +416,7 @@ class Scales:
                             if e['kind'] != 'taken' or (e.get('n') or 0) <= 0: e['sale'] = None; continue   # صارت «لمسة» أو صحّحتها
                             if now < e['due']: continue
                             if not e.get('clip_done') and self.rec and self.cfg[e['sid']].get('cam') and now < e['due'] + 60: continue   # ننتظر المقطع شوية
-                            e['sale'] = 'alert'; e['alert_t'] = now; go.append(dict(e))
+                            e['sale'] = 'alert'; e['alert_t'] = now; go.append(dict(e)); self._emit('alert', e)
                         elif e.get('sale') == 'alert' and e.get('tg') == 'fail' and now - (e.get('tg_t') or 0) > 60 and now - e['alert_t'] < 12 * 3600:
                             go.append(dict(e))   # الإنترنت كان مقطوع: نعيد كل دقيقة لحد 12 ساعة
                 if go: self.save()
@@ -411,12 +439,13 @@ class Scales:
             if not e: raise ValueError('الحدث مو موجود')
             c = self.cfg[e['sid']]; u = c.get('unit_d')
             if j.get('restock'):
-                e.update(kind='restock', fixed=True, n=min(-1, round(e['d'] / u)) if u else (e.get('n') or -1)); self.save(); return e['n']
+                e.update(kind='restock', fixed=True, n=min(-1, round(e['d'] / u)) if u else (e.get('n') or -1)); self._emit('update', e); self.save(); return e['n']
             n = int(j.get('n'))
             if not -200 <= n <= 200: raise ValueError('العدد غير صالح')
             e.update(n=n, fixed=True, kind='taken' if n > 0 else 'returned' if n < 0 else 'touch')
             if n > 0 and not e.get('sale'): self.sale_wait(e, e['t'])
             elif n <= 0 and e.get('sale') in ('wait', 'alert'): e['sale'] = None
+            self._emit('update', e)
             if n and (not u or abs(e['d'] / n / u - 1) < 0.15):   # بس التصحيح اللي يطابق وزن العلبة يعدّله (علبة أثقل من نوع ثاني ما تخربه)
                 c['samples'] = (c.get('samples') or [])[-19:] + [e['d'] / n]; c['unit_d'] = statistics.median(c['samples']); self.det[e['sid']].unit_d = c['unit_d']; c['alt'] = []
             elif n:   # ما يطابق: إذا 3 تصحيحات ورا بعض متفقة بينها، فوزن العلبة المحفوظ هو الغلط (معايرة خربانة) ← ناخذ الجديد

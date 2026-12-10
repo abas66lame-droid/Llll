@@ -28,7 +28,7 @@ jobs:
           Expand-Archive ff.zip -DestinationPath ff
           Copy-Item (Get-ChildItem ff -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName ffmpeg.exe
       - name: Build
-        run: python -m PyInstaller --onefile --console --name Qistas --add-binary "ffmpeg.exe;." --icon qistas/assets/qistas.ico --add-data "qistas/index.html;." --add-data "qistas/assets;assets" --paths qistas --hidden-import scale_core qistas/qistas.py
+        run: python -m PyInstaller --onefile --console --name Qistas --add-binary "ffmpeg.exe;." --icon qistas/assets/qistas.ico --add-data "qistas/index.html;." --add-data "qistas/API.md;." --add-data "qistas/assets;assets" --paths qistas --hidden-import scale_core qistas/qistas.py
       - name: Smoke test (starts, serves the phone page, asks for the PIN)
         shell: pwsh
         run: |
@@ -42,10 +42,15 @@ jobs:
           }
           $code = 0
           try { Invoke-WebRequest http://127.0.0.1:8780/api/state -UseBasicParsing -TimeoutSec 3 | Out-Null } catch { $code = $_.Exception.Response.StatusCode.value__ }
+          $code1 = 0
+          try { Invoke-WebRequest http://127.0.0.1:8780/api/v1/ping -UseBasicParsing -TimeoutSec 3 | Out-Null } catch { $code1 = $_.Exception.Response.StatusCode.value__ }
+          $doc = (Invoke-WebRequest http://127.0.0.1:8780/api/v1/docs -UseBasicParsing -TimeoutSec 3).StatusCode
           Stop-Process -Id $p.Id -Force
           Get-Content smoke\out.txt -Encoding utf8 | Select-Object -First 8
           if (-not $ok) { throw 'Qistas.exe did not serve the page' }
           if ($code -ne 401) { throw "api without PIN should be 401, got $code" }
+          if ($code1 -ne 401) { throw "api v1 without key should be 401, got $code1" }
+          if ($doc -ne 200) { throw "API docs should be served, got $doc" }
           if (-not (Test-Path smoke\qistas.json)) { throw 'qistas.json was not created next to the exe' }
       - uses: actions/upload-artifact@v4
         with:

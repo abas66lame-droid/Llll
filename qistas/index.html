@@ -192,6 +192,12 @@ function rSet(force){
   <div class="card"><h3>🧪 وضع التجربة</h3><div class="mut">ميزان وكاميرا وهميات داخل البرنامج، حتى تجرّب كلشي من الهاتف قبل ما توصل القطع.</div>
   <p><button class="b ${ST.demo?'r':''}" type="button" id="demo">${ST.demo?'طفّي وضع التجربة':'🧪 شغّل وضع التجربة'}</button></p></div>
   <div class="card"><h3>🧾 مبيعات الكاشير</h3><div class="mut">ارفع ملف CSV من برنامج الكاشير (عمود باركود، وعدد، ووقت). كل علبة انباعت تنشال من «تنتظر البيع».</div><input type="file" id="sales" accept=".csv,.txt,text/csv" style="margin-top:8px"></div>
+  <div class="card"><h3>🔌 الربط ببرامج ثانية (API)</h3><div class="mut">للكاشير وبرنامج الكاميرات: يبعثون المبيعات، ويقرون العلّاگات والتنبيهات والمقاطع. العنوان:</div>
+  <div dir="ltr" style="margin:6px 0;font-weight:600;word-break:break-all">http://${esc(ST.ip)}:${esc(ST.port)}/api/v1</div><div class="mut">الشرح الكامل ويّا الأمثلة (دزّه لمبرمج الكاشير):</div><div dir="ltr" style="margin:4px 0;word-break:break-all">http://${esc(ST.ip)}:${esc(ST.port)}/api/v1/docs</div>
+  <h3 style="margin-top:12px">🔑 المفاتيح</h3>${(c.api_keys||[]).map(k=>`<div class="row" style="margin:6px 0"><span class="sp">${esc(k.name)}<br><span class="mut">${k.last?'آخر استعمال '+day(k.last)+' '+hm(k.last):'ما انستعمل بعد'}</span></span><button class="b s" data-key-del="${esc(k.id)}">حذف</button></div>`).join('')||'<div class="mut">ماكو مفتاح بعد.</div>'}
+  <p><button class="b" type="button" id="newkey">➕ مفتاح جديد</button></p>
+  <h3 style="margin-top:12px">📤 إرسال الأحداث (Webhook)</h3><div class="mut">كل علبة تطلع، ترجع، تنباع، أو تنبيه: يندز فوراً لهالعنوان.</div>${(c.webhooks||[]).map(w=>`<div style="margin:8px 0"><div dir="ltr" style="word-break:break-all">${esc(w.url)}</div><div class="row"><span class="sp mut">${w.err?'❌ '+esc(w.err):w.ok?'✓ وصل '+hm(w.ok):'…'}</span><button class="b s" data-wh-test="${esc(w.id)}">جرّب</button><button class="b s" data-wh-del="${esc(w.id)}">حذف</button></div></div>`).join('')}
+  <p><button class="b s" type="button" id="newwh">➕ عنوان جديد</button></p></div>
   <div class="card"><h3>📱 إشعارات الهاتف</h3><div class="mut">قريباً: التنبيه يوصل للهاتف مباشرة حتى لو الصفحة مسدودة. هسة يوصل بالتلگرام.</div>
   <div class="mut" style="margin-top:8px">هواتف ثانية تفتح: <b dir="ltr">http://${esc(ST.ip)}:${esc(ST.port)}</b> (نفس الواي فاي) ونفس الرمز.</div></div>
   <div class="card"><button class="b r" id="out" style="width:100%">تسجيل خروج من هالهاتف</button></div>`;
@@ -201,6 +207,14 @@ $('#t-set').addEventListener('submit',async e=>{e.preventDefault();const f=Objec
  try{await post('/api/settings',f);toast('✓ انحفظ');await load();rSet(true)}catch(x){toast('❌ '+x.message)}});
 $('#t-set').addEventListener('click',async e=>{if(e.target.id=='demo'){try{await post('/api/demo',{on:ST.demo?0:1});toast(ST.demo?'انطفى':'🧪 اشتغل: روح لـ⚖️ الموازين');await load();rSet(true)}catch(x){toast('❌ '+x.message)}}
  if(e.target.id=='tgt'){try{await post('/api/test_tg');toast('✓ وصلت رسالة التجربة')}catch(x){toast('❌ '+x.message)}}
+ if(e.target.id=='newkey'){const n=await ask('اسم المفتاح (مثلاً: الكاشير)','الكاشير');if(!n)return;try{const r=await post('/api/keys',{name:n});try{await navigator.clipboard.writeText(r.r.key)}catch(x){}
+   await ask('انسخ المفتاح هسه وحطه بالبرنامج الثاني. ما يبين مرة ثانية:',r.r.key);await load();rSet(true)}catch(x){toast('❌ '+x.message)}}
+ const kd=e.target.dataset.keyDel,wd=e.target.dataset.whDel,wt=e.target.dataset.whTest;
+ if(kd&&await ask('تحذف هالمفتاح؟ البرنامج اللي يستعمله يوگف.',null,true)){try{await post('/api/keys',{delete:kd});await load();rSet(true)}catch(x){toast('❌ '+x.message)}}
+ if(wd&&await ask('تحذف هالعنوان؟',null,true)){try{await post('/api/webhooks',{delete:wd});await load();rSet(true)}catch(x){toast('❌ '+x.message)}}
+ if(wt){try{await post('/api/webhooks',{test:wt});toast('✓ وصل')}catch(x){toast('❌ '+x.message)}await load();rSet(true)}
+ if(e.target.id=='newwh'){const u=await ask('العنوان اللي تنبعثله الأحداث (يبدي بـ http://)','http://');if(!u||u=='http://')return;try{const r=await post('/api/webhooks',{url:u.trim()});
+   await ask((r.r.reached?'✓ وصل. ':'⚠ ما وصل هسه ('+r.r.err+')، بس انحفظ ويتعاد. ')+'هذا سر التوقيع، حطه بالبرنامج الثاني حتى يتأكد إن الرسالة من قسطاس:',r.r.secret);await load();rSet(true)}catch(x){toast('❌ '+x.message)}}
  if(e.target.id=='out'){await post('/api/logout').catch(()=>0);show(false)}});
 function parseSales(txt){const L=txt.replace(/^﻿/,'').split(/\r?\n/).filter(l=>l.trim());if(L.length<2)return[];const sp=L[0].includes(';')?';':L[0].includes('\t')?'\t':',';
  const H=L[0].split(sp).map(h=>h.trim().toLowerCase()),f=re=>H.findIndex(h=>re.test(h));

@@ -2,7 +2,7 @@
 # اختبار «قسطاس» كامل بلا قطع حقيقية: ميزان وهمي (fake_scale.py) + كاميرا من ملف فيديو + تلگرام وهمي.
 # الدخول بالرمز، ربط الكاميرا، المعايرة، الشيل ← مقطع + صور + انتظار البيع ← تنبيه تلگرام بالفيديو، «انباعت»، مبيعات الكاشير،
 # كلمة سر الكاميرا ما ترجع للهاتف، طلب من موقع غريب مرفوض، 5 رموز غلط = قفل. ويّا CHROME: صفحة الهاتف نفسها (آيفون).
-import http.cookiejar, json, os, shutil, subprocess, sys, tempfile, threading, time, urllib.request, urllib.error
+import http.cookiejar, json, os, urllib.parse, shutil, subprocess, sys, tempfile, threading, time, urllib.request, urllib.error
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); sys.path.insert(0, HERE)
 from fake_scale import FakeScale
@@ -19,6 +19,13 @@ class TGH(BaseHTTPRequestHandler):
         TG.append((self.path.rsplit('/', 1)[-1], len(b), b[:4000]))
         x = b'{"ok":true,"result":{}}'; self.send_response(200); self.send_header('Content-Length', str(len(x))); self.end_headers(); self.wfile.write(x)
 threading.Thread(target=ThreadingHTTPServer(('127.0.0.1', TGP), TGH).serve_forever, daemon=True).start()
+WH = []; WHP = 18803
+class WHH(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_POST(self):
+        n = int(self.headers.get('Content-Length') or 0); b = self.rfile.read(n)
+        WH.append((dict(self.headers), b)); self.send_response(204); self.end_headers()
+threading.Thread(target=ThreadingHTTPServer(('127.0.0.1', WHP), WHH).serve_forever, daemon=True).start()
 
 tmp = tempfile.mkdtemp(prefix='qistas_'); vid = os.path.join(tmp, 'cam.mp4')
 subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=640x360:rate=10', '-t', '40', '-c:v', 'libx264', '-g', '10', '-pix_fmt', 'yuv420p', vid], check=True)
@@ -132,12 +139,76 @@ try:
     time.sleep(6); eT = next((e for e in state()['feed'] if e['id'] == eidT), {})
     check('التعبئة (3 علب ورا بعض) ما تغطي علبة طالعة', eT.get('sale') in ('wait', 'alert') and not (eT.get('why') or {}).get('back') and not eT.get('sold'), eT)
     req('/api/sold', {'eid': eidT})
+    # 🔌 الربط (API): مفتاح، مبيعات بالفاتورة، أحداث، webhook موقّع
+    import hmac, hashlib
+    no = urllib.request.build_opener()
+    check('API بلا مفتاح = 401', req('/api/v1/ping', op=no)[0] == 401)
+    check('شرح الـAPI عام', req('/api/v1/docs', op=no)[0] == 200 and 'Bearer'.encode() in req('/api/v1/docs', op=no)[1])
+    st, b, _ = req('/api/keys', {'name': 'الكاشير'}); K = json.loads(b)['r']['key'] if st == 200 else ''
+    check('مفتاح جديد من الهاتف', st == 200 and K.startswith('qk_'), b)
+    cfg = json.load(open(os.path.join(tmp, 'qistas.json')))
+    check('المفتاح محفوظ ببصمته بس', K and K not in json.dumps(cfg) and len(cfg['api_keys'][0]['h']) == 64)
+    check('المفتاح ما يرجع للهاتف', K and K.encode() not in req('/api/state')[1])
+    AK = {'Authorization': 'Bearer ' + K}
+    def api(path, body=None, ct='application/json', raw=None):
+        h = dict(AK); data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
+        if data is not None: h['Content-Type'] = ct
+        r = urllib.request.Request(B + path, data=data, headers=h)
+        try:
+            with no.open(r, timeout=20) as x: return x.status, json.loads(x.read() or b'{}')
+        except urllib.error.HTTPError as e: return e.code, json.loads(e.read() or b'{}')
+    st, pg = api('/api/v1/ping')
+    check('API: ping بالمفتاح', st == 200 and pg['site'] == 'فرع التجربة' and pg['sale_wait_s'] == 8, pg)
+    check('API: مفتاح غلط = 401', req('/api/v1/ping', op=no, headers={'Authorization': 'Bearer qk_wrong'})[0] == 401)
+    st, hk = api('/api/v1/hooks')
+    check('API: العلّاگات بالباركود', st == 200 and any(h['id'] == sid and h['code'] == '111' for h in hk['hooks']), hk)
+    st, wr = req('/api/webhooks', {'url': 'http://127.0.0.1:%d/hook' % WHP})[0:2]; W = json.loads(wr)['r'] if st == 200 else {}
+    check('Webhook: عنوان جديد ويوصل (ping)', st == 200 and W.get('reached') and W.get('secret', '').startswith('qs_') and WH and WH[-1][0].get('X-Qistas-Event') == 'ping', wr)
+    check('Webhook: السر ما يرجع للهاتف', W.get('secret') and W['secret'].encode() not in req('/api/state')[1])
+    time.sleep(2); before = ids(); nwh = len(WH); sc.take(2); ev = new_take(before)
+    got = wait(lambda: next((json.loads(b) for h, b in WH[nwh:] if json.loads(b)['type'] == 'event' and json.loads(b)['event']['id'] == ev['id']), None), 10)
+    check('Webhook: الحدث الجديد يوصل فوراً', got and got['event']['n'] == 2 and got['event']['sale'] == 'wait' and got['event']['code'] == '111', got)
+    h, b = next(((h, b) for h, b in WH[nwh:] if b'"event"' in b), ({}, b''))
+    check('Webhook: موقّع HMAC صحيح', h.get('X-Qistas-Signature') == 'sha256=' + hmac.new(W['secret'].encode(), b, hashlib.sha256).hexdigest())
+    st, sl = api('/api/v1/sales', {'items': [{'code': '111', 'qty': 1, 't': time.strftime('%Y-%m-%d %H:%M:%S'), 'ref': 'INV-1'}, {'code': '999', 'qty': 1, 'ref': 'INV-1'}]})
+    check('API: مبيعات بالفاتورة تغطي علبة', st == 200 and sl['covered'] == 1 and sl['unknown_codes'] == ['999'] and ev['id'] in sl['results'][0].get('events', []), sl)
+    st, sl2 = api('/api/v1/sales', {'items': [{'code': '111', 'qty': 1, 'ref': 'INV-1'}]})
+    check('API: نفس الفاتورة مرتين ما تنحسب مرتين', st == 200 and sl2['covered'] == 0 and sl2['dup'] == 1, sl2)
+    st, sl3 = api('/api/v1/sales', raw='رقم الفاتورة;باركود;الكمية\nINV-2;111;1\n'.encode('utf-8-sig'), ct='text/csv')
+    check('API: CSV من الكاشير', st == 200 and sl3['covered'] == 1 and sl3['results'][0]['ref'] == 'INV-2', sl3)
+    e_ = api('/api/v1/events/' + ev['id'])[1]
+    check('API: الحدث صار «sold» ويّا السبب', e_.get('sale') == 'sold' and e_.get('why') == {'sold': 2} and e_.get('by') == 'الكاشير', e_)
+    check('Webhook: «settled» لما كل العلب انحسبت', wait(lambda: any(json.loads(b)['type'] == 'settled' and json.loads(b)['event']['id'] == ev['id'] for h, b in WH[nwh:]), 5))
+    check('API: وقت غلط مرفوض', api('/api/v1/sales', {'items': [{'code': '111', 't': 'باچر'}]})[0] == 400)
+    time.sleep(2); before = ids(); sc.take(1); ev2 = new_take(before)
+    st, pend = api('/api/v1/events?pending=1')
+    check('API: العلب اللي تنتظر البيع', st == 200 and any(x['id'] == ev2['id'] and x['left'] == 1 for x in pend['events']), pend)
+    st, rs = api('/api/v1/events/%s/reason' % ev2['id'], {'why': 'service'})
+    check('API: سبب «صيانة» من برنامج ثاني', st == 200 and rs['sale'] == 'sold' and rs['why'] == {'service': 1}, rs)
+    st, ne = api('/api/v1/events?since=%s' % (ev2['t'] - 0.001))
+    check('API: since يرجّع الجديد بس', st == 200 and ne['events'] and ne['events'][0]['id'] == ev2['id'] and ne['next_since'] == ne['events'][-1]['t'], ne)
+    st, hh = api('/api/v1/hooks/' + urllib.parse.quote(sid, safe=''), {'name': 'شاحن تجربة', 'code': '111', 'cam': 'c1'})
+    check('API: تعديل علّاگة', st == 200 and hh['name'] == 'شاحن تجربة' and hh['cam'] == 'c1', hh)
+    check('API: كاميرا مو موجودة مرفوضة', api('/api/v1/hooks/' + urllib.parse.quote(sid, safe=''), {'cam': 'zz'})[0] == 400)
+    ev3 = wait(lambda: next((e for e in api('/api/v1/events?limit=50')[1]['events'] if e['clip']), None), 40)
+    if ev3:
+        r = urllib.request.Request(B + ev3['clip'], headers=AK | {'Range': 'bytes=0-9'})
+        with no.open(r, timeout=20) as x: check('API: المقطع بالمفتاح (Range)', x.status == 206 and len(x.read()) == 10)
+    else: check('API: المقطع بالمفتاح (Range)', False, 'ماكو حدث بمقطع')
+    check('API: المقطع بلا مفتاح مرفوض', ev3 and req(ev3['clip'], op=no)[0] == 401)
+    check('API: الكاميرات بلا كلمات سر', api('/api/v1/cameras')[0] == 200)
+    req('/api/webhooks', {'delete': W.get('id')})
+    check('حذف المفتاح يوقفه', req('/api/keys', {'delete': json.load(open(os.path.join(tmp, 'qistas.json')))['api_keys'][0]['id']})[0] == 200 and api('/api/v1/ping')[0] == 401)
+    st, b, _ = req('/api/keys', {'name': 'الكاميرات'}); AK = {'Authorization': 'Bearer ' + json.loads(b)['r']['key']}
     # الكاميرات
     st, b, _ = req('/api/camera', {'name': 'كاميرا 2', 'host': '192.168.1.64', 'user': 'admin', 'password': 'S3cret!', 'channel': '3'})
     cams = state()['cfg']['cameras']
     check('إضافة كاميرا', st == 200 and len(cams) == 2, b)
     check('كلمة سر الكاميرا ما ترجع للهاتف', b'S3cret' not in req('/api/state')[1] and cams[1].get('has_password'))
     check('صورة الكاميرا', req('/api/cam.jpg?id=c1')[1][:2] == b'\xff\xd8')
+    with no.open(urllib.request.Request(B + '/api/v1/cameras', headers=AK), timeout=20) as x: cb = x.read()
+    check('API: كلمة سر الكاميرا ما ترجع', b'S3cret' not in cb and b'192.168.1.64' in cb)
+    with no.open(urllib.request.Request(B + '/api/v1/cameras/c1/snapshot.jpg', headers=AK), timeout=20) as x: check('API: صورة الكاميرا بالمفتاح', x.read()[:2] == b'\xff\xd8')
     check('التلگرام: رسالة تجربة', req('/api/test_tg', {})[0] == 200 and TG[-1][0] == 'sendMessage')
     check('الإعدادات: وقت غلط مرفوض', req('/api/settings', {'open': '25:00'})[0] == 400)
     check('الإعدادات: رمز البوت ما يرجع', b'TEST' not in req('/api/state')[1])

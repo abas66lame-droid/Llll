@@ -9,7 +9,7 @@
 #   • يقدّم صفحة للهاتف على نفس الواي فاي: http://<عنوان الحاسبة>:8780 ، والدخول برمز من 6 أرقام يطلع بشاشة البرنامج
 #
 # التشغيل: python qistas.py   (أو Qistas.exe). الإعدادات والبيانات يمّ البرنامج: qistas.json و qistas_data/ (لا ترفعهن، بيهن كلمات سر).
-import hashlib, http.server, json, os, re, secrets, shutil, socket, socketserver, subprocess, sys, threading, time, urllib.parse, urllib.request
+import csv, hashlib, hmac, http.server, io, json, queue, os, re, secrets, shutil, socket, socketserver, subprocess, sys, threading, time, urllib.parse, urllib.request
 import scale_core, demo
 
 FROZEN = getattr(sys, 'frozen', False)
@@ -23,7 +23,7 @@ NOWIN = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 LOCK = threading.RLock()
 
 DEF = {'port': 8780, 'site': 'المحل', 'open': '09:00', 'close': '23:00', 'sale_wait_min': 30, 'tg_token': '', 'tg_chat': '',
-       'cameras': [], 'scales': [], 'pin': '', 'sessions': []}
+       'cameras': [], 'scales': [], 'pin': '', 'sessions': [], 'api_keys': [], 'webhooks': []}
 
 def log(m):
     line = time.strftime('%Y-%m-%d %H:%M:%S ') + str(m)
@@ -137,7 +137,123 @@ def asset(name):
 def pub_cfg():
     return {'site': CFG.get('site'), 'open': CFG.get('open'), 'close': CFG.get('close'), 'sale_wait_min': CFG.get('sale_wait_min'),
             'tg': bool(CFG.get('tg_token') and CFG.get('tg_chat')), 'tg_chat': CFG.get('tg_chat') or '', 'scales': CFG.get('scales') or [],
-            'cameras': [{k: v for k, v in c.items() if k != 'password'} | {'has_password': bool(c.get('password'))} for c in CFG.get('cameras', [])]}
+            'cameras': [{k: v for k, v in c.items() if k != 'password'} | {'has_password': bool(c.get('password'))} for c in CFG.get('cameras', [])],
+            'api_keys': [{'id': k['id'], 'name': k.get('name') or '', 't': k.get('t'), 'last': k.get('last')} for k in CFG.get('api_keys') or []],
+            'webhooks': [{'id': w['id'], 'url': w['url']} | WH_STAT.get(w['id'], {}) for w in CFG.get('webhooks') or []]}
+
+# ---------- 🔌 الربط ببرامج ثانية (API): الكاشير، برنامج الكاميرات، أي نظام ----------
+# (طلب المستخدم 2026-12-10 «خليه مربوط api حتى اربطه بنظام الكاشير وبالكاميرات»). الشرح الكامل: API.md
+# الدخول بمفتاح (Authorization: Bearer qk_…) ينعمل من الهاتف ويبين مرة وحدة؛ نحفظ بصمته بس. والأحداث تنرسل لعناوين (webhook) موقّعة HMAC.
+API_VER = 1
+def local_iso(t): return time.strftime('%Y-%m-%dT%H:%M:%S', time.localtime(t)) if t else None
+def parse_t(v):
+    """وقت البيع: ثواني أو ملي ثانية من 1970، أو نص مثل 2026-12-10 14:03:22 (بتوقيت الحاسبة)."""
+    if v in (None, ''): return None
+    if isinstance(v, (int, float)) or re.fullmatch(r'\d+(\.\d+)?', str(v).strip()):
+        x = float(v); return x / 1000 if x > 1e11 else x
+    t = str(v).strip().replace('T', ' ').rstrip('Z')[:19]
+    for f in ('%Y-%m-%d %H:%M:%S', '%Y-%m-%d %H:%M', '%Y/%m/%d %H:%M:%S', '%Y/%m/%d %H:%M', '%d/%m/%Y %H:%M:%S', '%d/%m/%Y %H:%M', '%d-%m-%Y %H:%M:%S', '%d-%m-%Y %H:%M'):
+        try: return time.mktime(time.strptime(t, f))
+        except ValueError: pass
+    raise ValueError('وقت غير مفهوم: %s (اكتبه مثل 2026-12-10 14:03:22)' % str(v)[:40])
+def parse_csv(txt):
+    """CSV من برنامج الكاشير: السطر الأول أسماء الأعمدة (باركود، عدد، وقت، رقم الفاتورة)."""
+    txt = txt.lstrip('﻿'); first = (txt.splitlines() or [''])[0]
+    sep = ';' if ';' in first else '\t' if '\t' in first else ','
+    R = list(csv.reader(io.StringIO(txt), delimiter=sep))
+    if len(R) < 2: return []
+    H = [h.strip().lower() for h in R[0]]
+    f = lambda rx: next((i for i, h in enumerate(H) if re.search(rx, h)), -1)
+    ri = f(r'ref|receipt|invoice|bill|فاتورة|وصل|قائمة'); ci = next((i for i, h in enumerate(H) if i != ri and re.search(r'barcode|code|sku|item|باركود|رمز|كود', h)), -1)
+    qi, ti = f(r'qty|quantity|count|كمية|الكمية|عدد'), f(r'time|date|وقت|الوقت|تاريخ|التاريخ')
+    if ci < 0: raise ValueError('ما لگيت عمود الرمز (باركود) بالسطر الأول')
+    g = lambda r, i: r[i].strip() if 0 <= i < len(r) else ''
+    return [{'code': g(r, ci), 'qty': g(r, qi) or 1, 't': g(r, ti) or None, 'ref': g(r, ri)} for r in R[1:] if g(r, ci)]
+def ev_out(e):
+    """حدث بشكل ثابت للبرامج الثانية."""
+    c = (S.cfg.get(e['sid']) or {}) if S else {}; med = lambda f: '/api/v1/media/' + f if f else None
+    left = max(0, (e.get('n') or 1) - (e.get('sold') or 0)) if e.get('sale') else None
+    return {'id': e['id'], 'hook': e['sid'], 'hook_name': c.get('name') or e['sid'], 'code': c.get('code') or '', 'camera': c.get('cam') or '',
+            'kind': e['kind'], 'n': e.get('n'), 'sale': e.get('sale'), 'left': left, 'why': e.get('why') or {}, 'by': e.get('by'), 'staff': e.get('staff'),
+            'after_hours': bool(e.get('shut')), 't': e['t'], 'time': local_iso(e['t']), 'due': e.get('due'), 'alert_time': local_iso(e.get('alert_t')),
+            'img': med(e.get('img')), 'img_after': med(e.get('img_a')), 'clip': med(e.get('clip')), 'clip_ready': bool(e.get('clip_done'))}
+def hook_out(x):
+    return {k: x.get(k) for k in ('id', 'name', 'code', 'cam', 'online', 'calibrated', 'now', 'taken', 'back', 'out', 'fill', 'wait', 'alerts', 'staff', 'board', 'hook')} | {'sensor_ok': x.get('sensor')}
+def find_key(k):
+    if not k: return None
+    h = hsh(k)
+    return next((x for x in CFG.get('api_keys') or [] if hmac.compare_digest(x.get('h', ''), h)), False)
+def api_keys(j):
+    """من الهاتف: مفتاح جديد (يبين مرة وحدة) أو حذف."""
+    with LOCK:
+        ks = CFG.setdefault('api_keys', [])
+        if j.get('delete'): CFG['api_keys'] = [k for k in ks if k['id'] != str(j['delete'])]; save_cfg(); return {}
+        if len(ks) >= 20: raise ValueError('20 مفتاح هو الحد: احذف واحد قديم')
+        key = 'qk_' + secrets.token_urlsafe(32); kid = 'k%d' % (max([int(k['id'][1:]) for k in ks] or [0]) + 1)
+        ks.append({'id': kid, 'name': str(j.get('name') or 'مفتاح').strip()[:40], 'h': hsh(key), 't': time.time(), 'last': None}); save_cfg()
+    log('🔌 مفتاح ربط جديد: %s' % kid)
+    return {'id': kid, 'key': key}
+
+# الأحداث للعناوين (webhook): بالخلفية، كل فشل يتعاد (10 ث، 30 ث، دقيقة… لحد ساعة تقريباً)
+WHQ = queue.Queue(maxsize=5000); WH_STAT = {}; WH_SEQ = [0]
+WH_BACKOFF = (10, 30, 60, 120, 300, 600, 900, 1200)
+def wh_emit(typ, e):
+    if not CFG.get('webhooks'): return
+    WH_SEQ[0] += 1
+    body = json.dumps({'type': typ, 'seq': WH_SEQ[0], 'site': CFG.get('site') or '', 'at': time.time(), 'event': ev_out(e) if e else None}, ensure_ascii=False).encode('utf-8')
+    for w in CFG.get('webhooks') or []:
+        try: WHQ.put_nowait((0, 0, w['id'], typ, body))
+        except queue.Full: WH_STAT.setdefault(w['id'], {})['err'] = 'الطابور مليان: أحداث ضاعت'
+def wh_post(w, typ, body):
+    sig = 'sha256=' + hmac.new(w['secret'].encode(), body, hashlib.sha256).hexdigest()
+    rq = urllib.request.Request(w['url'], data=body, headers={'Content-Type': 'application/json; charset=utf-8', 'User-Agent': 'Qistas/%d' % API_VER,
+                                                            'X-Qistas-Event': typ, 'X-Qistas-Signature': sig})
+    with urllib.request.urlopen(rq, timeout=8) as r: return 200 <= r.status < 300
+def wh_loop():
+    later = []
+    while True:
+        try: item = WHQ.get(timeout=1)
+        except queue.Empty: item = None
+        now = time.time(); due = [x for x in later if x[0] <= now]; later = [x for x in later if x[0] > now]
+        for t0, tries, wid, typ, body in ([item] if item else []) + due:
+            w = next((x for x in CFG.get('webhooks') or [] if x['id'] == wid), None)
+            if not w: continue
+            try: ok, err = wh_post(w, typ, body), ''
+            except Exception as x: ok, err = False, str(x)[:120]
+            st = WH_STAT.setdefault(wid, {})
+            if ok: st.update(ok=now, err='')
+            else:
+                st.update(err=err or 'الجواب مو 2xx', err_t=now)
+                if tries < len(WH_BACKOFF): later.append((now + WH_BACKOFF[tries], tries + 1, wid, typ, body))
+        later = later[-20000:]
+def webhooks(j):
+    """من الهاتف: عنوان جديد (السر يبين مرة وحدة)، حذف، أو تجربة."""
+    with LOCK:
+        ws = CFG.setdefault('webhooks', [])
+        if j.get('delete'): CFG['webhooks'] = [w for w in ws if w['id'] != str(j['delete'])]; WH_STAT.pop(str(j['delete']), None); save_cfg(); return {}
+        if j.get('test'):
+            w = next((w for w in ws if w['id'] == str(j['test'])), None)
+            if not w: raise ValueError('العنوان مو موجود')
+        else:
+            url = str(j.get('url') or '').strip()
+            if not re.fullmatch(r'https?://[^\s/]+(/\S*)?', url) or len(url) > 300: raise ValueError('اكتب عنوان يبدي بـ http:// أو https://')
+            if len(ws) >= 5: raise ValueError('5 عناوين هو الحد')
+            w = {'id': 'w%d' % (max([int(x['id'][1:]) for x in ws] or [0]) + 1), 'url': url, 'secret': 'qs_' + secrets.token_urlsafe(24)}; ws.append(w); save_cfg()
+    body = json.dumps({'type': 'ping', 'seq': 0, 'site': CFG.get('site') or '', 'at': time.time(), 'event': None}, ensure_ascii=False).encode('utf-8')
+    try: ok = wh_post(w, 'ping', body); err = '' if ok else 'الجواب مو 2xx'
+    except Exception as x: ok, err = False, str(x)[:120]
+    WH_STAT.setdefault(w['id'], {}).update(ok=time.time(), err='') if ok else WH_STAT.setdefault(w['id'], {}).update(err=err, err_t=time.time())
+    if j.get('test'):
+        if not ok: raise ValueError('ما وصل: ' + err)
+        return {'ok': True}
+    return {'id': w['id'], 'secret': w['secret'], 'reached': ok, 'err': err}
+
+API_HELP = {'name': 'Qistas API', 'version': API_VER, 'auth': 'Authorization: Bearer <مفتاح من الهاتف: الإعدادات ← الربط>', 'docs': 'API.md',
+            'endpoints': ['GET /api/v1/ping', 'GET /api/v1/hooks', 'GET /api/v1/hooks/{id}', 'POST /api/v1/hooks/{id} {name, code, cam}',
+                          'POST /api/v1/hooks/{id}/staff {why: move|service|off, min}', 'GET /api/v1/events?since=&limit=&hook=&pending=1', 'GET /api/v1/events/{id}',
+                          'POST /api/v1/events/{id}/reason {why: sold|move|service|back, qty}', 'POST /api/v1/sales {items:[{code, qty, t, ref}]} أو CSV',
+                          'GET /api/v1/cameras', 'POST /api/v1/cameras {id?, name, host, user, password, channel, rtsp_port, rtsp, delete}',
+                          'GET /api/v1/cameras/{id}/snapshot.jpg', 'GET /api/v1/media/{file}']}
 
 class H(http.server.BaseHTTPRequestHandler):
     server_version = 'Qistas'
@@ -160,10 +276,12 @@ class H(http.server.BaseHTTPRequestHandler):
         o = self.headers.get('Origin')
         if not o: return (self.headers.get('Sec-Fetch-Site') or 'same-origin') in ('same-origin', 'none')
         return urllib.parse.urlsplit(o).netloc == (self.headers.get('Host') or '')
-    def body(self, limit=64 * 1024):
+    def raw(self, limit):
         n = self.headers.get('Content-Length') or '0'
         if not n.isdecimal() or int(n) > limit: raise ValueError('الطلب كبير')
-        j = json.loads(self.rfile.read(int(n)).decode('utf-8') or '{}')
+        return self.rfile.read(int(n))
+    def body(self, limit=64 * 1024, data=None):
+        j = json.loads((self.raw(limit) if data is None else data).decode('utf-8-sig') or '{}')
         if not isinstance(j, dict): raise ValueError('طلب غلط')
         return j
     def file(self, fp, ct):
@@ -175,6 +293,81 @@ class H(http.server.BaseHTTPRequestHandler):
             with open(fp, 'rb') as f: f.seek(a); data = f.read(b - a + 1)
             return self.send(206, data, ct, [('Accept-Ranges', 'bytes'), ('Content-Range', 'bytes %d-%d/%d' % (a, b, size))])
         self.send(200, open(fp, 'rb').read(), ct, [('Accept-Ranges', 'bytes')])
+    # ---------- /api/v1: للبرامج الثانية، بالمفتاح ----------
+    def api(self, m, p, qs):
+        ip = self.client_address[0]; f = FAILS.get(ip, [0, 0])
+        if f[0] >= 5 and time.time() - f[1] < 300: return self.send(429, {'error': 'مفتاح غلط 5 مرات، انتظر 5 دقايق'})
+        a = self.headers.get('Authorization') or ''
+        k = find_key(a[7:].strip() if a[:7].lower() == 'bearer ' else (self.headers.get('X-Api-Key') or '').strip())
+        if not k:
+            if k is False: FAILS[ip] = [f[0] + 1 if time.time() - f[1] < 300 else 1, time.time()]
+            return self.send(401, {'error': 'المفتاح غلط أو ناقص (Authorization: Bearer qk_…)'}, extra=[('WWW-Authenticate', 'Bearer')])
+        FAILS.pop(ip, None)
+        if not k.get('last') or time.time() - k['last'] > 60:
+            with LOCK: k['last'] = time.time(); save_cfg()
+        parts = [urllib.parse.unquote(x) for x in p[len('/api/v1'):].strip('/').split('/') if x]
+        try:
+            if m == 'GET': return self.api_get(parts, qs)
+            ct = (self.headers.get('Content-Type') or '').lower()
+            data = self.raw(8 * 1024 * 1024 if parts == ['sales'] else 64 * 1024)
+            if parts == ['sales'] and ('csv' in ct or 'text/plain' in ct):
+                j = {'items': parse_csv(data.decode('utf-8-sig', 'replace'))}
+            else: j = self.body(data=data)
+            return self.api_post(parts, j)
+        except (ValueError, TypeError, KeyError) as e: return self.send(400, {'error': str(e)})
+    def api_get(self, parts, qs):
+        q = lambda k, d=None: (qs.get(k) or [d])[0]
+        if not parts: return self.send(200, API_HELP)
+        if parts == ['ping']: return self.send(200, {'ok': True, 'name': 'Qistas', 'version': API_VER, 'site': CFG.get('site') or '', 'time': time.time(),
+                                                     'local_time': local_iso(time.time()), 'shop_open': shop_open(), 'sale_wait_s': S.SALE_WAIT})
+        if parts[0] == 'hooks' and len(parts) <= 2:
+            H_ = [hook_out(x) for x in S.state()['scales']]
+            if len(parts) == 1: return self.send(200, {'hooks': H_})
+            h = next((x for x in H_ if x['id'] == parts[1]), None)
+            return self.send(200, h) if h else self.send(404, {'error': 'العلّاگة مو موجودة'})
+        if parts[0] == 'events' and len(parts) <= 2:
+            with S.lock:
+                if len(parts) == 2:
+                    e = S.find(parts[1])
+                    return self.send(200, ev_out(e)) if e else self.send(404, {'error': 'الحدث مو موجود'})
+                since = float(q('since') or 0); lim = max(1, min(1000, int(q('limit') or 200))); hk = q('hook'); pend = q('pending') in ('1', 'true')
+                E = [e for e in S.ev if e['t'] > since and e['kind'] != 'touch' and (not hk or e['sid'] == hk) and (not pend or e.get('sale') in ('wait', 'alert'))]
+                out = [ev_out(e) for e in E[:lim]] if since else [ev_out(e) for e in E[-lim:]]
+            return self.send(200, {'events': out, 'next_since': out[-1]['t'] if out else since})
+        if parts == ['cameras']: return self.send(200, {'cameras': pub_cfg()['cameras']})
+        if len(parts) == 3 and parts[0] == 'cameras' and parts[2] == 'snapshot.jpg':
+            if not cam_of(parts[1]): return self.send(404, {'error': 'الكاميرا مو موجودة'})
+            jpg = snapshot(parts[1])
+            return self.send(200, jpg, 'image/jpeg') if jpg else self.send(503, {'error': 'ماكو صورة من الكاميرا هسة'})
+        if len(parts) == 2 and parts[0] == 'media':
+            f = parts[1]
+            if re.fullmatch(r'e\d+(_a)?\.jpg', f): fp = S.p('img', f); ct = 'image/jpeg'
+            elif re.fullmatch(r'e\d+\.mp4', f): fp = S.p('clip', f); ct = 'video/mp4'
+            else: return self.send(404, {'error': 'مو موجود'})
+            return self.file(fp, ct) if os.path.exists(fp) else self.send(404, {'error': 'مو موجود'})
+        return self.send(404, {'error': 'مو موجود', 'help': '/api/v1'})
+    def api_post(self, parts, j):
+        if parts == ['sales']:
+            items = j.get('items') if 'items' in j else [j] if 'code' in j else None
+            if items is None: raise ValueError('ابعث {"items":[{"code":"…","qty":1}]} أو CSV')
+            for it in items if isinstance(items, list) else []:
+                if isinstance(it, dict) and 't' in it: it['t'] = parse_t(it['t'])
+            R = S.sales_detail(items)
+            return self.send(200, {'ok': True, 'lines': len(R), 'covered': sum(r['covered'] for r in R), 'dup': sum(1 for r in R if r.get('dup')),
+                                   'unknown_codes': sorted({r['code'] for r in R if r.get('unknown_code')})[:100], 'results': R})
+        if len(parts) == 3 and parts[0] == 'events' and parts[2] == 'reason':
+            S.sold({'eid': parts[1], 'why': j.get('why') or 'sold', 'qty': j.get('qty')})
+            with S.lock: return self.send(200, ev_out(S.find(parts[1])))
+        if parts[0] == 'hooks' and len(parts) == 2:
+            if parts[1] not in S.cfg: return self.send(404, {'error': 'العلّاگة مو موجودة'})
+            if 'cam' in j and j['cam'] and not cam_of(str(j['cam'])): raise ValueError('الكاميرا مو موجودة')
+            S.set({'id': parts[1]} | {k: j[k] for k in ('name', 'code', 'cam') if k in j})
+            return self.send(200, next(hook_out(x) for x in S.state()['scales'] if x['id'] == parts[1]))
+        if parts[0] == 'hooks' and len(parts) == 3 and parts[2] == 'staff':
+            return self.send(200, {'ok': True, 'minutes': S.staff_mode({'id': parts[1], 'why': j.get('why'), 'min': j.get('min')})})
+        if parts == ['cameras']:
+            r = camera(j); return self.send(200, {'ok': True, 'id': r.get('id'), 'cameras': r['cameras']})
+        return self.send(404, {'error': 'مو موجود', 'help': '/api/v1'})
     def do_HEAD(self): self.do_GET()
     def do_GET(self):
         u = urllib.parse.urlsplit(self.path); p, qs = u.path, urllib.parse.parse_qs(u.query)
@@ -185,6 +378,12 @@ class H(http.server.BaseHTTPRequestHandler):
             data = asset(ASSETS[p][0])
             return self.send(200, data, ASSETS[p][1]) if data else self.send(404, {'error': 'مو موجود'})
         if not p.startswith('/api/'): return self.send(404, {'error': 'مو موجود'})
+        if p == '/api/v1/docs':   # الشرح عام (ماكو بيه أسرار) حتى مبرمج الكاشير يقراه
+            for d in (HERE, BUNDLE):
+                fp = os.path.join(d, 'API.md')
+                if os.path.exists(fp): return self.send(200, open(fp, 'rb').read(), 'text/plain; charset=utf-8')
+            return self.send(404, {'error': 'API.md ناقص'})
+        if p == '/api/v1' or p.startswith('/api/v1/'): return self.api('GET', p, qs)
         if not self.authed(): return self.send(401, {'error': 'سجّل دخول'})
         if p == '/api/state':
             st = S.state(); names = {x['id']: x['name'] for x in st['scales']}
@@ -205,6 +404,7 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         p = urllib.parse.urlsplit(self.path).path
         if not self.same_origin(): return self.send(403, {'error': 'مرفوض'})
+        if p == '/api/v1' or p.startswith('/api/v1/'): return self.api('POST', p, {})
         try: j = self.body(4 * 1024 * 1024 if p == '/api/sales' else 64 * 1024)
         except Exception as e: return self.send(400, {'error': str(e)})
         if p == '/api/login':
@@ -224,6 +424,8 @@ class H(http.server.BaseHTTPRequestHandler):
             elif p == '/api/staff': r = S.staff_mode(j)
             elif p == '/api/sales': r = S.sales(j)
             elif p == '/api/settings': r = settings(j)
+            elif p == '/api/keys': r = api_keys(j)
+            elif p == '/api/webhooks': r = webhooks(j)
             elif p == '/api/camera': r = camera(j)
             elif p == '/api/demo': r = demo_on() if j.get('on') else demo_off()
             elif p == '/api/demo_take':
@@ -326,6 +528,7 @@ def main():
     scale_core.Scales.CLIP_PRE, scale_core.Scales.CLIP_POST = 5, 10
     rec = scale_core.Rec(DATA, FFMPEG, lambda cid: cam_src(cid, 1), log)
     S = scale_core.Scales(DATA, snap=lambda cid: snapshot(cid, fresh=True), log=log, hosts=lambda: (CFG.get('scales') or []) + ([DEMO['b'].addr] if DEMO['b'] else []), rec=rec, alert=scale_alert, is_open=shop_open)
+    S.emit = wh_emit; threading.Thread(target=wh_loop, daemon=True).start()
     if CFG.get('demo'): demo_on()
     port = int(os.environ.get('QISTAS_PORT') or CFG.get('port') or 8780)
     try: srv = Srv(('0.0.0.0', port), H)
