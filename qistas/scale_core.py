@@ -637,6 +637,31 @@ class Scales:
                         'ev': [[e['t'], e['n']] for e in E if e['kind'] in ('taken', 'returned') and e['n']]})
         return out
 
+    # ---------- 📊 التقرير (طلب المستخدم 2026-12-11): كم علبة طلعت بالفترة وشصار بيها، لكل علّاگة ----------
+    def report(self, t0, t1):
+        with self.lock:
+            E = [dict(e) for e in self.ev if t0 <= e['t'] < t1]
+            names = {sid: (c.get('name') or sid, c.get('code') or '') for sid, c in self.cfg.items()}
+        K = ('taken', 'sold', 'back', 'move', 'service', 'missing', 'waiting', 'refill', 'unsure', 'viol', 'night')
+        tot = dict.fromkeys(K, 0); H = {}
+        for e in E:
+            a = dict.fromkeys(K, 0)
+            if e['kind'] == 'taken' and (e.get('n') or 0) > 0 and not e.get('calib'):
+                w = e.get('why') or {}; left = max(0, e['n'] - (e.get('sold') or 0))
+                a.update(taken=e['n'], sold=w.get('sold', 0), back=w.get('back', 0), move=w.get('move', 0), service=w.get('service', 0))
+                if e.get('sale') == 'alert': a['missing'] = left
+                elif e.get('sale') == 'wait': a['waiting'] = left
+                if e.get('shut'): a['night'] = e['n']
+            elif e['kind'] == 'unsure' and e.get('sale') == 'alert': a['unsure'] = 1   # نقص وزن ما معروف عدده، وما إله سبب
+            elif e['kind'] == 'restock': a['refill'] = -(e.get('n') or 0)
+            if e.get('viol'): a['viol'] = 1
+            if not any(a.values()): continue
+            h = H.setdefault(e['sid'], dict.fromkeys(K, 0))
+            for k in K: h[k] += a[k]; tot[k] += a[k]
+        hooks = [{'id': sid, 'name': names.get(sid, (sid, ''))[0], 'code': names.get(sid, (sid, ''))[1]} | h for sid, h in H.items()]
+        hooks.sort(key=lambda x: (-x['missing'], -x['unsure'], -x['taken']))
+        return {'t0': t0, 't1': t1, 'total': tot, 'hooks': hooks}
+
     # ---------- للصفحة ----------
     def state(self, day=None):
         day = day or DAY(time.time()); out = []

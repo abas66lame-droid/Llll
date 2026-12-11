@@ -4,7 +4,7 @@ const T=()=>Date.now()/1000,UNIT=1;
 const M={chk:null,prods:[{code:'8806094',name:'شاحن سامسونگ 25 واط',g:118},{code:'6941001',name:'كيبل تايب سي 1 متر',g:46},{code:'6941002',name:'سماعة بلوتوث',g:182},{code:'6941003',name:'باور بانك 10000',g:265}],packs:20,hand:0,ev:[],logged:false,imgs:{},n:0,wait:60,
  sc:{id:'ms-DEMO',name:'شاحن سامسونگ 25 واط',cam:'c1',code:'8806094'},
  cams:[{id:'c1',name:'عارضة الشواحن',host:'192.168.1.64',user:'admin',channel:2,has_password:true}],
- cfg:{site:'فرع التجربة',open:'09:00',close:'23:00',sale_wait_min:1,tg:false,tg_chat:'',scales:[],api_keys:[],webhooks:[]},live:[]};
+ cfg:{site:'فرع التجربة',open:'09:00',close:'23:00',sale_wait_min:1,tg:false,tg_chat:'',scales:[],api_keys:[],webhooks:[],ntfy_topic:'',daily_report:true,sales_dir:'',inbox:{}},live:[]};
 function scene(n,hand,t){   // صورة كاميرا مرسومة: لوح ثقوب، علّاگة، علب، وإيد إذا موجودة
  const box=(i)=>{const x=150+i*14,y=118-i*7;return `<g transform="translate(${x},${y})"><rect width="120" height="92" rx="5" fill="#f4f6fb" stroke="#9aa6bd"/><rect width="120" height="26" rx="5" fill="#1f5fd1"/><text x="60" y="18" font-size="13" fill="#fff" text-anchor="middle" font-family="sans-serif">25W</text><rect x="38" y="40" width="44" height="34" rx="4" fill="#d9dfeb"/></g>`};
  let b='';for(let i=Math.min(n,8)-1;i>=0;i--)b+=box(i);
@@ -51,18 +51,28 @@ const API={
  '/api/camera':j=>{if(j.delete){M.cams=M.cams.filter(c=>c.id!=j.id);return R({ok:true})}if(!j.host&&!j.rtsp)return err('اكتب عنوان جهاز التسجيل (IP) أو رابط RTSP');
   M.cams.push({id:'c'+(M.cams.length+1),name:j.name||'كاميرا',host:j.host,user:j.user,channel:j.channel||1,has_password:!!j.password});return R({ok:true})},
  '/api/settings':j=>{for(const k of['site','open','close','tg_chat'])if(k in j)M.cfg[k]=j[k];if(j.sale_wait_min){const v=+j.sale_wait_min;if(!(v>=1&&v<=720))return err('من 1 لـ 720 دقيقة');M.cfg.sale_wait_min=v;M.wait=v*60}
-  if(j.tg_token)M.cfg.tg=true;if(Array.isArray(j.scales))M.cfg.scales=j.scales;return R({ok:true})},
+  if(j.tg_token)M.cfg.tg=true;if(Array.isArray(j.scales))M.cfg.scales=j.scales;if('ntfy_topic'in j)M.cfg.ntfy_topic=j.ntfy_topic;if('daily_report'in j)M.cfg.daily_report=!!j.daily_report;
+  if('sales_dir'in j){if(j.sales_dir)return err('بالتجربة ماكو حاسبة محل. بالبرنامج الحقيقي قسطاس يراقب هالمجلد');M.cfg.sales_dir=''}return R({ok:true})},
  '/api/keys':j=>{const K=M.cfg.api_keys;if(j.delete){M.cfg.api_keys=K.filter(k=>k.id!=j.delete);return R({ok:true,r:{}})}
   const id='k'+(K.length+1),key='qk_'+Array.from(crypto.getRandomValues(new Uint8Array(24)),b=>b.toString(16).padStart(2,'0')).join('');K.push({id,name:j.name||'مفتاح',t:T(),last:null});return R({ok:true,r:{id,key}})},
  '/api/webhooks':j=>{const W=M.cfg.webhooks;if(j.delete){M.cfg.webhooks=W.filter(w=>w.id!=j.delete);return R({ok:true,r:{}})}
   if(j.test)return err('بالتجربة ما نبعث لعناوين. بالبرنامج الحقيقي يوصل هسه');if(!/^https?:\/\/\S+$/.test(j.url||''))return err('اكتب عنوان يبدي بـ http:// أو https://');
   const id='w'+(W.length+1);W.push({id,url:j.url,err:'بالتجربة ما نبعث'});return R({ok:true,r:{id,secret:'qs_تجربة_'+id,reached:false,err:'بالتجربة ما نبعث'}})},
  '/api/test_tg':()=>err('بالتجربة ما نرسل تلگرام. بالبرنامج الحقيقي توصلك رسالة هسة'),
+ '/api/test_ntfy':()=>err('بالتجربة ما نبعث إشعار. بالبرنامج الحقيقي يوصل لتطبيق ntfy هسة'),
+ '/api/ntfy_new':()=>{M.cfg.ntfy_topic='qistas-'+Array.from(crypto.getRandomValues(new Uint8Array(8)),b=>b.toString(16).padStart(2,'0')).join('');return R({ok:true,r:M.cfg.ntfy_topic})},
+ '/api/report_send':()=>err('بالتجربة ما نبعث. بالبرنامج الحقيقي يوصلك الملخص هسة'),
+ '/api/inbox_scan':()=>R({ok:true,r:{}}),
+ '/api/report':(j,u)=>{tick();const d=(String(u).match(/day=(\d{4}-\d\d-\d\d)/)||[])[1],K=['taken','sold','back','move','service','missing','waiting','refill','unsure','viol','night'],tot={};K.forEach(k=>tot[k]=0);
+  const ymd=t=>{const x=new Date(t*1000);return x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0')};
+  for(const e of M.ev){if(d&&ymd(e.t)!=d)continue;if(e.kind=='taken'&&e.n>0){const w=e.why||{},left=Math.max(0,e.n-(e.sold||0));tot.taken+=e.n;tot.sold+=w.sold||0;tot.back+=w.back||0;tot.move+=w.move||0;tot.service+=w.service||0;if(e.sale=='alert')tot.missing+=left;if(e.sale=='wait')tot.waiting+=left}
+   else if(e.kind=='restock')tot.refill+=-(e.n||0);if(e.viol)tot.viol++}
+  const any=K.some(k=>tot[k]);return R({day:d,site:M.cfg.site,total:tot,hooks:any?[Object.assign({id:M.sc.id,name:M.sc.name,code:M.sc.code},tot)]:[]})},
 };
 const realFetch=window.fetch.bind(window);
 window.fetch=async(u,o)=>{const p=String(u).split('?')[0];if(!p.startsWith('/api/'))return realFetch(u,o);await new Promise(r=>setTimeout(r,120));
  if(p=='/api/state')return M.logged?R(state()):R({error:'سجّل دخول'},401);
  if(!M.logged&&p!='/api/login')return R({error:'سجّل دخول'},401);
- const f=API[p];if(!f)return R({error:'مو موجود'},404);let j={};try{j=JSON.parse(o&&o.body||'{}')}catch(e){}return f(j)};
+ const f=API[p];if(!f)return R({error:'مو موجود'},404);let j={};try{j=JSON.parse(o&&o.body||'{}')}catch(e){}return f(j,u)};
 window.MZ_URLS={img:f=>M.imgs[f]||'',clip:()=>'',snap:()=>scene(M.packs,T()<M.hand,T())};
 })();

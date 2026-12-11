@@ -9,7 +9,8 @@
 #   • يقدّم صفحة للهاتف على نفس الواي فاي: http://<عنوان الحاسبة>:8780 ، والدخول برمز من 6 أرقام يطلع بشاشة البرنامج
 #
 # التشغيل: python qistas.py   (أو Qistas.exe). الإعدادات والبيانات يمّ البرنامج: qistas.json و qistas_data/ (لا ترفعهن، بيهن كلمات سر).
-import csv, hashlib, hmac, http.server, io, json, queue, os, re, secrets, shutil, socket, socketserver, subprocess, sys, threading, time, urllib.parse, urllib.request
+import base64, csv, hashlib, hmac, http.server, io, json, queue, os, re, secrets, shutil, socket, socketserver, subprocess, sys, threading, time, urllib.parse, urllib.request, zipfile
+import xml.etree.ElementTree as ET
 import scale_core, demo
 
 FROZEN = getattr(sys, 'frozen', False)
@@ -23,7 +24,8 @@ NOWIN = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 LOCK = threading.RLock()
 
 DEF = {'port': 8780, 'site': 'المحل', 'open': '09:00', 'close': '23:00', 'sale_wait_min': 30, 'tg_token': '', 'tg_chat': '',
-       'cameras': [], 'scales': [], 'pin': '', 'sessions': [], 'api_keys': [], 'webhooks': []}
+       'cameras': [], 'scales': [], 'pin': '', 'sessions': [], 'api_keys': [], 'webhooks': [],
+       'ntfy_url': 'https://ntfy.sh', 'ntfy_topic': '', 'daily_report': True, 'sales_dir': ''}
 
 def log(m):
     line = time.strftime('%Y-%m-%d %H:%M:%S ') + str(m)
@@ -89,13 +91,37 @@ def tg_send(method, fields, files=(), token=None, chat=None):
     try:
         with urllib.request.urlopen(rq, timeout=60) as r: return bool(json.loads(r.read().decode('utf-8', 'replace')).get('ok'))
     except Exception: return False
-def notify(text, clip=None, photos=()):
-    """كل إشعار يمر من هنا (تلگرام هسة، إشعار الهاتف بالمستقبل). يرجّع True إذا وصل."""
+def has_tg(): return bool(CFG.get('tg_token') and CFG.get('tg_chat'))
+def has_notify(): return has_tg() or bool(CFG.get('ntfy_topic'))
+def tg_notify(text, clip=None, photos=()):
     if clip and os.path.exists(clip) and os.path.getsize(clip) < 48 * 1024 * 1024:
         if tg_send('sendVideo', {'caption': text, 'supports_streaming': 'true'}, [('video', 'qistas.mp4', open(clip, 'rb').read(), 'video/mp4')]): return True
     for f in photos:
         if f and os.path.exists(f) and tg_send('sendPhoto', {'caption': text}, [('photo', 'qistas.jpg', open(f, 'rb').read(), 'image/jpeg')]): return True
     return tg_send('sendMessage', {'text': text})
+# 📱 إشعار الهاتف (طلب المستخدم 2026-12-11): صفحة قسطاس على http داخل المحل، والمتصفح ما يسمح بإشعارات «ويب» إلا على https،
+# فالإشعار يروح لتطبيق ntfy المجاني على الهاتف: اسم قناة سرّي (ntfy_topic) ينحط بالتطبيق، وقسطاس يبعثله كل تنبيه ويّا الصورة.
+def ntfy_send(text, photo=None, title='قسطاس', prio=4):
+    topic = (CFG.get('ntfy_topic') or '').strip()
+    if not topic: return False
+    base = (CFG.get('ntfy_url') or DEF['ntfy_url']).rstrip('/'); click = 'http://%s:%d/' % (lan_ip(), int(CFG.get('port') or 8780))
+    q = lambda v: '=?UTF-8?B?%s?=' % base64.b64encode(v.encode('utf-8')).decode()   # رؤوس HTTP ما تقبل عربي: RFC 2047
+    try:
+        if photo and os.path.exists(photo) and os.path.getsize(photo) < 2 * 1024 * 1024:
+            rq = urllib.request.Request('%s/%s' % (base, topic), data=open(photo, 'rb').read(), method='PUT',
+                                        headers={'X-Title': q(title), 'X-Message': q(text[:1500]), 'X-Priority': str(prio), 'X-Filename': 'qistas.jpg', 'X-Click': click})
+            try:
+                with urllib.request.urlopen(rq, timeout=30) as r:
+                    if r.status < 300: return True
+            except Exception: pass   # الصورة ما مشت (حجم أو سيرفر بلا مرفقات): نبعث النص وحده
+        body = json.dumps({'topic': topic, 'title': title, 'message': text[:3500], 'priority': prio, 'click': click}, ensure_ascii=False).encode('utf-8')
+        with urllib.request.urlopen(urllib.request.Request(base, data=body, headers={'Content-Type': 'application/json'}), timeout=30) as r: return r.status < 300
+    except Exception: return False
+def notify(text, clip=None, photos=()):
+    """كل إشعار يمر من هنا: تلگرام و/أو تطبيق الهاتف (ntfy). يرجّع True إذا وصل لواحد منهم على الأقل."""
+    a = tg_notify(text, clip, photos) if has_tg() else False
+    b = ntfy_send(text, next((f for f in photos if f and os.path.exists(f)), None)) if CFG.get('ntfy_topic') else False
+    return a or b
 def shop_open():
     m = lambda x: (lambda h: int(h[0]) * 60 + int(h[1]))((str(x or '0:0') + ':0').split(':')[:2])
     try: o, c = m(CFG.get('open')), m(CFG.get('close'))
@@ -104,7 +130,7 @@ def shop_open():
     lt = time.localtime(); cur = lt.tm_hour * 60 + lt.tm_min
     return (o <= cur < c) if o < c else (cur >= o or cur < c)
 def scale_alert(e, c, clip, img, img_a):
-    if not (CFG.get('tg_token') and CFG.get('tg_chat')): return None   # التنبيه يبين بالهاتف بس
+    if not has_notify(): return None   # ماكو تلگرام ولا تطبيق هاتف: التنبيه يبين بالصفحة بس
     cam = cam_of(c.get('cam') or '') or {}; n = (e.get('n') or 1) - (e.get('sold') or 0)
     what = 'نقص وزن %d غرام' % e['g'] if e.get('kind') == 'unsure' and e.get('g') else 'نقص وزن (ما متأكد كم علبة)' if e.get('kind') == 'unsure' else 'طلعت %d علبة' % n
     t = ('🌙 بعد الدوام: ' if e.get('shut') else '⚖️ ') + '%s من «%s»%s الساعة %s' % (what, c.get('name') or e['sid'], (' (كاميرا %s)' % cam.get('name')) if cam else '', time.strftime('%H:%M', time.localtime(e['t'])))
@@ -137,7 +163,9 @@ def asset(name):
 
 def pub_cfg():
     return {'site': CFG.get('site'), 'open': CFG.get('open'), 'close': CFG.get('close'), 'sale_wait_min': CFG.get('sale_wait_min'),
-            'tg': bool(CFG.get('tg_token') and CFG.get('tg_chat')), 'tg_chat': CFG.get('tg_chat') or '', 'scales': CFG.get('scales') or [],
+            'tg': has_tg(), 'tg_chat': CFG.get('tg_chat') or '', 'scales': CFG.get('scales') or [],
+            'ntfy_topic': CFG.get('ntfy_topic') or '', 'ntfy_url': CFG.get('ntfy_url') or DEF['ntfy_url'], 'daily_report': CFG.get('daily_report', True) is not False,
+            'sales_dir': CFG.get('sales_dir') or '', 'inbox': dict(INBOX),
             'cameras': [{k: v for k, v in c.items() if k != 'password'} | {'has_password': bool(c.get('password'))} for c in CFG.get('cameras', [])],
             'api_keys': [{'id': k['id'], 'name': k.get('name') or '', 't': k.get('t'), 'last': k.get('last')} for k in CFG.get('api_keys') or []],
             'webhooks': [{'id': w['id'], 'url': w['url']} | WH_STAT.get(w['id'], {}) for w in CFG.get('webhooks') or []]}
@@ -151,7 +179,9 @@ def parse_t(v):
     """وقت البيع: ثواني أو ملي ثانية من 1970، أو نص مثل 2026-12-10 14:03:22 (بتوقيت الحاسبة)."""
     if v in (None, ''): return None
     if isinstance(v, (int, float)) or re.fullmatch(r'\d+(\.\d+)?', str(v).strip()):
-        x = float(v); return x / 1000 if x > 1e11 else x
+        x = float(v)
+        if 20000 < x < 80000: return time.mktime(time.gmtime(round((x - 25569) * 86400)))   # تاريخ إكسل (أيام من 1900) بتوقيت الحاسبة
+        return x / 1000 if x > 1e11 else x
     t = str(v).strip().replace('T', ' ').rstrip('Z')[:19]
     for f in ('%Y-%m-%d %H:%M:%S', '%Y-%m-%d %H:%M', '%Y/%m/%d %H:%M:%S', '%Y/%m/%d %H:%M', '%d/%m/%Y %H:%M:%S', '%d/%m/%Y %H:%M', '%d-%m-%Y %H:%M:%S', '%d-%m-%Y %H:%M'):
         try: return time.mktime(time.strptime(t, f))
@@ -161,14 +191,16 @@ def parse_csv(txt):
     """CSV من برنامج الكاشير: السطر الأول أسماء الأعمدة (باركود، عدد، وقت، رقم الفاتورة)."""
     txt = txt.lstrip('﻿'); first = (txt.splitlines() or [''])[0]
     sep = ';' if ';' in first else '\t' if '\t' in first else ','
-    R = list(csv.reader(io.StringIO(txt), delimiter=sep))
+    return parse_rows(list(csv.reader(io.StringIO(txt), delimiter=sep)))
+def parse_rows(R):
+    R = [r for r in R if r and any(str(x).strip() for x in r)]
     if len(R) < 2: return []
-    H = [h.strip().lower() for h in R[0]]
+    H = [str(h).strip().lower() for h in R[0]]
     f = lambda rx: next((i for i, h in enumerate(H) if re.search(rx, h)), -1)
     ri = f(r'ref|receipt|invoice|bill|فاتورة|وصل|قائمة'); ci = next((i for i, h in enumerate(H) if i != ri and re.search(r'barcode|code|sku|item|باركود|رمز|كود', h)), -1)
     qi, ti = f(r'qty|quantity|count|كمية|الكمية|عدد'), f(r'time|date|وقت|الوقت|تاريخ|التاريخ')
     if ci < 0: raise ValueError('ما لگيت عمود الرمز (باركود) بالسطر الأول')
-    g = lambda r, i: r[i].strip() if 0 <= i < len(r) else ''
+    g = lambda r, i: str(r[i]).strip() if 0 <= i < len(r) else ''
     return [{'code': g(r, ci), 'qty': g(r, qi) or 1, 't': g(r, ti) or None, 'ref': g(r, ri)} for r in R[1:] if g(r, ci)]
 def parse_prod_csv(txt):
     """دفتر المنتجات CSV: باركود، اسم، وزن العلبة بالغرام (الوزن اختياري: قسطاس يتعلّمه). السطر الأول أسماء أعمدة أو بيانات."""
@@ -188,6 +220,115 @@ def parse_prod_csv(txt):
         except ValueError: w = None
         if g(r, ci): out.append({'code': g(r, ci), 'name': g(r, ni), 'g': w})
     return out
+def xlsx_rows(fp):
+    """أول ورقة من ملف إكسل (.xlsx) كصفوف نص، بلا مكتبات: الملف zip بيه XML."""
+    ns = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+    with zipfile.ZipFile(fp) as z:
+        names = z.namelist(); ss = []
+        if 'xl/sharedStrings.xml' in names:
+            ss = [''.join(t.text or '' for t in si.iter(ns + 't')) for si in ET.fromstring(z.read('xl/sharedStrings.xml')).iter(ns + 'si')]
+        sheet = next((n for n in sorted(names) if re.fullmatch(r'xl/worksheets/sheet\d+\.xml', n)), None)
+        if not sheet: raise ValueError('ملف الإكسل ما بيه ورقة')
+        rows = []
+        for row in ET.fromstring(z.read(sheet)).iter(ns + 'row'):
+            r = []
+            for c in row.iter(ns + 'c'):
+                col = 0
+                for ch in re.match(r'[A-Z]*', c.get('r') or '').group(0): col = col * 26 + ord(ch) - 64
+                v = c.find(ns + 'v'); t = c.get('t')
+                val = ss[int(v.text)] if t == 's' and v is not None else ''.join(x.text or '' for x in c.iter(ns + 't')) if t == 'inlineStr' else (v.text or '') if v is not None else ''
+                if t in (None, 'n') and re.fullmatch(r'-?\d+(\.\d+)?[eE]\+?\d+|-?\d+(\.0+)?', val): val = '%d' % float(val)   # باركود محفوظ كرقم (6.22E+12)
+                while len(r) < col - 1: r.append('')
+                r.append(val)
+            rows.append(r)
+    return rows
+
+# ---------- 📂 مجلد مبيعات الكاشير (طلب المستخدم 2026-12-11 «ربط الكاشير»، وبرنامج الكاشير بعده ما معروف) ----------
+# أي برنامج كاشير يصدّر ملف مبيعات (CSV أو إكسل) لمجلد على حاسبة المحل: قسطاس يراقب المجلد ويقرا السطور الجديدة وحده.
+# نتذكر لكل ملف كم سطر انقرا (sales_inbox.json) فالملف اللي يكبر ما تنحسب سطوره القديمة مرتين؛ ورقم الفاتورة (إذا موجود) يمنع التكرار بين الملفات.
+INBOX = {'t': 0, 'file': '', 'lines': 0, 'covered': 0, 'err': '', 'total_lines': 0, 'total_covered': 0}
+INBOX_EXT = ('.csv', '.txt', '.tsv', '.xlsx')
+def inbox_scan():
+    d = (CFG.get('sales_dir') or '').strip()
+    if not d: return
+    if not os.path.isdir(d): INBOX['err'] = 'المجلد مو موجود: %s' % d; return
+    fp_st = os.path.join(DATA, 'sales_inbox.json'); st = scale_core.jread(fp_st, {}) or {}; ch = False; now = time.time(); seen = set()
+    for name in sorted(os.listdir(d))[:1000]:
+        fp = os.path.join(d, name)
+        if not name.lower().endswith(INBOX_EXT) or name.startswith(('~$', '.')) or not os.path.isfile(fp): continue
+        seen.add(name); x = os.stat(fp); old = st.get(name) or {}
+        if old.get('size') == x.st_size and old.get('mtime') == x.st_mtime: continue
+        if now - x.st_mtime < 2: continue   # الكاشير بعده يكتب بيه
+        try:
+            if x.st_size > 30 * 1024 * 1024: raise ValueError('الملف أكبر من 30 ميگا')
+            if name.lower().endswith('.xlsx'): items = parse_rows(xlsx_rows(fp))
+            else:
+                raw = open(fp, 'rb').read()
+                try: txt = raw.decode('utf-8-sig')
+                except UnicodeDecodeError: txt = raw.decode('cp1256', 'replace')   # ويندوز عربي قديم
+                items = parse_csv(txt)
+            done = old.get('rows') or 0; new = items[done if len(items) >= done else 0:]; good = []
+            for it in new:
+                try: it['t'] = parse_t(it['t']) if it.get('t') else x.st_mtime   # بلا عمود وقت: وقت البيع = وقت آخر كتابة بالملف
+                except ValueError: it['t'] = x.st_mtime
+                if now - it['t'] < 2 * 86400: good.append(it)   # مبيعات قديمة ما تغطي علب اليوم
+            cov = 0
+            for i in range(0, len(good), 5000): cov += sum(r['covered'] for r in S.sales_detail(good[i:i + 5000]))
+            st[name] = {'size': x.st_size, 'mtime': x.st_mtime, 'rows': len(items)}; ch = True
+            if new:
+                INBOX.update(t=now, file=name, lines=len(new), covered=cov, err='', total_lines=INBOX['total_lines'] + len(new), total_covered=INBOX['total_covered'] + cov)
+                log('📂 %s: %d سطر جديد، انطابقت %d علبة' % (name, len(new), cov))
+        except Exception as e:
+            st[name] = {'size': x.st_size, 'mtime': x.st_mtime, 'rows': old.get('rows') or 0}; ch = True   # ما نعيد نفس الملف كل 10 ثواني؛ ينعاد لما يتغيّر
+            INBOX.update(t=now, file=name, err='%s: %s' % (name, str(e)[:160])); log('📂 %s ما انقرا: %s' % (name, e))
+    if any(k not in seen for k in st): st = {k: v for k, v in st.items() if k in seen}; ch = True
+    if ch: scale_core.jwrite(fp_st, st)
+def inbox_loop():
+    while True:
+        time.sleep(float(os.environ.get('QISTAS_INBOX_S') or 10))
+        try: inbox_scan()
+        except Exception as e: INBOX['err'] = str(e)[:160]
+
+# ---------- 📊 التقرير اليومي ----------
+def day_range(day=None):
+    day = day or time.strftime('%Y-%m-%d')
+    if not re.fullmatch(r'\d{4}-\d\d-\d\d', str(day)): raise ValueError('اليوم لازم مثل 2026-12-11')
+    lt = time.strptime(day, '%Y-%m-%d'); t0 = time.mktime(lt)
+    return day, t0, time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday + 1, 0, 0, 0, 0, 0, -1))
+def report(day=None):
+    day, t0, t1 = day_range(day)
+    return S.report(t0, t1) | {'day': day, 'site': CFG.get('site') or ''}
+def report_text(r, title):
+    T = r['total']; L = ['📊 تقرير قسطاس — %s — %s' % (CFG.get('site') or '', title)]
+    if not T['taken'] and not T['refill'] and not T['unsure']: return L[0] + '\nماكو حركة.'
+    L.append('طلعت: %d علبة' % T['taken'])
+    parts = [('✓ انباعت', T['sold']), ('↩ رجعت', T['back']), ('🚚 نقل', T['move']), ('🔧 صيانة', T['service'])]
+    if any(n for _, n in parts): L.append(' · '.join('%s %d' % p for p in parts if p[1]))
+    L.append('🚨 ناقصة بلا سبب: %d علبة' % T['missing'] if T['missing'] else '✅ ماكو علبة ناقصة بلا سبب')
+    if T['unsure']: L.append('❓ نقص وزن ما معروف عدده: %d مرة' % T['unsure'])
+    if T['waiting']: L.append('⏳ بعدها تنتظر البيع: %d' % T['waiting'])
+    ex = [('📦 تعبئة', T['refill']), ('⚠️ مخالفات محتملة', T['viol']), ('🌙 بعد الدوام', T['night'])]
+    if any(n for _, n in ex): L.append(' · '.join('%s %d' % p for p in ex if p[1]))
+    bad = [h for h in r['hooks'] if h['missing'] or h['unsure']][:5]
+    if bad: L.append('أكثر العلّاگات نقص: ' + '، '.join('«%s» %d' % (h['name'], h['missing'] or h['unsure']) for h in bad))
+    return '\n'.join(L)
+def report_send():
+    now = time.time()
+    return notify(report_text(S.report(now - 86400, now) | {}, 'آخر 24 ساعة'))
+def report_loop():
+    """وقت ما المحل يسد: يندز ملخص آخر 24 ساعة للتلگرام وتطبيق الهاتف (مرة باليوم)."""
+    while True:
+        time.sleep(30)
+        try:
+            if CFG.get('daily_report', True) is False or not has_notify(): continue
+            m = re.fullmatch(r'(\d+):(\d+)', str(CFG.get('close') or '23:00')); lt = time.localtime()
+            if not m: continue
+            ct = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, int(m.group(1)), int(m.group(2)), 0, 0, 0, -1)); key = time.strftime('%Y-%m-%d ') + m.group(0)
+            if 0 <= time.time() - ct < 6 * 3600 and CFG.get('report_sent') != key and report_send():
+                with LOCK: CFG['report_sent'] = key; save_cfg()
+                log('📊 انبعث التقرير اليومي')
+        except Exception as e: log('التقرير اليومي: %s' % e)
+
 def ev_out(e):
     """حدث بشكل ثابت للبرامج الثانية."""
     c = (S.cfg.get(e['sid']) or {}) if S else {}; med = lambda f: '/api/v1/media/' + f if f else None
@@ -201,7 +342,7 @@ def hook_out(x):
     return {k: x.get(k) for k in ('id', 'name', 'code', 'cam', 'online', 'calibrated', 'now', 'taken', 'back', 'out', 'fill', 'wait', 'alerts', 'staff', 'board', 'hook')} | {
         'sensor_ok': x.get('sensor'), 'product': x.get('prod') or None, 'box_grams': x.get('box_g'), 'load_grams': x.get('load_g'), 'grams_calibrated': x.get('gpr'), 'product_check': bool(x.get('chk'))}
 def flag_notify(e):
-    if not (CFG.get('tg_token') and CFG.get('tg_chat')): return
+    if not has_notify(): return
     c = (S.cfg.get(e['sid']) or {}); img = S.p('img', e['img_a']) if e.get('img_a') else S.p('img', e['img']) if e.get('img') else None
     notify('⚠️ مخالفة محتملة: %s — «%s» الساعة %s. شوف المقطع بالهاتف — %s' % (
         scale_core.Scales.VIOL.get(e['viol'], e['viol']), c.get('name') or e['sid'], time.strftime('%H:%M', time.localtime(e['t'])), CFG.get('site') or ''), None, (img,))
@@ -279,7 +420,7 @@ API_HELP = {'name': 'Qistas API', 'version': API_VER, 'auth': 'Authorization: Be
                           'POST /api/v1/hooks/{id}/staff {why: move|service|off, min}', 'GET /api/v1/events?since=&limit=&hook=&pending=1', 'GET /api/v1/events/{id}',
                           'POST /api/v1/events/{id}/reason {why: sold|move|service|back, qty}', 'POST /api/v1/sales {items:[{code, qty, t, ref}]} أو CSV',
                           'GET /api/v1/events?violations=1', 'GET /api/v1/cameras', 'POST /api/v1/cameras {id?, name, host, user, password, channel, rtsp_port, rtsp, delete}',
-                          'GET /api/v1/cameras/{id}/snapshot.jpg', 'GET /api/v1/media/{file}']}
+                          'GET /api/v1/cameras/{id}/snapshot.jpg', 'GET /api/v1/media/{file}', 'GET /api/v1/report?day=YYYY-MM-DD']}
 
 class H(http.server.BaseHTTPRequestHandler):
     server_version = 'Qistas'
@@ -363,6 +504,7 @@ class H(http.server.BaseHTTPRequestHandler):
                 out = [ev_out(e) for e in E[:lim]] if since else [ev_out(e) for e in E[-lim:]]
             return self.send(200, {'events': out, 'next_since': out[-1]['t'] if out else since})
         if parts == ['cameras']: return self.send(200, {'cameras': pub_cfg()['cameras']})
+        if parts == ['report']: return self.send(200, report(q('day')))
         if parts == ['products']:
             with S.lock: return self.send(200, {'products': [{'code': p['code'], 'name': p['name'], 'grams': p['g']} for p in S.prod_list()]})
         if len(parts) == 3 and parts[0] == 'cameras' and parts[2] == 'snapshot.jpg':
@@ -425,6 +567,9 @@ class H(http.server.BaseHTTPRequestHandler):
             feed = sorted(feed, key=lambda e: -e['t'])[:80]
             for e in feed: e['name'] = names.get(e['sid'], e['sid'])
             return self.send(200, st | {'feed': feed, 'cfg': pub_cfg(), 'shop_open': shop_open(), 'ip': lan_ip(), 'port': CFG['port'], 'demo': bool(DEMO['b'])})
+        if p == '/api/report':
+            try: return self.send(200, report((qs.get('day') or [None])[0]))
+            except ValueError as e: return self.send(400, {'error': str(e)})
         if p == '/api/cam.jpg':
             jpg = snapshot((qs.get('id') or [''])[0])
             return self.send(200, jpg, 'image/jpeg') if jpg else self.send(404, {'error': 'ماكو صورة من الكاميرا'})
@@ -471,6 +616,16 @@ class H(http.server.BaseHTTPRequestHandler):
             elif p == '/api/test_tg':
                 r = tg_send('sendMessage', {'text': '✅ قسطاس مربوط بالتلگرام (%s)' % (CFG.get('site') or '')})
                 if not r: raise ValueError('ما وصلت. تأكد من رمز البوت ورقم المحادثة، وإن الحاسبة بيها إنترنت')
+            elif p == '/api/test_ntfy':
+                r = ntfy_send('✅ قسطاس مربوط بتطبيق الهاتف (%s)' % (CFG.get('site') or ''), prio=3)
+                if not r: raise ValueError('ما وصلت. تأكد من اسم القناة، وإن الحاسبة بيها إنترنت')
+            elif p == '/api/ntfy_new':
+                with LOCK: CFG['ntfy_topic'] = r = 'qistas-' + secrets.token_urlsafe(12).replace('_', 'x').replace('-', 'y'); save_cfg()
+            elif p == '/api/report_send':
+                if not has_notify(): raise ValueError('اربط التلگرام أو تطبيق الهاتف أول')
+                r = report_send()
+                if not r: raise ValueError('ما وصل. تأكد من الإنترنت')
+            elif p == '/api/inbox_scan': inbox_scan(); r = dict(INBOX)
             elif p == '/api/logout':
                 m = re.search(r'(?:^|;\s*)mz=([A-Za-z0-9_-]+)', self.headers.get('Cookie') or '')
                 with LOCK: CFG['sessions'] = [x for x in CFG.get('sessions') or [] if not m or x != hsh(m.group(1))]; save_cfg()
@@ -493,6 +648,19 @@ def settings(j):
             v = int(j['sale_wait_min'])
             if not 1 <= v <= 720: raise ValueError('وقت انتظار البيع من 1 لـ 720 دقيقة')
             CFG['sale_wait_min'] = v; S.SALE_WAIT = v * 60
+        if 'ntfy_topic' in j:
+            v = str(j['ntfy_topic']).strip()
+            if v and not re.fullmatch(r'[A-Za-z0-9_-]{6,64}', v): raise ValueError('اسم القناة: حروف إنگليزية وأرقام بس، من 6 لـ 64')
+            CFG['ntfy_topic'] = v
+        if 'ntfy_url' in j:
+            v = str(j['ntfy_url']).strip() or DEF['ntfy_url']
+            if not re.fullmatch(r'https?://[^\s/]+(/[^\s]*)?', v): raise ValueError('عنوان سيرفر الإشعارات لازم يبدي بـ https://')
+            CFG['ntfy_url'] = v[:200]
+        if 'daily_report' in j: CFG['daily_report'] = j['daily_report'] not in (False, 0, '0', '', 'off', None)
+        if 'sales_dir' in j:
+            v = str(j['sales_dir']).strip().strip('"')[:300]
+            if v and not os.path.isdir(v): raise ValueError('المجلد مو موجود على حاسبة المحل: %s' % v)
+            CFG['sales_dir'] = v; INBOX.update(err='')
         if 'scales' in j: CFG['scales'] = [str(x).strip()[:40] for x in (j['scales'] or []) if re.fullmatch(r'[\w.\-:]{3,40}', str(x).strip())][:50]
         save_cfg()
     return pub_cfg()
@@ -566,6 +734,7 @@ def main():
     rec = scale_core.Rec(DATA, FFMPEG, lambda cid: cam_src(cid, 1), log)
     S = scale_core.Scales(DATA, snap=lambda cid: snapshot(cid, fresh=True), log=log, hosts=lambda: (CFG.get('scales') or []) + ([DEMO['b'].addr] if DEMO['b'] else []), rec=rec, alert=scale_alert, is_open=shop_open)
     S.emit = wh_emit; S.on_flag = flag_notify; threading.Thread(target=wh_loop, daemon=True).start()
+    threading.Thread(target=inbox_loop, daemon=True).start(); threading.Thread(target=report_loop, daemon=True).start()
     if CFG.get('demo'): demo_on()
     port = int(os.environ.get('QISTAS_PORT') or CFG.get('port') or 8780)
     try: srv = Srv(('0.0.0.0', port), H)
