@@ -31,8 +31,15 @@ jobs:
           ls -la out
           cp out/qistas_scale.ino.merged.bin qistas_scale.merged.bin
           test $(stat -c %s qistas_scale.merged.bin) -gt 200000
+      - name: Compile cable version (WT32-ETH01)
+        run: |
+          arduino-cli compile --fqbn esp32:esp32:esp32 --export-binaries --output-dir out_eth qistas/firmware/qistas_scale_eth
+          cp out_eth/qistas_scale_eth.ino.merged.bin qistas_scale_eth.merged.bin
+          test $(stat -c %s qistas_scale_eth.merged.bin) -gt 200000
       - uses: actions/upload-artifact@v4
         with:
           name: Qistas-Scale-firmware
-          path: qistas_scale.merged.bin
+          path: |
+            qistas_scale.merged.bin
+            qistas_scale_eth.merged.bin
           retention-days: 60
