@@ -241,6 +241,15 @@ try:
     check('إضافة كاميرا', st == 200 and len(cams) == 2, b)
     check('كلمة سر الكاميرا ما ترجع للهاتف', b'S3cret' not in req('/api/state')[1] and cams[1].get('has_password'))
     check('صورة الكاميرا', req('/api/cam.jpg?id=c1')[1][:2] == b'\xff\xd8')
+    # مسجّل كامل: كاميرا لكل قناة، والقناة الموجودة (3) ما تتكرر، وإعادة الطلب ما تضيف شي
+    st, b, _ = req('/api/camera', {'name': 'مسجّل المدخل', 'host': '192.168.1.64', 'user': 'admin', 'password': 'S3cret!', 'count': '4'})
+    cams = state()['cfg']['cameras']; nv = [c for c in cams if c.get('host') == '192.168.1.64']
+    check('إضافة مسجّل كامل (4 قنوات، القناة 3 موجودة)', st == 200 and json.loads(b)['r'].get('added') == 3 and sorted(c['channel'] for c in nv) == [1, 2, 3, 4] and all(c.get('has_password') for c in nv), b)
+    st, b, _ = req('/api/camera', {'host': '192.168.1.64', 'user': 'admin', 'count': '4'})
+    check('إعادة إضافة المسجّل ما تكرر', st == 200 and json.loads(b)['r'].get('added') == 0 and len(state()['cfg']['cameras']) == len(cams))
+    check('مسجّل بلا عنوان أو بعدد كبير مرفوض', req('/api/camera', {'count': '4'})[0] == 400 and req('/api/camera', {'host': '10.0.0.9', 'count': '500'})[0] == 400)
+    for c in nv:
+        if c['channel'] != 3: req('/api/camera', {'id': c['id'], 'delete': True})
     with no.open(urllib.request.Request(B + '/api/v1/cameras', headers=AK), timeout=20) as x: cb = x.read()
     check('API: كلمة سر الكاميرا ما ترجع', b'S3cret' not in cb and b'192.168.1.64' in cb)
     with no.open(urllib.request.Request(B + '/api/v1/cameras/c1/snapshot.jpg', headers=AK), timeout=20) as x: check('API: صورة الكاميرا بالمفتاح', x.read()[:2] == b'\xff\xd8')

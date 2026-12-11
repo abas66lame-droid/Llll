@@ -670,6 +670,20 @@ def camera(j):
         if j.get('delete'):
             CFG['cameras'] = [c for c in cams if c.get('id') != cid]; save_cfg(); S.rec_sync(); return pub_cfg()
         c = cam_of(cid) if cid else None
+        n = int(str(j.get('count') or '1').strip() or 1) if not c else 1
+        if n > 1:   # مسجّل كامل: كاميرا لكل قناة (1..n) بنفس العنوان والمستخدم وكلمة السر؛ القناة الموجودة ما تتكرر
+            host = str(j.get('host') or '').strip()[:200]
+            if not host: raise ValueError('اكتب عنوان جهاز التسجيل (IP)')
+            if n > 64: raise ValueError('أكثر شي 64 قناة للمسجّل الواحد')
+            base = str(j.get('name') or '').strip()[:150] or 'مسجّل %s' % host; nid = max([int(x['id'][1:]) for x in cams if re.fullmatch(r'c\d+', x.get('id', ''))] or [0]); added = 0
+            have = {int(x.get('channel') or 1) for x in cams if x.get('host') == host}
+            for ch in range(1, n + 1):
+                if ch in have: continue
+                nid += 1; added += 1; x = {'id': 'c%d' % nid, 'name': '%s • قناة %d' % (base, ch), 'host': host, 'user': str(j.get('user') or '').strip()[:200], 'channel': ch}
+                if j.get('password'): x['password'] = str(j['password'])[:120]
+                if str(j.get('rtsp_port') or '').strip(): x['rtsp_port'] = int(j['rtsp_port'])
+                cams.append(x)
+            save_cfg(); S.rec_sync(); return pub_cfg() | {'added': added}
         if not c:
             c = {'id': 'c%d' % (max([int(x['id'][1:]) for x in cams if re.fullmatch(r'c\d+', x.get('id', ''))] or [0]) + 1)}; cams.append(c)
         for k in ('name', 'host', 'user', 'rtsp'):

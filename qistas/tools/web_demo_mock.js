@@ -49,6 +49,7 @@ const API={
   if(n>0&&!e.sale)Object.assign(e,{sale:'wait',due:T()+M.wait});if(n<=0&&['wait','alert'].includes(e.sale))e.sale=null;return R({ok:true})},
  '/api/sales':j=>{let c=0;for(const it of j.items||[]){if(String(it.code).trim()!=M.sc.code)continue;let q=it.qty||1;for(const e of M.ev){if(q<=0)break;if(['wait','alert'].includes(e.sale)){const k=acc(e,'sold',Math.min(q,e.n-(e.sold||0)));if(k)e.by='الكاشير';q-=k;c+=k}}}return R({ok:true,r:c})},
  '/api/camera':j=>{if(j.delete){M.cams=M.cams.filter(c=>c.id!=j.id);return R({ok:true})}if(!j.host&&!j.rtsp)return err('اكتب عنوان جهاز التسجيل (IP) أو رابط RTSP');
+  const n=+j.count||1;if(n>64)return err('أكثر شي 64 قناة للمسجّل الواحد');if(n>1){let a=0;for(let ch=1;ch<=n;ch++){if(M.cams.some(c=>c.host==j.host&&(c.channel||1)==ch))continue;a++;M.cams.push({id:'c'+(M.cams.length+1),name:(j.name||'مسجّل '+j.host)+' • قناة '+ch,host:j.host,user:j.user,channel:ch,has_password:!!j.password})}return R({ok:true,r:{added:a}})}
   M.cams.push({id:'c'+(M.cams.length+1),name:j.name||'كاميرا',host:j.host,user:j.user,channel:j.channel||1,has_password:!!j.password});return R({ok:true})},
  '/api/settings':j=>{for(const k of['site','open','close','tg_chat'])if(k in j)M.cfg[k]=j[k];if(j.sale_wait_min){const v=+j.sale_wait_min;if(!(v>=1&&v<=720))return err('من 1 لـ 720 دقيقة');M.cfg.sale_wait_min=v;M.wait=v*60}
   if(j.tg_token)M.cfg.tg=true;if(Array.isArray(j.scales))M.cfg.scales=j.scales;if('ntfy_topic'in j)M.cfg.ntfy_topic=j.ntfy_topic;if('daily_report'in j)M.cfg.daily_report=!!j.daily_report;

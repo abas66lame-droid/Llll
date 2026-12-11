@@ -226,12 +226,14 @@ function rCams(force){
   <label>عنوان جهاز التسجيل (IP)</label><input name="host" inputmode="decimal" placeholder="192.168.1.64" dir="ltr">
   <div class="row"><div class="sp"><label>المستخدم</label><input name="user" value="admin" dir="ltr"></div><div class="sp"><label>كلمة السر</label><input name="password" type="password" dir="ltr"></div></div>
   <label>رقم القناة (الكاميرا بجهاز التسجيل)</label><input name="channel" inputmode="numeric" value="1">
+  <label>أو أضف المسجّل كله: كم كاميرا بيه؟ (اتركه فارغ لكاميرا وحدة)</label><input name="count" inputmode="numeric" placeholder="مثلاً 16">
   <label>أو رابط RTSP كامل (اختياري)</label><input name="rtsp" dir="ltr" placeholder="rtsp://...">
   <p><button class="b" style="width:100%">احفظ الكاميرا</button></p><div class="mut">كلمة السر تنحفظ بحاسبة المحل بس، وما ترجع تطلع بالهاتف.</div></form>`;
  $('#t-cams').innerHTML=h;refreshSnaps(true);
 }
-function refreshSnaps(now){if(!now&&Date.now()-camT<3000)return;camT=Date.now();document.querySelectorAll('img[data-snap]').forEach(i=>i.src=U.snap(i.dataset.snap))}
-$('#t-cams').addEventListener('submit',async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));try{await post('/api/camera',f);toast('✓ انحفظت الكاميرا');await load();rCams(true)}catch(x){toast('❌ '+x.message)}});
+function refreshSnaps(now){if(!now&&Date.now()-camT<3000)return;camT=Date.now();const H=innerHeight;document.querySelectorAll('img[data-snap]').forEach(i=>{const r=i.getBoundingClientRect();if(r.bottom>-200&&r.top<H+200)i.src=U.snap(i.dataset.snap)})}
+addEventListener('scroll',()=>{if(!$('#t-cams').classList.contains('hide'))refreshSnaps()},{passive:true});
+$('#t-cams').addEventListener('submit',async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));if(!f.count)delete f.count;try{const r=await post('/api/camera',f);toast(f.count?'✓ انضافت '+(r&&r.r&&r.r.added!=null?r.r.added:'')+' كاميرا':'✓ انحفظت الكاميرا');await load();rCams(true)}catch(x){toast('❌ '+x.message)}});
 $('#t-cams').addEventListener('click',async e=>{const b=e.target.closest('button[data-a=del]');if(!b)return;if(!await ask('أشيل هالكاميرا؟',null,1))return;try{await post('/api/camera',{id:b.closest('[data-c]').dataset.c,delete:1});await load();rCams(true)}catch(x){toast('❌ '+x.message)}});
 // ---------- الإعدادات ----------
 function rSet(force){
