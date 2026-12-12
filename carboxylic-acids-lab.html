@@ -1,0 +1,823 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>مختبر الحوامض الكاربوكسيلية — جرّب واكتشف</title>
+<style>
+:root{
+  --bg:#f4f6fb; --card:#fff; --ink:#1d2433; --mute:#5d6678; --line:#e3e7ef;
+  --pri:#3b5bdb; --pri2:#e7ecff; --ok:#2b8a3e; --okbg:#e6f6ea; --bad:#c92a2a; --badbg:#fdeaea;
+  --warn:#e67700; --warnbg:#fff4e0; --red:#d6336c; --blue:#1c7ed6; --green:#2f9e44;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);
+  font-family:-apple-system,"SF Arabic","Segoe UI",Tahoma,"Noto Naskh Arabic",sans-serif;line-height:1.7;font-size:16px}
+header{background:linear-gradient(135deg,#3b5bdb,#7048e8);color:#fff;padding:22px 16px 18px;text-align:center}
+header h1{margin:0;font-size:1.45rem}
+header p{margin:6px 0 0;opacity:.9;font-size:.95rem}
+.score-pill{display:inline-block;margin-top:10px;background:rgba(255,255,255,.18);padding:4px 14px;border-radius:99px;font-size:.9rem}
+nav{position:sticky;top:0;z-index:10;background:#fff;border-bottom:1px solid var(--line);display:flex;overflow-x:auto;gap:6px;padding:8px;scrollbar-width:none}
+nav::-webkit-scrollbar{display:none}
+nav button{flex:0 0 auto;border:1px solid var(--line);background:#fff;color:var(--ink);padding:8px 13px;border-radius:99px;font:inherit;font-size:.9rem;cursor:pointer;white-space:nowrap}
+nav button.on{background:var(--pri);color:#fff;border-color:var(--pri)}
+main{max-width:860px;margin:0 auto;padding:14px 12px 60px}
+section{display:none}
+section.on{display:block;animation:fade .3s}
+@keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin:0 0 14px;box-shadow:0 1px 3px rgba(20,30,60,.04)}
+.card h2{margin:0 0 6px;font-size:1.15rem}
+.card h3{margin:12px 0 6px;font-size:1rem}
+.lab-tag{display:inline-block;font-size:.75rem;font-weight:700;color:var(--pri);background:var(--pri2);padding:2px 10px;border-radius:99px;margin-bottom:6px}
+.hint{color:var(--mute);font-size:.92rem}
+.chem{direction:ltr;unicode-bidi:isolate;display:inline-block;font-family:"SF Mono",Menlo,Consolas,monospace;font-size:.98em;white-space:nowrap}
+.chem sub{font-size:.7em}
+.big{font-size:1.25rem}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.btn{border:1px solid var(--line);background:#fff;padding:8px 13px;border-radius:10px;font:inherit;font-size:.93rem;cursor:pointer;color:var(--ink);transition:.15s}
+.btn:hover{border-color:var(--pri)}
+.btn.pri{background:var(--pri);color:#fff;border-color:var(--pri)}
+.btn.sel{background:var(--pri2);border-color:var(--pri);color:var(--pri);font-weight:700}
+.btn:disabled{opacity:.45;cursor:default}
+.box{border-radius:12px;padding:12px;margin-top:10px;background:#f8f9fc;border:1px dashed var(--line)}
+.ok{background:var(--okbg);border:1px solid #b2e2bd;color:#1b5e2b}
+.bad{background:var(--badbg);border:1px solid #f3b8b8;color:#8a1c1c}
+.warn{background:var(--warnbg);border:1px solid #ffd59a;color:#7a4300}
+.eq{direction:ltr;text-align:center;font-family:"SF Mono",Menlo,Consolas,monospace;font-size:1.05rem;padding:12px 6px;overflow-x:auto;white-space:nowrap}
+.eq sub{font-size:.7em}
+.arrow{display:inline-block;margin:0 6px;position:relative;color:var(--mute)}
+.arrow small{position:absolute;top:-1.1em;left:50%;transform:translateX(-50%);font-size:.65em;color:var(--pri);white-space:nowrap}
+.r{color:var(--red);font-weight:700}.b{color:var(--blue);font-weight:700}.g{color:var(--green);font-weight:700}
+input[type=range]{width:100%;accent-color:var(--pri)}
+select{font:inherit;padding:7px 10px;border-radius:10px;border:1px solid var(--line);background:#fff;max-width:100%}
+table{width:100%;border-collapse:collapse;font-size:.92rem}
+td,th{padding:7px;border-bottom:1px solid var(--line);text-align:right}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+@media(max-width:560px){.grid2{grid-template-columns:1fr}}
+/* molecule explorer */
+.mol svg{width:100%;max-width:420px;display:block;margin:auto}
+.part{cursor:pointer;transition:.2s}
+.part:hover rect,.part.on rect{fill:#e7ecff;stroke:var(--pri)}
+svg text{font-family:"SF Mono",Menlo,Consolas,monospace}
+/* ph */
+.phbar{height:22px;border-radius:99px;background:linear-gradient(90deg,#e03131,#f76707,#fab005,#82c91e,#2f9e44,#1098ad,#1c7ed6,#5f3dc4,#862e9c);position:relative;margin:26px 4px 6px;direction:ltr}
+.phneedle{position:absolute;top:-24px;transform:translateX(-50%);transition:left .6s cubic-bezier(.3,1.4,.6,1);font-weight:700;font-size:.85rem;text-align:center}
+.phneedle:after{content:"";display:block;width:3px;height:26px;background:#222;margin:auto;border-radius:2px}
+.phscale{display:flex;justify-content:space-between;direction:ltr;font-size:.75rem;color:var(--mute);padding:0 4px}
+/* chain */
+.beaker{width:90px;height:110px;border:3px solid #9aa4b8;border-top:none;border-radius:0 0 14px 14px;position:relative;overflow:hidden;margin:auto;background:#fff}
+.beaker .fill{position:absolute;bottom:0;left:0;right:0;height:62%;transition:.5s}
+.state-row{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+/* numbering */
+.chain{direction:ltr;display:flex;justify-content:center;flex-wrap:wrap;gap:4px;margin:14px 0}
+.atom{border:2px solid var(--line);border-radius:12px;padding:8px 8px 4px;cursor:pointer;text-align:center;min-width:58px;background:#fff;font-family:"SF Mono",Menlo,Consolas,monospace;position:relative}
+.atom .sub{display:block;font-size:.78rem;color:var(--mute);min-height:1.2em}
+.atom .num{position:absolute;top:-10px;left:50%;transform:translateX(-50%);background:var(--pri);color:#fff;border-radius:99px;font-size:.72rem;padding:0 7px;display:none}
+.atom.num-on .num{display:block}
+.atom.hit{border-color:var(--ok);background:var(--okbg)}
+.atom.miss{animation:shake .35s;border-color:var(--bad)}
+@keyframes shake{25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+/* order game */
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.ocard{border:2px solid var(--line);border-radius:12px;padding:10px;text-align:center;cursor:pointer;background:#fff;position:relative}
+.ocard .rank{position:absolute;top:6px;right:8px;background:var(--pri);color:#fff;border-radius:99px;width:24px;height:24px;line-height:24px;font-size:.85rem;display:none}
+.ocard.picked{border-color:var(--pri);background:var(--pri2)}
+.ocard.picked .rank{display:block}
+.ocard .lbl{font-weight:800;color:var(--pri)}
+/* thermo */
+.trow{display:grid;grid-template-columns:110px 1fr 70px;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line);font-size:.9rem}
+.flask{height:30px;border-radius:8px;position:relative;overflow:hidden;background:#f1f3f8;direction:ltr}
+.flask .lv{position:absolute;inset:0;transition:.4s}
+.st{font-size:.82rem;font-weight:700;text-align:center;border-radius:8px;padding:2px}
+.bub{position:absolute;bottom:0;width:6px;height:6px;border-radius:50%;background:rgba(255,255,255,.85);animation:rise 1.1s infinite}
+@keyframes rise{from{transform:translateY(0);opacity:1}to{transform:translateY(-30px);opacity:0}}
+/* acidity board */
+.mbtns .btn{font-family:"SF Mono",Menlo,Consolas,monospace;direction:ltr}
+.bars{margin-top:10px}
+.barrow{display:grid;grid-template-columns:150px 1fr 48px;gap:8px;align-items:center;margin:5px 0;font-size:.88rem}
+.barrow .bar{height:18px;border-radius:6px;transition:width .5s}
+.barrow .nm{direction:ltr;text-align:left;font-family:"SF Mono",Menlo,Consolas,monospace;font-size:.85rem}
+@media(max-width:480px){.barrow{grid-template-columns:118px 1fr 42px}.barrow .nm{font-size:.76rem}}
+/* steps */
+.steps{display:flex;flex-direction:column;gap:6px;margin-top:10px}
+.step{border-radius:10px;padding:8px 10px;background:#f8f9fc;border:1px solid var(--line);animation:fade .35s}
+.step .eq{padding:4px;text-align:left}
+/* quiz */
+.q{margin:12px 0 16px}
+.q .qt{font-weight:700;margin-bottom:8px}
+.opts{display:grid;gap:7px}
+.opt{text-align:right;border:1.5px solid var(--line);background:#fff;border-radius:10px;padding:9px 12px;font:inherit;cursor:pointer;color:var(--ink)}
+.opt.right{background:var(--okbg);border-color:var(--ok)}
+.opt.wrong{background:var(--badbg);border-color:var(--bad)}
+.opt:disabled{cursor:default}
+.progress{height:8px;background:var(--line);border-radius:99px;overflow:hidden;margin:8px 0}
+.progress div{height:100%;background:var(--pri);transition:.4s}
+.flash{font-size:2.4rem;text-align:center}
+.hbond{stroke:#e8590c;stroke-width:2.5;stroke-dasharray:4 4;animation:dash 1s linear infinite}
+@keyframes dash{to{stroke-dashoffset:-16}}
+.pill{display:inline-block;padding:1px 9px;border-radius:99px;font-size:.8rem;font-weight:700}
+.pill.ewg{background:#fdeaea;color:var(--bad)}.pill.edg{background:#e7f5ff;color:var(--blue)}.pill.ref{background:#eee;color:#555}
+footer{text-align:center;color:var(--mute);font-size:.8rem;padding:20px}
+</style>
+</head>
+<body>
+<header>
+  <h1>🧪 مختبر الحوامض الكاربوكسيلية</h1>
+  <p>لا تحفظ… جرّب، غيّر، شوف النتيجة، وافهم السبب</p>
+  <div class="score-pill">⭐ نقاطك: <b id="score">0</b></div>
+</header>
+
+<nav id="nav">
+  <button data-s="s1" class="on">① المجموعة الفعالة</button>
+  <button data-s="s2">② التسمية</button>
+  <button data-s="s3">③ الخواص الفيزيائية</button>
+  <button data-s="s4">④ قوة الحامض</button>
+  <button data-s="s5">⑤ طرق التحضير</button>
+  <button data-s="s6">⑥ التفاعلات</button>
+  <button data-s="s7">⑦ الاختبار النهائي</button>
+</nav>
+
+<main>
+
+<!-- ============ 1 ============ -->
+<section id="s1" class="on">
+  <div class="card mol">
+    <span class="lab-tag">تجربة ١ — افحص الجزيئة</span>
+    <h2>مجموعة الكاربوكسيل <span class="chem">–COOH</span></h2>
+    <p class="hint">اضغط على أي جزء من الجزيئة لتعرف دوره.</p>
+    <svg viewBox="0 0 400 200" id="molsvg">
+      <g class="part" data-p="R"><rect x="20" y="78" width="60" height="44" rx="10" fill="#fff" stroke="#ccd"/><text x="50" y="108" text-anchor="middle" font-size="24">R</text></g>
+      <line x1="82" y1="100" x2="150" y2="100" stroke="#333" stroke-width="3"/>
+      <g class="part" data-p="C"><rect x="150" y="78" width="44" height="44" rx="10" fill="#fff" stroke="#ccd"/><text x="172" y="108" text-anchor="middle" font-size="24">C</text></g>
+      <line x1="190" y1="82" x2="232" y2="40" stroke="#333" stroke-width="3"/>
+      <line x1="200" y1="90" x2="240" y2="50" stroke="#333" stroke-width="3"/>
+      <g class="part" data-p="CO"><rect x="232" y="12" width="48" height="44" rx="10" fill="#fff" stroke="#ccd"/><text x="256" y="42" text-anchor="middle" font-size="24" fill="#d6336c">O</text></g>
+      <line x1="192" y1="118" x2="236" y2="158" stroke="#333" stroke-width="3"/>
+      <g class="part" data-p="OH"><rect x="232" y="140" width="92" height="44" rx="10" fill="#fff" stroke="#ccd"/><text x="278" y="170" text-anchor="middle" font-size="24" fill="#1c7ed6">O–H</text></g>
+    </svg>
+    <div class="box" id="molinfo">👆 اختر جزءًا…</div>
+    <p class="hint" style="margin-top:10px">طرق كتابة المجموعة نفسها: <span class="chem">R–COOH</span> ، <span class="chem">–CO<sub>2</sub>H</span> ، <span class="chem">R–C(=O)–OH</span></p>
+  </div>
+
+  <div class="card">
+    <span class="lab-tag">تجربة ٢ — جهاز قياس pH</span>
+    <h2>هل هو حامض قوي أم ضعيف؟</h2>
+    <p class="hint">ضع مسبار جهاز pH في محلول تركيزه 0.1 مولاري لكل مادة وقارن.</p>
+    <div class="row" id="phbtns"></div>
+    <div class="phbar"><div class="phneedle" id="phn" style="left:50%">pH 7</div></div>
+    <div class="phscale"><span>0</span><span>2</span><span>4</span><span>6</span><span>8</span><span>10</span><span>12</span><span>14</span></div>
+    <div class="box" id="phinfo">اختر مادة…</div>
+    <div class="box warn" style="margin-top:12px">
+      <b>الخلاصة التي يجب أن تصل إليها:</b>
+      <div class="eq">HCl , H<sub>2</sub>SO<sub>4</sub> , HNO<sub>3</sub> , H<sub>3</sub>PO<sub>4</sub> &nbsp;&gt;&nbsp; R–COOH &nbsp;&gt;&nbsp; R–OH</div>
+      <div class="eq">HCl (pKa = −7) &nbsp;&gt;&nbsp; RCOOH (pKa ≈ 4.7) &nbsp;&gt;&nbsp; CH<sub>3</sub>OH (pKa ≈ 15)</div>
+      كلما <b>قلّت</b> قيمة pKa كان الحامض <b>أقوى</b>.
+    </div>
+  </div>
+
+  <div class="card">
+    <span class="lab-tag">اختبر نفسك</span>
+    <div id="q1"></div>
+  </div>
+</section>
+
+<!-- ============ 2 ============ -->
+<section id="s2">
+  <div class="card">
+    <span class="lab-tag">تجربة ٣ — ابنِ الحامض بنفسك</span>
+    <h2>حرّك المؤشر لتغيير عدد ذرات الكاربون</h2>
+    <input type="range" id="nC" min="1" max="18" value="2">
+    <div class="state-row" style="margin-top:8px">
+      <div style="flex:1;min-width:220px">
+        <div class="big"><span class="chem" id="cf"></span></div>
+        <div>الاسم النظامي (IUPAC): <b id="ciupac" class="chem"></b></div>
+        <div>الاسم الشائع: <b id="ccommon" class="chem"></b></div>
+        <div>عدد ذرات الكاربون: <b id="cn"></b></div>
+        <div>الحالة الفيزيائية: <b id="cstate"></b></div>
+        <div>الذوبان في الماء: <b id="csol"></b></div>
+      </div>
+      <div><div class="beaker"><div class="fill" id="cfill"></div></div><div class="hint" style="text-align:center" id="cbk"></div></div>
+    </div>
+    <div class="box" style="margin-top:10px">
+      <b>القاعدة:</b> <span class="chem">C1–C4</span> سوائل خفيفة • <span class="chem">C5–C9</span> سوائل ثقيلة (زيتية) • <span class="chem">≥C10</span> صلبة.
+      <br>جرّب: ما أول عدد كاربون يصبح عنده الحامض صلبًا؟
+    </div>
+  </div>
+
+  <div class="card">
+    <span class="lab-tag">تجربة ٤ — رقّم السلسلة</span>
+    <h2>كيف نسمّي <span class="chem">4-chloro-2-ethylhexanoic acid</span>؟</h2>
+    <p class="hint">في التسمية النظامية: ذرة كاربون مجموعة <span class="chem">COOH</span> هي دائمًا رقم <b>1</b>. نفّذ المهام بالضغط على الذرات.</p>
+    <div class="box" id="numtask"></div>
+    <div class="chain" id="chain"></div>
+    <div class="row"><button class="btn" id="numreset">↺ إعادة</button></div>
+  </div>
+
+  <div class="card">
+    <span class="lab-tag">بطاقات التسمية</span>
+    <h2>ما اسم هذا المركب؟</h2>
+    <p class="hint">كل المركبات من ملزمتك (شائع + نظامي).</p>
+    <div id="nameq"></div>
+  </div>
+
+  <div class="card">
+    <h3>📌 قواعد التسمية النظامية باختصار</h3>
+    <ol style="margin:0;padding-inline-start:20px">
+      <li>اختر أطول سلسلة تحتوي على مجموعة <span class="chem">COOH</span>.</li>
+      <li>رقّم بدءًا من كاربون <span class="chem">COOH</span> (رقم 1).</li>
+      <li>اسم الألكان + المقطع <span class="chem">-oic acid</span> (مثل: propane → propanoic acid).</li>
+      <li>وجود آصرة مزدوجة: <span class="chem">2-propenoic acid</span>.</li>
+      <li>مجموعة COOH على حلقة: <span class="chem">cyclohexane carboxylic acid</span>.</li>
+      <li>مجموعتان على حلقة البنزين: <span class="chem">benzene-1,4-dicarboxylic acid</span>.</li>
+    </ol>
+  </div>
+</section>
+
+<!-- ============ 3 ============ -->
+<section id="s3">
+  <div class="card">
+    <span class="lab-tag">تجربة ٥ — شاهد الأواصر الهيدروجينية</span>
+    <h2>لماذا درجة غليان الحامض أعلى من الكحول؟</h2>
+    <div class="row" id="hbtns">
+      <button class="btn sel" data-h="acid">حامض + حامض</button>
+      <button class="btn" data-h="alc">كحول + كحول</button>
+      <button class="btn" data-h="water">حامض + ماء</button>
+    </div>
+    <svg viewBox="0 0 360 190" id="hsvg" style="width:100%;max-width:460px;display:block;margin:10px auto"></svg>
+    <div class="box" id="hinfo"></div>
+  </div>
+
+  <div class="card">
+    <span class="lab-tag">تحدي — سؤال الملزمة</span>
+    <h2>رتّب المركبات حسب درجة الغليان (من الأعلى للأقل)</h2>
+    <p class="hint">اضغط على البطاقات بالترتيب: أولًا الأعلى غليانًا ثم الذي يليه…</p>
+    <div class="cards" id="bpcards"></div>
+    <div class="row" style="margin-top:10px">
+      <button class="btn pri" id="bpcheck">تحقق ✔</button>
+      <button class="btn" id="bpreset">↺ إعادة</button>
+    </div>
+    <div id="bpres"></div>
+  </div>
+
+  <div class="card">
+    <span class="lab-tag">تجربة ٦ — سخّن المركبات</span>
+    <h2>حرّك درجة الحرارة وراقب ماذا يغلي أولًا</h2>
+    <div class="row"><b>درجة الحرارة:</b> <span class="big chem" id="tval">25 °C</span></div>
+    <input type="range" id="temp" min="-60" max="160" value="25">
+    <div id="thermo"></div>
+    <p class="hint">لاحظ أن البروبان غاز في الغرفة، والحامض آخر من يغلي.</p>
+  </div>
+</section>
+
+<!-- ============ 4 ============ -->
+<section id="s4">
+  <div class="card">
+    <span class="lab-tag">تجربة ٧ — غيّر المعوّض وراقب قوة الحامض</span>
+    <h2>المعوّضات الساحبة والدافعة للإلكترونات</h2>
+    <p class="hint">اضغط على المركبات لإضافتها إلى لوحة المقارنة. اللوحة ترتّبها تلقائيًا من <b>الأقوى</b> (أعلى) إلى <b>الأضعف</b>.</p>
+    <div class="row mbtns" id="abtns"></div>
+    <div class="box" id="ainfo">اختر مركبًا…</div>
+    <div class="bars" id="abars"></div>
+    <div class="row" style="margin-top:8px"><button class="btn" id="aclear">مسح اللوحة</button></div>
+  </div>
+
+  <div class="card">
+    <div class="grid2">
+      <div class="box bad" style="margin:0">
+        <b>① ساحبة للإلكترونات E.W.G</b><br>
+        <span class="chem">–COOH, –CN, –NO<sub>2</sub>, –SO<sub>3</sub>H, –X (F, Cl, Br, I)</span><br>
+        تسحب الإلكترونات ← تُثبّت الأيون السالب <span class="chem">RCOO⁻</span> ← <b>تزيد</b> الحامضية.
+      </div>
+      <div class="box" style="margin:0;background:#e7f5ff;border:1px solid #a5d8ff;color:#0b4a7a">
+        <b>② دافعة للإلكترونات E.D.G</b><br>
+        <span class="chem">–OH, –NH<sub>2</sub>, –R, –OCH<sub>3</sub></span> (methoxy)<br>
+        تدفع الإلكترونات ← تُضعف استقرار الأيون السالب ← <b>تقلل</b> الحامضية.
+      </div>
+    </div>
+    <div class="eq">CH<sub>3</sub>COOH &lt; ClCH<sub>2</sub>COOH &lt; F<sub>2</sub>CHCOOH</div>
+    <div class="eq">CH<sub>3</sub>CH<sub>2</sub>COOH &gt; (CH<sub>3</sub>)<sub>2</sub>CHCOOH &gt; (CH<sub>3</sub>)<sub>3</sub>CCOOH</div>
+  </div>
+
+  <div class="card">
+    <span class="lab-tag">اختبر نفسك</span>
+    <div id="q4"></div>
+  </div>
+</section>
+
+<!-- ============ 5 ============ -->
+<section id="s5">
+  <div class="card">
+    <span class="lab-tag">تجربة ٨ — الأكسدة</span>
+    <h2>اختر مادة ثم اضغط زر المؤكسد <span class="chem">[O]/H⁺</span> مرة بعد مرة</h2>
+    <div class="row" id="oxbtns"></div>
+    <div class="box"><div class="eq big" id="oxnow"></div><div id="oxmsg" class="hint" style="text-align:center"></div></div>
+    <div class="row" style="justify-content:center;margin-top:10px">
+      <button class="btn pri" id="oxgo">أضف [O] / H⁺ 🔥</button>
+      <button class="btn" id="oxreset">↺ من جديد</button>
+    </div>
+    <div class="steps" id="oxsteps"></div>
+    <div class="box warn">💡 جرّب الكحول الثانوي والثالثي… هل تحصل على حامض؟</div>
+  </div>
+
+  <div class="card">
+    <span class="lab-tag">تجربة ٩ — التحلل المائي لهاليدات الأسيل</span>
+    <h2>أضف الماء مع التسخين</h2>
+    <div class="eq">R–COX &nbsp;<span class="arrow"><small>H<sub>2</sub>O / Δ</small>⟶</span>&nbsp; R–COOH + HX</div>
+    <div class="row" id="hybtns"></div>
+    <div class="row" style="justify-content:center;margin-top:10px"><button class="btn pri" id="hygo">💧 أضف H₂O + سخّن Δ</button></div>
+    <div class="steps" id="hysteps"></div>
+  </div>
+
+  <div class="card">
+    <span class="lab-tag">تجربة ١٠ — كاشف كرينيارد</span>
+    <h2>نفّذ التفاعل خطوة بخطوة</h2>
+    <p class="hint">لاحظ عدد ذرات الكاربون قبل وبعد: من أين جاءت الذرة الإضافية؟</p>
+    <div class="row" id="grbtns"></div>
+    <div class="row" style="margin-top:10px" id="grctrl"></div>
+    <div class="steps" id="grsteps"></div>
+  </div>
+
+  <div class="card">
+    <span class="lab-tag">تحدي الملزمة</span>
+    <div id="q5"></div>
+  </div>
+</section>
+
+<!-- ============ 6 ============ -->
+<section id="s6">
+  <div class="card">
+    <span class="lab-tag">تجربة ١١ — تكوين الأملاح</span>
+    <h2>حامض + قاعدة ← ملح + ماء</h2>
+    <div class="row"><label>الحامض:</label><select id="slA"></select><label>القاعدة:</label>
+      <select id="slB"><option value="NaOH">NaOH</option><option value="KOH">KOH</option><option value="NaHCO3">NaHCO₃</option></select>
+      <button class="btn pri" id="slgo">امزج ⚗️</button></div>
+    <div id="slres"></div>
+  </div>
+
+  <div class="card">
+    <span class="lab-tag">تجربة ١٢ — صانع الإسترات</span>
+    <h2>حامض + كحول <span class="chem">H⁺</span> ← استر + ماء</h2>
+    <div class="row"><label>الحامض:</label><select id="esA"></select><label>الكحول:</label><select id="esB"></select>
+      <button class="btn pri" id="esgo">امزج ⚗️</button></div>
+    <div id="esres"></div>
+    <div class="box">🔎 لاحظ الألوان: <span class="r">OH</span> تخرج من <b>الحامض</b> و <span class="b">H</span> تخرج من <b>الكحول</b> لتكوين الماء.</div>
+  </div>
+
+  <div class="card">
+    <span class="lab-tag">تجربة ١٣ — نزع مجموعة الكاربوكسيل</span>
+    <h2>اختر الطريقة والملح</h2>
+    <div class="row" id="dcm">
+      <button class="btn sel" data-m="lime">① NaOH / CaO + Δ (الجير الصودي)</button>
+      <button class="btn" data-m="kolbe">② التحلل الكهربائي (كولبه)</button>
+    </div>
+    <div class="row" style="margin-top:8px"><label>الملح:</label><select id="dcS"></select><button class="btn pri" id="dcgo">نفّذ ⚡</button></div>
+    <div id="dcres"></div>
+    <div class="box warn">💡 جرّب نفس الملح بالطريقتين وقارن عدد ذرات الكاربون في الناتج!</div>
+  </div>
+
+  <div class="card">
+    <span class="lab-tag">اختبر نفسك</span>
+    <div id="q6"></div>
+  </div>
+</section>
+
+<!-- ============ 7 ============ -->
+<section id="s7">
+  <div class="card">
+    <span class="lab-tag">الاختبار النهائي</span>
+    <h2>اختبار شامل على كل الفصل</h2>
+    <p class="hint">الأسئلة والخيارات تتغيّر عشوائيًا في كل مرة.</p>
+    <div class="progress"><div id="fprog" style="width:0"></div></div>
+    <div id="final"></div>
+  </div>
+</section>
+
+</main>
+<footer>مختبر تفاعلي مبني على ملزمة الحوامض الكاربوكسيلية</footer>
+
+<script>
+/* ---------- helpers ---------- */
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const F=s=>s.replace(/([A-Za-z\)\]])(\d+)/g,'$1<sub>$2</sub>');           // formula → subscripts
+const C=s=>`<span class="chem">${F(s)}</span>`;
+const shuffle=a=>{a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
+let score=+localStorage.getItem('cxScore')||0;
+const addScore=n=>{score+=n;localStorage.setItem('cxScore',score);$('#score').textContent=score};
+$('#score').textContent=score;
+
+/* nav */
+$$('#nav button').forEach(b=>b.onclick=()=>{
+  $$('#nav button').forEach(x=>x.classList.toggle('on',x===b));
+  $$('section').forEach(s=>s.classList.toggle('on',s.id===b.dataset.s));
+  window.scrollTo({top:0,behavior:'smooth'});
+  if(b.dataset.s==='s7'&&!finalStarted)startFinal();
+});
+
+/* generic quiz */
+function quiz(el,qs){
+  el.innerHTML='';
+  qs.forEach(q=>{
+    const d=document.createElement('div');d.className='q';
+    d.innerHTML=`<div class="qt">${q.q}</div><div class="opts"></div><div class="fb"></div>`;
+    const opts=d.querySelector('.opts');
+    shuffle(q.o.map((t,i)=>({t,i}))).forEach(({t,i})=>{
+      const b=document.createElement('button');b.className='opt';b.innerHTML=t;
+      b.onclick=()=>{
+        opts.querySelectorAll('.opt').forEach(x=>x.disabled=true);
+        const right=i===0;
+        b.classList.add(right?'right':'wrong');
+        if(!right) opts.querySelector('[data-i="0"]').classList.add('right');
+        d.querySelector('.fb').innerHTML=`<div class="box ${right?'ok':'bad'}">${right?'✅ صحيح! ':'❌ ليس تمامًا. '}${q.e||''}</div>`;
+        if(right)addScore(10);
+        q.cb&&q.cb(right);
+      };
+      b.dataset.i=i;opts.appendChild(b);
+    });
+    el.appendChild(d);
+  });
+}
+
+/* ========== 1. molecule explorer ========== */
+const partInfo={
+  R:'<b>R</b> = مجموعة ألكيل (مثل <span class="chem">CH<sub>3</sub>–</span>) أو أريل (حلقة بنزين) أو ذرة <b>H</b> كما في حامض الفورميك <span class="chem">HCOOH</span>.',
+  C:'<b>ذرة كاربون مجموعة الكاربوكسيل</b>: مرتبطة بثلاث جهات (R و O بآصرة مزدوجة و OH). في التسمية النظامية تأخذ دائمًا الرقم <b>1</b>.',
+  CO:'<b class="r">مجموعة الكاربونيل C=O</b>: ذرة O كهروسلبية تسحب الإلكترونات، فتجعل هيدروجين الـ OH سهل الانفصال ← سبب الحامضية. وهي أيضًا تستقبل أواصر هيدروجينية.',
+  OH:'<b class="b">مجموعة الهيدروكسيل O–H</b>: الهيدروجين هنا هو الذي يتأيّن كبروتون <span class="chem">H⁺</span>:<div class="eq">R–COOH ⇌ R–COO⁻ + H⁺</div>وهي المسؤولة عن الأواصر الهيدروجينية.'
+};
+$$('.part').forEach(p=>p.onclick=()=>{$$('.part').forEach(x=>x.classList.remove('on'));p.classList.add('on');$('#molinfo').innerHTML=partInfo[p.dataset.p]});
+
+/* pH meter */
+const phData=[
+  ['HCl',1.0,'حامض معدني قوي: يتأين كليًا تقريبًا. pKa = −7'],
+  ['H2SO4',0.96,'حامض معدني قوي.'],
+  ['HCOOH',2.38,'أقوى الحوامض الكاربوكسيلية البسيطة (لا توجد مجموعة ألكيل دافعة). يتأين جزئيًا.'],
+  ['CH3COOH',2.88,'حامض ضعيف: يتأين جزئيًا فقط (≈1.3٪ من الجزيئات). pKa ≈ 4.76'],
+  ['C2H5OH',7.0,'الكحول تقريبًا متعادل في الماء! pKa ≈ 16 — أضعف بكثير من الحامض الكاربوكسيلي.'],
+  ['H2O',7.0,'الماء النقي متعادل.']
+];
+phData.forEach(([f,ph,t])=>{
+  const b=document.createElement('button');b.className='btn';b.innerHTML=C(f);
+  b.onclick=()=>{$$('#phbtns .btn').forEach(x=>x.classList.remove('sel'));b.classList.add('sel');
+    $('#phn').style.left=(ph/14*100)+'%';
+    $('#phn').innerHTML='pH '+ph;
+    $('#phinfo').innerHTML=`${C(f)} : ${t}`;};
+  $('#phbtns').appendChild(b);
+});
+
+quiz($('#q1'),[
+  {q:'رتّب حسب قوة الحامضية:',o:[C('HCl')+' &gt; '+C('RCOOH')+' &gt; '+C('ROH'),C('RCOOH')+' &gt; '+C('HCl')+' &gt; '+C('ROH'),C('ROH')+' &gt; '+C('RCOOH')+' &gt; '+C('HCl'),C('HCl')+' &gt; '+C('ROH')+' &gt; '+C('RCOOH')],e:'الحوامض المعدنية أقوى، ثم الكاربوكسيلية، ثم الكحولات.'},
+  {q:'الذرة التي تنفصل كبروتون H⁺ من الحامض الكاربوكسيلي هي:',o:['هيدروجين مجموعة O–H','هيدروجين مجموعة R','ذرة الأوكسجين في C=O','ذرة الكاربون'],e:'R–COOH ⇌ R–COO⁻ + H⁺'}
+]);
+
+/* ========== 2. chain builder ========== */
+const iupac=['methanoic','ethanoic','propanoic','butanoic','pentanoic','hexanoic','heptanoic','octanoic','nonanoic','decanoic','undecanoic','dodecanoic','tridecanoic','tetradecanoic','pentadecanoic','hexadecanoic','heptadecanoic','octadecanoic'];
+const common={1:'formic acid',2:'acetic acid',3:'propionic acid',4:'butyric acid',5:'valeric acid',6:'caproic acid',8:'caprylic acid',10:'capric acid',12:'lauric acid',14:'myristic acid',16:'palmitic acid',18:'stearic acid'};
+function chainF(n){if(n===1)return'HCOOH';if(n===2)return'CH3COOH';if(n===3)return'CH3CH2COOH';return`CH3(CH2)${n-2}COOH`}
+function updChain(){
+  const n=+$('#nC').value;
+  $('#cf').innerHTML=F(chainF(n));
+  $('#ciupac').textContent=iupac[n-1]+' acid';
+  $('#ccommon').textContent=common[n]||'—';
+  $('#cn').textContent=n;
+  let st,col,h,lbl;
+  if(n<=4){st='💧 سائل خفيف';col='linear-gradient(#a5d8ff,#74c0fc)';h='62%';lbl='سائل خفيف'}
+  else if(n<=9){st='🛢️ سائل ثقيل (زيتي)';col='linear-gradient(#ffe066,#fab005)';h='55%';lbl='زيتي'}
+  else{st='🧱 صلب';col='repeating-linear-gradient(45deg,#e9ecef 0 8px,#dee2e6 8px 16px)';h='40%';lbl='صلب شمعي'}
+  $('#cstate').textContent=st;$('#cfill').style.background=col;$('#cfill').style.height=h;$('#cbk').textContent=lbl;
+  $('#csol').textContent=n<=4?'يذوب تمامًا (أواصر هيدروجينية مع الماء)':n<=6?'ذوبانه قليل':'لا يذوب تقريبًا (السلسلة الهيدروكاربونية الطويلة كارهة للماء)';
+}
+$('#nC').oninput=updChain;updChain();
+
+/* numbering game: display order C6..C1 */
+const atoms=[{l:'CH3',n:6,s:''},{l:'CH2',n:5,s:''},{l:'CH',n:4,s:'| Cl'},{l:'CH2',n:3,s:''},{l:'CH',n:2,s:'| C2H5'},{l:'COOH',n:1,s:''}];
+const tasks=[{t:'المهمة ١: اضغط على الكاربون رقم <b>1</b>',n:1},{t:'المهمة ٢: اضغط على الكاربون الذي يحمل مجموعة <b>الإيثيل</b> <span class="chem">C<sub>2</sub>H<sub>5</sub></span>',n:2},{t:'المهمة ٣: اضغط على الكاربون الذي يحمل ذرة <b>الكلور</b>',n:4},{t:'المهمة ٤: اضغط على آخر كاربون في السلسلة الرئيسية (يحدد اسم الألكان الأصلي)',n:6}];
+let ti=0;
+function drawChain(){
+  const el=$('#chain');el.innerHTML='';
+  atoms.forEach((a,i)=>{
+    const d=document.createElement('div');d.className='atom';
+    d.innerHTML=`<span class="num">C${a.n}</span>${F(a.l)}<span class="sub">${F(a.s)}</span>`;
+    d.onclick=()=>{
+      if(ti>=tasks.length)return;
+      if(a.n===tasks[ti].n){d.classList.add('hit','num-on');ti++;addScore(5);showTask()}
+      else{d.classList.remove('miss');void d.offsetWidth;d.classList.add('miss');
+        $('#numtask').innerHTML=tasks[ti].t+'<br><span style="color:var(--bad)">✗ حاول مرة أخرى — تذكّر: الترقيم يبدأ من كاربون COOH.</span>'}
+    };
+    el.appendChild(d);
+    if(i<atoms.length-1){const s=document.createElement('div');s.textContent='–';s.style.alignSelf='center';el.appendChild(s)}
+  });
+}
+function showTask(){
+  if(ti<tasks.length){$('#numtask').className='box';$('#numtask').innerHTML=tasks[ti].t}
+  else{$$('.atom').forEach(a=>a.classList.add('num-on'));$('#numtask').className='box ok';
+    $('#numtask').innerHTML='🎉 ممتاز! السلسلة 6 ذرات ← <b>hexanoic acid</b>، الكلور على C4 والإيثيل على C2، والمعوّضات ترتّب أبجديًا (chloro قبل ethyl):<div class="eq">4-chloro-2-ethylhexanoic acid</div>'}
+}
+$('#numreset').onclick=()=>{ti=0;drawChain();showTask()};drawChain();showTask();
+
+/* naming flashcards */
+const nameQs=[
+  {q:C('H–COOH'),o:['formic acid (methanoic acid)','acetic acid','benzoic acid','lactic acid']},
+  {q:C('CH3–COOH'),o:['acetic acid (ethanoic acid)','formic acid','propanoic acid','acrylic acid']},
+  {q:C('CH3–CH(OH)–COOH'),o:['lactic acid','acetic acid','salicylic acid','acrylic acid']},
+  {q:C('CH2=CH–COOH'),o:['acrylic acid = 2-propenoic acid','propanoic acid','lactic acid','2-butenoic acid']},
+  {q:C('C6H5–COOH'),o:['benzoic acid','salicylic acid','terephthalic acid','phenylpropanoic acid']},
+  {q:C('CH3(CH2)16COOH'),o:['stearic acid','palmitic acid','acetic acid','hexadecanoic acid']},
+  {q:C('HOOC–C6H4–COOH')+' (الموقعان 1 و 4)',o:['terephthalic acid = benzene-1,4-dicarboxylic acid','salicylic acid','benzoic acid','phthalic acid = benzene-1,2-dicarboxylic acid']},
+  {q:C('C6H4(OH)COOH')+' (OH بجانب COOH)',o:['salicylic acid = 2-hydroxybenzoic acid','benzoic acid','terephthalic acid','4-hydroxybenzoic acid']},
+  {q:C('C6H11–COOH')+' (حلقة سداسية مشبعة)',o:['cyclohexane carboxylic acid','benzoic acid','hexanoic acid','cyclopentane carboxylic acid']},
+  {q:C('C6H5–CH2CH2–COOH'),o:['3-phenylpropanoic acid','benzoic acid','2-phenylethanoic acid','phenylbutanoic acid']},
+  {q:'حلقة خماسية فيها آصرة مزدوجة بين C2 و C3 و COOH على C1',o:['2-cyclopentene carboxylic acid','cyclopentane carboxylic acid','2-cyclohexene carboxylic acid','pentenoic acid']}
+];
+let nqi=0,nq=shuffle(nameQs);
+function nextName(){
+  const q=nq[nqi%nq.length];
+  quiz($('#nameq'),[{q:`<div class="big" style="text-align:center;margin:8px 0">${q.q}</div>`,o:q.o,e:'',cb:()=>{
+    const b=document.createElement('button');b.className='btn pri';b.textContent='التالي ←';b.style.marginTop='8px';
+    b.onclick=()=>{nqi++;nextName()};$('#nameq').appendChild(b);}}]);
+  $('#nameq').insertAdjacentHTML('afterbegin',`<div class="hint">بطاقة ${nqi%nq.length+1} من ${nq.length}</div>`);
+}
+nextName();
+
+/* ========== 3. H-bond visual ========== */
+const T=(x,y,t,c='#222',s=20)=>`<text x="${x}" y="${y}" font-size="${s}" text-anchor="middle" fill="${c}">${t}</text>`;
+const L=(a,b,c,d)=>`<line x1="${a}" y1="${b}" x2="${c}" y2="${d}" stroke="#333" stroke-width="2.5"/>`;
+const HB=(a,b,c,d)=>`<line class="hbond" x1="${a}" y1="${b}" x2="${c}" y2="${d}"/>`;
+const OR='#d6336c',BL='#1c7ed6';
+const hviews={
+  acid:{svg:
+    T(40,97,'R')+L(52,90,88,90)+T(100,97,'C')+L(108,80,130,55)+L(114,84,136,59)+T(140,52,'O',OR)+L(108,100,130,126)+T(140,142,'O',BL)+L(152,136,168,136)+T(178,142,'H',BL)+
+    T(320,97,'R')+L(272,90,308,90)+T(260,97,'C')+L(252,80,230,55)+T(220,52,'O',BL)+L(208,46,192,46)+T(182,52,'H',BL)+L(252,100,230,126)+L(246,104,224,130)+T(220,142,'O',OR)+
+    HB(152,46,172,46)+HB(188,136,208,136)+T(180,180,'ثنائي (dimer) — آصرتان هيدروجينيتان','#e8590c',13),
+    info:'جزيئتا الحامض ترتبطان بـ <b>آصرتين هيدروجينيتين</b> مكوّنتين <b>ثنائيًا (dimer)</b> ← تحتاج طاقة أكبر لفصلها ← <b>درجة غليان أعلى</b> من الكحولات المقاربة في الكتلة.'},
+  alc:{svg:
+    T(50,97,'R')+L(62,90,98,90)+T(110,97,'O',BL)+L(122,90,142,90)+T(152,97,'H',BL)+HB(164,90,196,90)+T(210,97,'O',BL)+L(222,90,250,90)+T(262,97,'H',BL)+L(210,104,210,138)+T(210,158,'R')+
+    T(180,182,'آصرة هيدروجينية واحدة فقط','#e8590c',13),
+    info:'الكحول (<span class="chem">R–CH<sub>2</sub>OH … HO–CH<sub>2</sub>–R</span>) يكوّن <b>آصرة هيدروجينية واحدة</b> بين كل جزيئتين ← درجة غليان أقل من الحامض.'},
+  water:{svg:
+    T(70,107,'R')+L(82,100,118,100)+T(130,107,'C')+L(138,90,160,65)+L(144,94,166,69)+T(170,62,'O',OR)+L(138,110,160,136)+T(170,152,'O',BL)+L(182,146,200,146)+T(210,152,'H',BL)+
+    HB(182,56,214,40)+T(226,40,'H',BL)+L(236,34,252,28)+T(264,30,'O',OR)+L(276,28,292,36)+T(302,42,'H',BL)+
+    HB(222,146,250,146)+T(262,152,'O',OR)+L(256,160,246,174)+T(240,186,'H',BL)+L(272,160,282,174)+T(288,186,'H',BL)+
+    HB(170,162,170,174)+T(170,190,'H',BL)+
+    T(60,30,'H₂O','#1c7ed6',13),
+    info:'الحامض يكوّن أواصر هيدروجينية مع <b>الماء</b> (عبر C=O و O–H) ← لذلك الحوامض الصغيرة <span class="chem">C1–C4</span> <b>تذوب في الماء</b>. كلما طالت السلسلة R قلّ الذوبان.'}
+};
+function setH(k){$('#hsvg').innerHTML=hviews[k].svg;$('#hinfo').innerHTML=hviews[k].info;$$('#hbtns .btn').forEach(b=>b.classList.toggle('sel',b.dataset.h===k))}
+$$('#hbtns .btn').forEach(b=>b.onclick=()=>setH(b.dataset.h));setH('acid');
+
+/* bp ordering */
+const bpc=[
+  {k:'A',f:'CH3CH2CHO',n:'propanal (ألديهايد)',bp:48,mp:-81,why:'قطبي (C=O) لكن بدون أواصر هيدروجينية بين جزيئاته.'},
+  {k:'B',f:'CH3COCH3',n:'propanone (كيتون)',bp:56,mp:-95,why:'قطبي أكثر قليلًا من الألديهايد، بدون أواصر هيدروجينية.'},
+  {k:'C',f:'CH3CH2CH2OH',n:'1-propanol (كحول)',bp:97,mp:-126,why:'آصرة هيدروجينية واحدة بين الجزيئات.'},
+  {k:'D',f:'CH3CH2COOH',n:'propanoic acid (حامض)',bp:141,mp:-21,why:'آصرتان هيدروجينيتان (dimer) — الأعلى.'},
+  {k:'E',f:'CH3CH2CH3',n:'propane (ألكان)',bp:-42,mp:-188,why:'غير قطبي — قوى فاندرفالز ضعيفة فقط.'}
+];
+let picks=[];
+function drawBp(){
+  $('#bpcards').innerHTML='';
+  bpc.forEach(c=>{
+    const d=document.createElement('div');d.className='ocard'+(picks.includes(c.k)?' picked':'');
+    d.innerHTML=`<span class="rank">${picks.indexOf(c.k)+1}</span><div class="lbl">${c.k}</div>${C(c.f)}<div class="hint" style="font-size:.78rem">${c.n}</div>`;
+    d.onclick=()=>{if(picks.includes(c.k))picks=picks.filter(x=>x!==c.k);else picks.push(c.k);drawBp()};
+    $('#bpcards').appendChild(d);
+  });
+}
+drawBp();
+$('#bpreset').onclick=()=>{picks=[];drawBp();$('#bpres').innerHTML=''};
+$('#bpcheck').onclick=()=>{
+  if(picks.length<5){$('#bpres').innerHTML='<div class="box warn">رتّب كل البطاقات الخمس أولًا.</div>';return}
+  const right=picks.join('')==='DCBAE';
+  const tbl=[...bpc].sort((a,b)=>b.bp-a.bp).map(c=>`<tr><td><b>${c.k}</b> ${C(c.f)}</td><td class="chem">${c.bp} °C</td><td>${c.why}</td></tr>`).join('');
+  $('#bpres').innerHTML=`<div class="box ${right?'ok':'bad'}">${right?'🎉 صحيح! ':'❌ ترتيبك: '+picks.join(' &gt; ')+' — '}الترتيب الصحيح: <b class="chem">D &gt; C &gt; B &gt; A &gt; E</b></div><table>${tbl}</table>`;
+  if(right)addScore(20);
+};
+
+/* thermometer */
+function drawThermo(){
+  const t=+$('#temp').value;$('#tval').textContent=t+' °C';
+  $('#thermo').innerHTML=bpc.map(c=>{
+    let st,bg,txt;
+    if(t<c.mp){st='🧊 صلب';bg='repeating-linear-gradient(45deg,#dee2e6 0 6px,#ced4da 6px 12px)';txt='#495057'}
+    else if(t<c.bp){st='💧 سائل';bg='linear-gradient(#74c0fc,#4dabf7)';txt='#1864ab'}
+    else{st='💨 غاز';bg='#fff4e6';txt='#d9480f'}
+    const bubbles=(t<c.bp&&t>c.bp-12)?[10,30,55,75].map((x,i)=>`<span class="bub" style="left:${x}%;animation-delay:${i*.25}s"></span>`).join(''):'';
+    return `<div class="trow"><div>${C(c.f)}</div><div class="flask"><div class="lv" style="background:${bg};${st.includes('غاز')?'opacity:.5':''}"></div>${bubbles}</div><div class="st" style="color:${txt}">${st}</div></div>`;
+  }).join('');
+}
+$('#temp').oninput=drawThermo;drawThermo();
+
+/* ========== 4. acidity lab ========== */
+const acids=[
+  {f:'CH3COOH',pka:4.76,t:'ref',d:'المرجع: حامض الخليك.'},
+  {f:'HCOOH',pka:3.75,t:'ref',d:'لا توجد مجموعة ألكيل دافعة ← أقوى من حامض الخليك.'},
+  {f:'CH3CH2COOH',pka:4.87,t:'edg',d:'مجموعة إيثيل دافعة للإلكترونات ← أضعف قليلًا من الخليك.'},
+  {f:'(CH3)2CHCOOH',pka:4.86,t:'edg',d:'مجموعتا مثيل دافعتان على كاربون α.'},
+  {f:'(CH3)3CCOOH',pka:5.03,t:'edg',d:'ثلاث مجموعات مثيل دافعة ← الأضعف بين هذه.'},
+  {f:'ICH2COOH',pka:3.18,t:'ewg',d:'اليود ساحب لكنه الأقل كهروسلبية بين الهالوجينات.'},
+  {f:'BrCH2COOH',pka:2.90,t:'ewg',d:'البروم ساحب للإلكترونات.'},
+  {f:'ClCH2COOH',pka:2.86,t:'ewg',d:'الكلور ساحب للإلكترونات ← أقوى بـ ~80 مرة من الخليك.'},
+  {f:'FCH2COOH',pka:2.59,t:'ewg',d:'الفلور أعلى كهروسلبية ← أكبر سحب ← أقوى أحادي الهالوجين.'},
+  {f:'Cl2CHCOOH',pka:1.29,t:'ewg',d:'ذرتا كلور ← سحب مضاعف.'},
+  {f:'F2CHCOOH',pka:1.24,t:'ewg',d:'ذرتا فلور ← حامض قوي جدًا.'},
+  {f:'Cl3CCOOH',pka:0.65,t:'ewg',d:'ثلاث ذرات كلور.'},
+  {f:'F3CCOOH',pka:0.23,t:'ewg',d:'ثلاث ذرات فلور ← من أقوى الحوامض العضوية.'},
+  {f:'NCCH2COOH',pka:2.47,t:'ewg',d:'مجموعة السيانو –CN ساحبة قوية.'},
+  {f:'O2NCH2COOH',pka:1.68,t:'ewg',d:'مجموعة النايترو –NO₂ ساحبة قوية جدًا.'},
+  {f:'CH3CH2CHClCOOH',pka:2.86,t:'ewg',d:'Cl على الكاربون رقم 2 (قريب من COOH) ← تأثير قوي.'},
+  {f:'CH3CHClCH2COOH',pka:4.05,t:'ewg',d:'Cl على الكاربون رقم 3 ← التأثير يضعف مع البعد.'},
+  {f:'ClCH2CH2CH2COOH',pka:4.52,t:'ewg',d:'Cl على الكاربون رقم 4 ← تأثير ضعيف جدًا. <b>كلما ابتعد المعوّض قلّ تأثيره.</b>'}
+];
+const board=new Set();
+const lbl={ewg:'<span class="pill ewg">ساحب E.W.G</span>',edg:'<span class="pill edg">دافع E.D.G</span>',ref:'<span class="pill ref">مرجع</span>'};
+acids.forEach((a,i)=>{
+  const b=document.createElement('button');b.className='btn';b.innerHTML=F(a.f);
+  b.onclick=()=>{board.has(i)?board.delete(i):board.add(i);b.classList.toggle('sel',board.has(i));
+    const ka=Math.pow(10,4.76-a.pka);
+    $('#ainfo').innerHTML=`${C(a.f)} ${lbl[a.t]} — pKa = <b>${a.pka}</b><br>${a.d}<br><span class="hint">مقارنة بحامض الخليك: ${ka>=1?'أقوى بـ '+(ka>=10?Math.round(ka):ka.toFixed(1))+' مرة':'أضعف بـ '+(1/ka).toFixed(1)+' مرة'}</span>`;
+    drawBars()};
+  $('#abtns').appendChild(b);
+});
+function drawBars(){
+  const arr=[...board].map(i=>acids[i]).sort((a,b)=>a.pka-b.pka);
+  $('#abars').innerHTML=arr.length?'<div class="hint">⬆ الأقوى</div>'+arr.map(a=>`<div class="barrow"><div class="nm">${F(a.f)}</div><div><div class="bar" style="width:${Math.max(6,(5.5-a.pka)/5.5*100)}%;background:${a.t==='ewg'?'#fa5252':a.t==='edg'?'#339af0':'#adb5bd'}"></div></div><div class="chem">${a.pka}</div></div>`).join('')+'<div class="hint">⬇ الأضعف — (pKa أقل = حامض أقوى)</div>':'';
+}
+$('#aclear').onclick=()=>{board.clear();$$('#abtns .btn').forEach(b=>b.classList.remove('sel'));drawBars()};
+[0,7,10].forEach(i=>{board.add(i);$$('#abtns .btn')[i].classList.add('sel')});drawBars();
+
+quiz($('#q4'),[
+  {q:'أي الحوامض التالية هو الأقوى؟',o:[C('F2CHCOOH'),C('ClCH2COOH'),C('CH3COOH'),C('CH3CH2COOH')],e:'ذرتا فلور (الأعلى كهروسلبية) تسحبان الإلكترونات بقوة.'},
+  {q:'أي الحوامض التالية هو الأضعف؟',o:[C('(CH3)3CCOOH'),C('CH3CH2COOH'),C('(CH3)2CHCOOH'),C('HCOOH')],e:'ثلاث مجموعات ألكيل دافعة للإلكترونات تقلل الحامضية.'},
+  {q:'مجموعة '+C('–OCH3')+' (methoxy) حسب الملزمة تُعدّ:',o:['دافعة للإلكترونات E.D.G','ساحبة للإلكترونات E.W.G','لا تؤثر','هالوجين'],e:''},
+  {q:'كلما ابتعدت ذرة الكلور عن مجموعة COOH فإن الحامضية:',o:['تقل','تزداد','لا تتغير','يصبح الحامض قاعدة'],e:'التأثير الحثّي يضعف مع المسافة (جرّب أزرار CHCl في المختبر أعلاه).'}
+]);
+
+/* ========== 5. preparation ========== */
+const ox={
+  'CH3CH2OH (ethanol)':{s:[['CH3CH2OH','ethanol — كحول أولي'],['CH3CHO','ethanal — ألديهايد'],['CH3COOH','acetic acid — حامض ✔']]},
+  'CH3CH2CH2OH (1-propanol)':{s:[['CH3CH2CH2OH','1-propanol — كحول أولي'],['CH3CH2CHO','propanal'],['CH3CH2COOH','propanoic acid ✔']]},
+  '2-methyl-1-butanol':{s:[['CH3CH2CH(CH3)CH2OH','2-methyl-1-butanol'],['CH3CH2CH(CH3)CHO','2-methylbutanal'],['CH3CH2CH(CH3)COOH','2-methylbutanoic acid ✔']]},
+  'C6H5CHO (benzaldehyde)':{s:[['C6H5CHO','benzaldehyde — ألديهايد'],['C6H5COOH','benzoic acid ✔']]},
+  '2-propanol (ثانوي)':{s:[['CH3CH(OH)CH3','2-propanol — كحول ثانوي'],['CH3COCH3','acetone — كيتون']],stop:'⛔ توقف! الكحول الثانوي يتأكسد إلى <b>كيتون</b>، والكيتون لا يتأكسد إلى حامض بسهولة.'},
+  'tert-butanol (ثالثي)':{s:[['(CH3)3COH','2-methyl-2-propanol — كحول ثالثي']],stop:'⛔ لا يحدث تفاعل: الكحول الثالثي لا يحمل H على كاربون الـ OH فلا يتأكسد.'}
+};
+let oxK=Object.keys(ox)[0],oxI=0;
+Object.keys(ox).forEach(k=>{const b=document.createElement('button');b.className='btn';b.innerHTML=k.replace(/^([A-Z][\w()]+)/,m=>F(m));b.onclick=()=>{oxK=k;oxI=0;drawOx()};$('#oxbtns').appendChild(b)});
+function drawOx(){
+  $$('#oxbtns .btn').forEach((b,i)=>b.classList.toggle('sel',Object.keys(ox)[i]===oxK));
+  const d=ox[oxK],cur=d.s[oxI];
+  $('#oxnow').innerHTML=F(cur[0]);$('#oxmsg').innerHTML=cur[1];
+  $('#oxsteps').innerHTML=d.s.slice(1,oxI+1).map((s,i)=>`<div class="step"><div class="eq">${F(d.s[i][0])} <span class="arrow"><small>[O] / H⁺</small>⟶</span> ${F(s[0])}</div></div>`).join('');
+  const end=oxI===d.s.length-1;
+  $('#oxgo').disabled=false;
+  if(end&&oxI>0&&!d.stop) $('#oxsteps').insertAdjacentHTML('beforeend','<div class="step ok">🎉 حصلت على حامض كاربوكسيلي! أكسدة إضافية لن تغيّره. لاحظ: الكحول الأولي يحتاج <b>2[O]</b> (خطوتين).</div>');
+}
+$('#oxgo').onclick=()=>{
+  const d=ox[oxK];
+  if(oxI<d.s.length-1){oxI++;drawOx();if(oxI===d.s.length-1&&!d.stop)addScore(5)}
+  else if(d.stop) $('#oxsteps').insertAdjacentHTML('beforeend',`<div class="step bad">${d.stop}</div>`);
+  else $('#oxsteps').insertAdjacentHTML('beforeend','<div class="step warn">الحامض الكاربوكسيلي هو نهاية الأكسدة.</div>');
+};
+$('#oxreset').onclick=()=>{oxI=0;drawOx()};drawOx();
+
+/* hydrolysis */
+const hy=[['CH3COCl','acetyl chloride','CH3COOH','acetic acid'],['CH3(CH2)3COCl','pentanoyl chloride','CH3(CH2)3COOH','pentanoic acid'],['C6H5COCl','benzoyl chloride','C6H5COOH','benzoic acid'],['CH3CH2COBr','propanoyl bromide','CH3CH2COOH','propanoic acid']];
+let hyI=0;
+hy.forEach((h,i)=>{const b=document.createElement('button');b.className='btn'+(i?'':' sel');b.innerHTML=C(h[0]);b.onclick=()=>{hyI=i;$$('#hybtns .btn').forEach((x,j)=>x.classList.toggle('sel',j===i));$('#hysteps').innerHTML=''};$('#hybtns').appendChild(b)});
+$('#hygo').onclick=()=>{const h=hy[hyI],X=h[0].endsWith('Br')?'HBr':'HCl';
+  $('#hysteps').innerHTML=`<div class="step"><div class="eq">${F(h[0])} + H<sub>2</sub>O <span class="arrow"><small>Δ</small>⟶</span> <span class="g">${F(h[2])}</span> + ${X}</div><div class="hint">${h[1]} ← <b>${h[3]}</b> — ذرة الهالوجين X تُستبدل بـ OH ويتحرر ${X}.</div></div>`;addScore(2)};
+
+/* grignard */
+const gr=[
+  {x:'CH3CH2Cl',X:'Cl',rm:'CH3CH2MgCl',rc:'CH3CH2COOMgCl',p:'CH3CH2COOH',pn:'propanoic acid',c:2},
+  {x:'CH3Br',X:'Br',rm:'CH3MgBr',rc:'CH3COOMgBr',p:'CH3COOH',pn:'acetic acid',c:1},
+  {x:'CH3CH2CHBrCH3',X:'Br',rm:'CH3CH2CH(MgBr)CH3',rc:'CH3CH2CH(CH3)COOMgBr',p:'CH3CH2CH(CH3)COOH',pn:'2-methylbutanoic acid',c:4,nm:'2-bromobutane'},
+  {x:'C6H5Br',X:'Br',rm:'C6H5MgBr',rc:'C6H5COOMgBr',p:'C6H5COOH',pn:'benzoic acid',c:6}
+];
+let grI=0,grS=0;
+gr.forEach((g,i)=>{const b=document.createElement('button');b.className='btn'+(i?'':' sel');b.innerHTML=C(g.x);b.onclick=()=>{grI=i;grS=0;$$('#grbtns .btn').forEach((x,j)=>x.classList.toggle('sel',j===i));drawGr()};$('#grbtns').appendChild(b)});
+const grLabels=['① أضف Mg في إيثر جاف','② أضف CO₂ ثم H⁺','③ أضف H₂O (تحلل مائي)'];
+function drawGr(){
+  const g=gr[grI];
+  $('#grctrl').innerHTML='';
+  if(grS<3){const b=document.createElement('button');b.className='btn pri';b.textContent=grLabels[grS];b.onclick=()=>{grS++;drawGr();if(grS===3)addScore(5)};$('#grctrl').appendChild(b)}
+  const r=document.createElement('button');r.className='btn';r.textContent='↺';r.onclick=()=>{grS=0;drawGr()};$('#grctrl').appendChild(r);
+  const st=[
+    `<div class="eq">${F(g.x)} + Mg <span class="arrow"><small>dry ether</small>⟶</span> <b>${F(g.rm)}</b></div><div class="hint">تكوين كاشف كرينيارد <span class="chem">R–MgX</span>. يجب أن يكون الإيثر <b>جافًا</b> لأن الماء يحطم الكاشف.</div>`,
+    `<div class="eq">${F(g.rm)} + <span class="r">CO<sub>2</sub></span> <span class="arrow"><small>H⁺</small>⟶</span> <b>${F(g.rc)}</b></div><div class="hint">ذرة الكاربون من <span class="r">CO₂</span> تدخل الجزيئة ← هنا تُضاف ذرة كاربون جديدة!</div>`,
+    `<div class="eq">${F(g.rc)} + H<sub>2</sub>O ⟶ <span class="g">${F(g.p)}</span> + Mg(OH)${g.X}</div><div class="box ok">✔ الناتج: <b>${g.pn}</b> — عدد ذرات الكاربون: ${g.c} في R–X ← <b>${g.c+1}</b> في الحامض (زيادة ذرة واحدة).</div>`
+  ];
+  $('#grsteps').innerHTML=st.slice(0,grS).map(s=>`<div class="step">${s}</div>`).join('')||'<div class="hint">ابدأ بالخطوة ①</div>';
+}
+drawGr();
+
+quiz($('#q5'),[
+  {q:'من ملزمتك: حضّر <b>2-methylbutanoic acid</b> بطريقة كرينيارد. ما المادة الأولية؟',o:['2-bromobutane','1-bromobutane','2-bromopropane','bromoethane'],e:'2-bromobutane (4 ذرات C) + Mg ثم CO₂ ← حامض فيه 5 ذرات C والمثيل على C2.'},
+  {q:'حضّر <b>2-methylbutanoic acid</b> بطريقة الأكسدة. ما المادة الأولية؟',o:['2-methyl-1-butanol','2-methyl-2-butanol','2-butanol','pentanal'],e:'الكحول الأولي يتأكسد بـ 2[O] إلى حامض بنفس عدد ذرات الكاربون.'},
+  {q:'ناتج التحلل المائي لـ '+C('C6H5COCl')+' مع التسخين:',o:[C('C6H5COOH + HCl'),C('C6H5OH + HCl'),C('C6H5CHO + HCl'),C('C6H6 + CO2')],e:''}
+]);
+
+/* ========== 6. reactions ========== */
+const R=[
+  {R:'H',an:'methanoate (formate)',ac:'methanoic acid',nc:0},
+  {R:'CH3',an:'ethanoate (acetate)',ac:'ethanoic acid',nc:1,rh:['CH4','methane'],rr:['CH3–CH3','ethane']},
+  {R:'CH3CH2',an:'propanoate',ac:'propanoic acid',nc:2,rh:['CH3CH3','ethane'],rr:['CH3(CH2)2CH3','butane']},
+  {R:'CH3CH2CH2',an:'butanoate',ac:'butanoic acid',nc:3,rh:['CH3CH2CH3','propane'],rr:['CH3(CH2)4CH3','hexane']},
+  {R:'CH3(CH2)3',an:'pentanoate',ac:'pentanoic acid',nc:4,rh:['CH3(CH2)2CH3','butane'],rr:['CH3(CH2)6CH3','octane']},
+  {R:'CH3(CH2)4',an:'hexanoate',ac:'hexanoic acid',nc:5,rh:['CH3(CH2)3CH3','pentane'],rr:['CH3(CH2)8CH3','decane']},
+  {R:'C6H5',an:'benzoate',ac:'benzoic acid',nc:6,rh:['C6H6','benzene'],rr:['C6H5–C6H5','biphenyl']},
+  {R:'C5H9',an:'cyclopentanecarboxylate',ac:'cyclopentane carboxylic acid',nc:5,rh:['C5H10','cyclopentane'],rr:['C5H9–C5H9','bicyclopentyl']}
+];
+const alc=[['CH3','methyl','CH3OH'],['CH2CH3','ethyl','CH3CH2OH'],['CH2CH2CH3','propyl','CH3CH2CH2OH'],['(CH2)3CH3','butyl','CH3(CH2)3OH'],['(CH2)4CH3','pentyl','CH3(CH2)3CH2OH']];
+const fillSel=(s,arr,fn)=>{arr.forEach((a,i)=>{const o=document.createElement('option');o.value=i;o.textContent=fn(a);s.appendChild(o)})};
+const plain=s=>s.replace(/\d/g,d=>'₀₁₂₃₄₅₆₇₈₉'[d]);
+fillSel($('#slA'),R,a=>plain(a.R+'COOH')+'  — '+a.ac);
+fillSel($('#esA'),R,a=>plain(a.R+'COOH')+'  — '+a.ac);
+fillSel($('#esB'),alc,a=>plain(a[2])+'  — '+a[1]+' alcohol');
+fillSel($('#dcS'),R.slice(1),a=>plain(a.R+'COONa')+'  — sodium '+a.an);
+$('#slA').value=3;$('#esA').value=6;$('#esB').value=2;$('#dcS').value=2;
+
+$('#slgo').onclick=()=>{
+  const a=R[$('#slA').value],base=$('#slB').value,M=base==='KOH'?'K':'Na';
+  const salt=`${F(a.R)}COO<sup>−</sup>${M}<sup>+</sup>`;
+  const nm=(M==='K'?'potassium ':'sodium ')+a.an.split(' ')[0];
+  const eq=base==='NaHCO3'
+    ? `${F(a.R)}COOH + NaHCO<sub>3</sub> ⟶ ${salt} + H<sub>2</sub>O + <span class="r">CO<sub>2</sub>↑</span>`
+    : `${F(a.R)}COOH + ${base} ⟶ ${salt} + H<sub>2</sub>O`;
+  $('#slres').innerHTML=`<div class="step"><div class="eq">${eq}</div><div>الملح: <b class="chem">${nm}</b>${base==='NaHCO3'?'<div class="flash">🫧🫧🫧</div><div class="hint">فوران! خروج غاز CO₂ — اختبار عملي للكشف عن الحامض الكاربوكسيلي.</div>':''}</div></div>`;addScore(2);
+};
+
+$('#esgo').onclick=()=>{
+  const a=R[$('#esA').value],b=alc[$('#esB').value];
+  const ester=`${F(a.R)}COO${F(b[0])}`;
+  $('#esres').innerHTML=`<div class="step">
+    <div class="eq">${F(a.R)}–C(=O)–<span class="r">OH</span> + <span class="b">H</span>–O–${F(b[0])} <span class="arrow"><small>H⁺</small>⟶</span> ${F(a.R)}–C(=O)–O–${F(b[0])} + <span class="b">H</span><span class="r">OH</span></div>
+    <div class="eq">${F(a.R)}COOH + ${F(b[2])} <span class="arrow"><small>H⁺</small>⇌</span> <span class="g">${ester}</span> + H<sub>2</sub>O</div>
+    <div>اسم الاستر: <b class="chem">${b[1]} ${a.an.split(' ')[0]}</b> <span class="hint">(اسم الألكيل من الكحول + اسم الحامض بنهاية ate-)</span></div></div>`;addScore(2);
+};
+
+let dcMode='lime';
+$$('#dcm .btn').forEach(b=>b.onclick=()=>{dcMode=b.dataset.m;$$('#dcm .btn').forEach(x=>x.classList.toggle('sel',x===b));$('#dcres').innerHTML=''});
+$('#dcgo').onclick=()=>{
+  const a=R.slice(1)[$('#dcS').value];let h;
+  if(dcMode==='lime'){
+    h=`<div class="eq">${F(a.R)}COONa + NaOH <span class="arrow"><small>CaO / Δ</small>⟶</span> <span class="g">${F(a.rh[0])}</span> + Na<sub>2</sub>CO<sub>3</sub></div>
+       <div>الناتج: <b class="chem">${a.rh[1]}</b> — عدد ذرات C: ${a.nc+1} ← <b>${a.nc}</b> (نقص ذرة واحدة تخرج مع Na₂CO₃)</div>
+       <div class="hint">ويمكن البدء بالحامض نفسه: <span class="chem">R–COOH + 2NaOH →(CaO/Δ) R–H + Na<sub>2</sub>CO<sub>3</sub> (+H<sub>2</sub>O)</span></div>`;
+  }else{
+    h=`<div class="eq">2${F(a.R)}COONa + 2H<sub>2</sub>O <span class="arrow"><small>تحلل كهربائي</small>⟶</span> <span class="g">${F(a.rr[0])}</span> + 2CO<sub>2</sub> + 2NaOH + H<sub>2</sub>↑</div>
+       <div>الناتج: <b class="chem">${a.rr[1]}</b> — ترتبط مجموعتا R معًا: ${a.nc} + ${a.nc} = <b>${a.nc*2}</b> ذرة كاربون</div><div class="flash">⚡🔋</div>`;
+  }
+  $('#dcres').innerHTML=`<div class="step">${h}</div>`;addScore(2);
+};
+
+quiz($('#q6'),[
+  {q:'تفاعل '+C('CH3CH2CH2COONa')+' مع NaOH/CaO والتسخين يعطي:',o:['propane','butane','hexane','ethane'],e:'نزع مجموعة الكاربوكسيل: 4 ذرات C ← 3 ذرات C (propane).'},
+  {q:'التحلل الكهربائي لـ '+C('2CH3COONa')+' يعطي:',o:['ethane','methane','propane','butane'],e:'R–R = CH₃–CH₃'},
+  {q:'في الأسترة، الماء يتكوّن من:',o:['OH من الحامض و H من الكحول','H من الحامض و OH من الكحول','OH من الحامض و OH من الكحول','الحامض وحده'],e:''},
+  {q:'ناتج '+C('C6H5COOH')+' + '+C('CH3CH2CH2OH')+' / H⁺:',o:['propyl benzoate','benzyl propanoate','propyl benzene','phenyl propanoate'],e:''}
+]);
+
+/* ========== 7. final ========== */
+const bank=[
+  {q:'رتّب حسب قوة الحامضية:',o:['HCl &gt; RCOOH &gt; ROH','RCOOH &gt; HCl &gt; ROH','ROH &gt; RCOOH &gt; HCl','RCOOH &gt; ROH &gt; HCl']},
+  {q:'الاسم الشائع لـ '+C('HCOOH')+':',o:['formic acid','acetic acid','lactic acid','acrylic acid']},
+  {q:'الاسم النظامي لـ '+C('CH2=CH–COOH')+':',o:['2-propenoic acid','propanoic acid','2-butenoic acid','1-propenoic acid']},
+  {q:'الاسم النظامي لحامض التيرفثاليك:',o:['benzene-1,4-dicarboxylic acid','2-hydroxybenzoic acid','benzene-1,2-dicarboxylic acid','cyclohexane carboxylic acid']},
+  {q:'الاسم النظامي لحامض السالسليك:',o:['2-hydroxybenzoic acid','4-hydroxybenzoic acid','benzoic acid','2-methylbenzoic acid']},
+  {q:'الحوامض <span class="chem">C1–C4</span> في درجة حرارة الغرفة:',o:['سوائل خفيفة','سوائل ثقيلة','صلبة','غازات']},
+  {q:'الحوامض التي تحتوي على 10 ذرات كاربون فأكثر تكون:',o:['صلبة','سوائل خفيفة','غازات','سوائل زيتية']},
+  {q:'سبب ارتفاع درجة غليان الحوامض مقارنة بالكحولات:',o:['تكوين ثنائيات (dimer) بآصرتين هيدروجينيتين','لأنها غير قطبية','لأنها أخف وزنًا','لعدم وجود أواصر هيدروجينية']},
+  {q:'المركب الأعلى درجة غليان:',o:['propanoic acid','1-propanol','propanone','propanal']},
+  {q:'المركب الأقل درجة غليان:',o:['propane','propanal','propanone','1-propanol']},
+  {q:'أي المعوّضات التالية <b>ساحب</b> للإلكترونات؟',o:['–NO₂','–CH₃','–NH₂','–OCH₃']},
+  {q:'أي المعوّضات التالية <b>دافع</b> للإلكترونات؟',o:['–R (ألكيل)','–CN','–Cl','–SO₃H']},
+  {q:'الحامض الأقوى:',o:['F₂CHCOOH','ClCH₂COOH','CH₃COOH','(CH₃)₃CCOOH']},
+  {q:'أكسدة الإيثانول بـ 2[O]/H⁺ تعطي:',o:['acetic acid','formic acid','acetone','ethane']},
+  {q:'أكسدة البنزالديهايد تعطي:',o:['benzoic acid','phenol','benzene','benzyl alcohol']},
+  {q:C('CH3CH2Cl')+' + Mg (إيثر جاف) ثم CO₂/H⁺ ثم H₂O يعطي:',o:['propanoic acid','acetic acid','butanoic acid','ethanol']},
+  {q:'في طريقة كرينيارد، ذرة الكاربون الجديدة مصدرها:',o:['CO₂','الإيثر','Mg','الماء']},
+  {q:'لماذا يجب أن يكون الإيثر جافًا في تحضير كاشف كرينيارد؟',o:['لأن الماء يحطم الكاشف','لأن الإيثر يتبخر','لزيادة الحامضية','لأن Mg يذوب في الماء']},
+  {q:'التحلل المائي لـ R–COCl ينتج حامضًا و:',o:['HCl','Cl₂','NaCl','CO₂']},
+  {q:C('CH3CH2CH2COOH')+' + NaOH ⟶ ?',o:['sodium butanoate + H₂O','butane + Na₂CO₃','butyl alcohol','ester + H₂O']},
+  {q:C('CH3CH2CH2COONa')+' + NaOH (CaO/Δ) يعطي:',o:['propane + Na₂CO₃','butane + Na₂CO₃','hexane + CO₂','propanoic acid']},
+  {q:'التحلل الكهربائي لمحلول خلات الصوديوم '+C('CH3COONa')+' يعطي:',o:['ethane','methane','propane','ethene']},
+  {q:'حامض الهكسانويك + 1-pentanol / H⁺ يعطي:',o:['pentyl hexanoate','hexyl pentanoate','pentyl pentanoate','hexyl hexanoate']},
+  {q:'الحامض الذي يكون فيه C=O و OH على نفس ذرة الكاربون يُسمى مجموعة:',o:['كاربوكسيل','كاربونيل فقط','هيدروكسيل فقط','إستر']},
+  {q:'قيمة pKa لـ HCl حسب الملزمة:',o:['−7','4.7','15','7']}
+];
+let finalStarted=false,fq=[],fi=0,fs=0;
+function startFinal(){finalStarted=true;fq=shuffle(bank).slice(0,15);fi=0;fs=0;showF()}
+function showF(){
+  $('#fprog').style.width=(fi/fq.length*100)+'%';
+  if(fi>=fq.length){
+    const pct=Math.round(fs/fq.length*100);
+    $('#final').innerHTML=`<div class="flash">${pct>=90?'🏆':pct>=70?'🎉':pct>=50?'👍':'📚'}</div><h2 style="text-align:center">نتيجتك: ${fs} / ${fq.length} (${pct}%)</h2><p style="text-align:center" class="hint">${pct>=90?'ممتاز! أنت جاهز للامتحان.':pct>=70?'جيد جدًا، راجع الأسئلة الخاطئة.':'ارجع إلى المختبرات وجرّب مرة أخرى.'}</p><div style="text-align:center"><button class="btn pri" id="fagain">اختبار جديد ↺</button></div>`;
+    $('#fagain').onclick=startFinal;if(pct>=90)addScore(50);return;
+  }
+  const q=fq[fi];
+  quiz($('#final'),[{q:`<div class="hint">سؤال ${fi+1} من ${fq.length}</div>${q.q}`,o:q.o,e:'',cb:r=>{if(r)fs++;
+    const b=document.createElement('button');b.className='btn pri';b.textContent=fi+1<fq.length?'التالي ←':'النتيجة 🏁';b.style.marginTop='6px';b.onclick=()=>{fi++;showF()};$('#final').appendChild(b)}}]);
+}
+</script>
+</body>
+</html>
