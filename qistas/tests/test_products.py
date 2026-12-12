@@ -70,6 +70,17 @@ try:
     S2.set_stand({'board': 'bC', 'stand': 'عارضة السماعات'}); check('لوحة تدخل العارضة تاخذ أقل وزنها', S2.min_g('bC') == 40 and S2.det['bC'].min_raw and S2.state()['scales'][-1]['stand'] in ('عارضة السماعات', '') and S2.stand('bB:h2') == 'عارضة السماعات')
     S2.set_stand({'board': 'bA', 'stand': ''}); S2.set_min({'stand': 'عارضة السماعات', 'min_g': ''})
     check('لوحة طلعت من العارضة تبقى على رقمها، والعارضة رجعت تلقائي', S2.stand('bA') == '' and S2.min_g('bA') == 40 and S2.min_g('bB') is None and S2.det['bB:h2'].min_raw is None)
+    # القسم يجمع أكثر من عارضة
+    S2.set_stand({'board': 'bA', 'stand': 'عارضة الكيبلات'}); S2.set_sect({'stand': 'عارضة السماعات', 'section': 'الإكسسوارات'}); S2.set_sect({'stand': 'عارضة الكيبلات', 'section': ' الإكسسوارات '})
+    r = S2.set_min({'section': 'الإكسسوارات', 'min_g': 25})
+    check('قسم من عارضتين: أقل وزن ينضبط للقسم كله', r['boards'] == 3 and all(S2.sect(h) == 'الإكسسوارات' and S2.min_g(h) == 25 for h in ('bA', 'bB', 'bB:h2', 'bC')) and S2.sect(sid) == '' and S2.min_g(sid) == 15, (r, [S2.sect(h) for h in ('bA', 'bB', 'bC', sid)]))
+    S2.ensure('bD'); S2.set_stand({'board': 'bD', 'stand': 'عارضة الكيبلات'}); check('لوحة تدخل عارضة تاخذ قسمها', S2.sect('bD') == 'الإكسسوارات' and S2.min_g('bD') == 25)
+    S2.set_sect({'board': 'bD', 'section': ''}); check('لوحة تطلع من القسم', S2.sect('bD') == '' and S2.sect('bA') == 'الإكسسوارات')
+    S.set_sect({'board': sid, 'section': 'الهواتف'}); rp = S.report(time.time() - 3600, time.time() + 5)
+    check('التقرير يجمع حسب القسم', len(rp['sections']) == 1 and rp['sections'][0]['name'] == 'الهواتف' and rp['sections'][0]['taken'] == rp['total']['taken'] > 0 and all(h['sect'] == 'الهواتف' for h in rp['hooks']), rp['sections'])
+    for bad in ({'section': 'ماكو', 'min_g': 5}, {'stand': 'ماكو', 'section': 'x'}, {'board': 'bB:h2', 'section': 'x'}):
+        try: (S2.set_min if 'min_g' in bad else S2.set_sect)(bad); check('قسم أو عارضة مو موجودة = مرفوض', False, bad)
+        except ValueError: check('قسم أو عارضة مو موجودة = مرفوض', True)
     for bad in ({'stand': 'ماكو', 'min_g': 5}, {'board': 'bB:h2', 'min_g': 5}):
         try: S2.set_min(bad); check('عارضة مو موجودة أو چنگال بدل لوحة = مرفوض', False, bad)
         except ValueError: check('عارضة مو موجودة أو چنگال بدل لوحة = مرفوض', True)

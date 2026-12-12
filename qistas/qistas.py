@@ -310,6 +310,8 @@ def report_text(r, title):
     if T['waiting']: L.append('⏳ بعدها تنتظر البيع: %d' % T['waiting'])
     ex = [('📦 تعبئة', T['refill']), ('⚠️ مخالفات محتملة', T['viol']), ('🌙 بعد الدوام', T['night'])]
     if any(n for _, n in ex): L.append(' · '.join('%s %d' % p for p in ex if p[1]))
+    sg = [g for g in r.get('sections') or [] if g['missing'] or g['unsure']][:5]
+    if sg: L.append('حسب القسم: ' + '، '.join('«%s» ناقصة %d' % (g['name'] or 'بلا قسم', g['missing'] or g['unsure']) for g in sg))
     bad = [h for h in r['hooks'] if h['missing'] or h['unsure']][:5]
     if bad: L.append('أكثر العلّاگات نقص: ' + '، '.join('«%s» %d' % (h['name'], h['missing'] or h['unsure']) for h in bad))
     return '\n'.join(L)
@@ -341,7 +343,7 @@ def ev_out(e):
             'img': med(e.get('img')), 'img_after': med(e.get('img_a')), 'clip': med(e.get('clip')), 'clip_ready': bool(e.get('clip_done'))}
 def hook_out(x):
     return {k: x.get(k) for k in ('id', 'name', 'code', 'cam', 'online', 'calibrated', 'now', 'taken', 'back', 'out', 'fill', 'wait', 'alerts', 'staff', 'board', 'hook')} | {
-        'sensor_ok': x.get('sensor'), 'product': x.get('prod') or None, 'box_grams': x.get('box_g'), 'load_grams': x.get('load_g'), 'grams_calibrated': x.get('gpr'), 'min_grams': x.get('min_g'), 'stand': x.get('stand') or None, 'product_check': bool(x.get('chk'))}
+        'sensor_ok': x.get('sensor'), 'product': x.get('prod') or None, 'box_grams': x.get('box_g'), 'load_grams': x.get('load_g'), 'grams_calibrated': x.get('gpr'), 'min_grams': x.get('min_g'), 'stand': x.get('stand') or None, 'section': x.get('sect') or None, 'product_check': bool(x.get('chk'))}
 def flag_notify(e):
     if not has_notify(): return
     c = (S.cfg.get(e['sid']) or {}); img = S.p('img', e['img_a']) if e.get('img_a') else S.p('img', e['img']) if e.get('img') else None
@@ -606,7 +608,7 @@ class H(http.server.BaseHTTPRequestHandler):
         try:
             if p == '/api/it':   # أقل وزن لكل عارضة: حساب IT بس
                 if not self.is_it(): return self.send(403, {'error': 'هذا لحساب IT بس. ادخل برمز IT المكتوب بشاشة حاسبة المحل'})
-                r = S.set_stand(j) if 'stand' in j and 'min_g' not in j else S.set_min(j)
+                r = S.set_min(j) if 'min_g' in j else S.set_sect(j) if 'section' in j else S.set_stand(j) if 'stand' in j else S.set_min(j)
             elif p == '/api/scale': r = S.set(j)
             elif p == '/api/fix': r = S.fix(j)
             elif p == '/api/sold': r = S.sold(j)

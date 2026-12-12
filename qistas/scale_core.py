@@ -606,6 +606,22 @@ class Scales:
         return (self.cfg.get(self.parent(sid)) or {}).get('stand') or ''
     def _boards(self, stand=None):
         return sorted(x for x in self.cfg if self.parent(x) == x and (stand is None or (self.cfg[x].get('stand') or '') == stand))
+    # القسم اسم يجمع أكثر من عارضة (طلب المستخدم 2026-12-12 «ممكن نخلي اكثر من عارضة بقسم ونقسمهن على هالاساس»): cfg[board]['sect'].
+    # الترتيب: قسم ← عارضة ← لوحة ← چنگال. الصفحة تفلتر بالقسم، والتقرير يجمع حسب القسم، و«أقل وزن» ينضبط لقسم كامل.
+    def sect(self, sid):
+        return (self.cfg.get(self.parent(sid)) or {}).get('sect') or ''
+    def set_sect(self, j):
+        """{'stand': اسم العارضة أو 'board': رقم اللوحة, 'section': اسم القسم (فارغ = بلا قسم)}."""
+        sn = ' '.join(str(j.get('stand') or '').split()); b = str(j.get('board') or ''); name = ' '.join(str(j.get('section') or '').split())[:40]
+        with self.lock:
+            boards = self._boards(sn) if sn else [b]
+            if (sn and not boards) or (not sn and (b not in self.cfg or self.parent(b) != b)): raise ValueError('العارضة مو موجودة')
+            for x in boards:
+                if name: self.cfg[x]['sect'] = name
+                else: self.cfg[x].pop('sect', None)
+            self._dirty = True
+        self.log('[قسطاس] IT: %s %s' % ('العارضة «%s»' % sn if sn else 'اللوحة ' + b, ('صارت بالقسم «%s»' % name) if name else 'صارت بلا قسم'))
+        self.save(); return {'boards': len(boards), 'section': name}
     def set_stand(self, j):
         """{'board': رقم اللوحة, 'stand': اسم العارضة (فارغ = تطلع من العارضة)}. لوحة تدخل عارضة موجودة تاخذ «أقل وزن» مالتها."""
         b = str(j.get('board') or ''); name = ' '.join(str(j.get('stand') or '').split())[:40]
@@ -615,9 +631,10 @@ class Scales:
                 mates = [x for x in self._boards(name) if x != b]
                 self.cfg[b]['stand'] = name
                 if mates:
-                    m = self.cfg[mates[0]].get('min_g')
-                    if m: self.cfg[b]['min_g'] = m
-                    else: self.cfg[b].pop('min_g', None)
+                    for k in ('min_g', 'sect'):   # تاخذ أقل وزن العارضة وقسمها
+                        m = self.cfg[mates[0]].get(k)
+                        if m: self.cfg[b][k] = m
+                        else: self.cfg[b].pop(k, None)
             else: self.cfg[b].pop('stand', None)
             for s in self.cfg:
                 if self.parent(s) == b: self._min_sync(s)
@@ -630,17 +647,18 @@ class Scales:
         try: g = float(raw) if raw else 0.0
         except ValueError: raise ValueError('اكتب الوزن بالغرام (رقم)')
         if g != g or g < 0 or g > self.MIN_G_MAX: raise ValueError('أقل وزن من 1 لـ %d غرام (0 = تلقائي)' % self.MIN_G_MAX)
-        b = str(j.get('board') or ''); sn = ' '.join(str(j.get('stand') or '').split())
+        b = str(j.get('board') or ''); sn = ' '.join(str(j.get('stand') or '').split()); sc = ' '.join(str(j.get('section') or '').split())
         with self.lock:
-            boards = self._boards(sn) if sn else self._boards() if b == 'all' else [b]
-            if (sn and not boards) or (not sn and b != 'all' and (b not in self.cfg or self.parent(b) != b)): raise ValueError('العارضة مو موجودة')
+            boards = [x for x in self._boards() if (self.cfg[x].get('sect') or '') == sc] if sc else self._boards(sn) if sn else self._boards() if b == 'all' else [b]
+            if (sc and not boards): raise ValueError('القسم مو موجود')
+            if (sn and not boards) or (not sn and not sc and b != 'all' and (b not in self.cfg or self.parent(b) != b)): raise ValueError('العارضة مو موجودة')
             for x in boards:
                 if g: self.cfg[x]['min_g'] = round(g, 1)
                 else: self.cfg[x].pop('min_g', None)
             for s in self.cfg:
                 if self.parent(s) in boards: self._min_sync(s)
             self._dirty = True
-        self.log('[قسطاس] IT: أقل وزن %s = %s' % ('للعارضة «%s»' % sn if sn else 'لكل العارضات' if b == 'all' else 'للوحة ' + b, ('%g غرام' % g) if g else 'تلقائي'))
+        self.log('[قسطاس] IT: أقل وزن %s = %s' % ('للقسم «%s»' % sc if sc else 'للعارضة «%s»' % sn if sn else 'لكل العارضات' if b == 'all' else 'للوحة ' + b, ('%g غرام' % g) if g else 'تلقائي'))
         self.save(); return {'boards': len(boards), 'min_g': round(g, 1) if g else None}
     def set(self, j):
         with self.lock: return self._set(j)
@@ -710,9 +728,14 @@ class Scales:
             if not any(a.values()): continue
             h = H.setdefault(e['sid'], dict.fromkeys(K, 0))
             for k in K: h[k] += a[k]; tot[k] += a[k]
-        hooks = [{'id': sid, 'name': names.get(sid, (sid, ''))[0], 'code': names.get(sid, (sid, ''))[1]} | h for sid, h in H.items()]
+        hooks = [{'id': sid, 'name': names.get(sid, (sid, ''))[0], 'code': names.get(sid, (sid, ''))[1], 'stand': self.stand(sid), 'sect': self.sect(sid)} | h for sid, h in H.items()]
         hooks.sort(key=lambda x: (-x['missing'], -x['unsure'], -x['taken']))
-        return {'t0': t0, 't1': t1, 'total': tot, 'hooks': hooks}
+        SG = {}   # حسب القسم (بس إذا أكو قسم مسمّى)
+        for x in hooks:
+            g = SG.setdefault(x['sect'], dict.fromkeys(K, 0) | {'name': x['sect'], 'hooks': 0}); g['hooks'] += 1
+            for k in K: g[k] += x[k]
+        sections = sorted(SG.values(), key=lambda g: (-g['missing'], -g['unsure'], -g['taken'])) if any(SG) else []
+        return {'t0': t0, 't1': t1, 'total': tot, 'hooks': hooks, 'sections': sections}
 
     # ---------- للصفحة ----------
     def state(self, day=None):
@@ -730,7 +753,7 @@ class Scales:
                         'sensor': (sensor and tn - ((d.get('dead_h') or {}).get(sid) or 0) > 5) or not online, 'sat': bool(tn - ((d.get('sat_h') or {}).get(sid) or 0) < 30), 'board': self.parent(sid), 'hook': int(sid.split(':h')[1]) if ':h' in sid else 1,
                         'addr': d.get('addr') or '', 'fw': d.get('fw'), 'calibrated': bool(u), 'calibrating': sid in self.calib, 'moving': bool(det and det.moving),
                         'staff': [self.staff[sid][1], self.staff[sid][0]] if sid in self.staff and tn < self.staff[sid][0] else None,
-                        'stand': self.stand(sid), 'min_g': self.min_g(sid), 'min_on': bool(det and det.min_raw),
+                        'stand': self.stand(sid), 'sect': self.sect(sid), 'min_g': self.min_g(sid), 'min_on': bool(det and det.min_raw),
                         'gpr': bool(c.get('gpr')), 'gcal': (self.gcal.get(sid) or [0, 0, ''])[2] if tn - (self.gcal.get(sid) or [0])[0] < self.CALIB_S else '',
                         'prod': (self.prods.get(c.get('code') or '') or {}).get('name') or '', 'box_g': round(self.box_g(sid)) if self.box_g(sid) else None,
                         'load_g': round(self.load_g(sid)) if self.load_g(sid) is not None else None, 'chk': c.get('chk'),

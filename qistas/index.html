@@ -72,7 +72,7 @@ canvas{width:100%;height:60px;display:block;margin-top:8px}
 <div id="toast"></div><div id="flash" class="hide"></div>
 <script>
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let ST=null,TAB='scales',busy=0,editing=false;
+let ST=null,TAB='scales',busy=0,editing=false,SECT=null;
 const U=window.MZ_URLS||{img:f=>'/api/img?f='+encodeURIComponent(f),clip:f=>'/api/clip?f='+encodeURIComponent(f),snap:id=>'/api/cam.jpg?id='+encodeURIComponent(id)+'&t='+Date.now()};
 function ask(q,def,conf,list){return new Promise(res=>{$('#dlgq').textContent=q;const i=$('#dlgi');i.classList.toggle('hide',!!conf);i.value=def??'';
  $('#dlgl').innerHTML=(list||[]).map(x=>`<option value="${esc(x)}">`).join('');$('#dlg').classList.remove('hide');if(!conf)setTimeout(()=>i.focus(),50);
@@ -114,9 +114,11 @@ function rScales(){
   <div class="mut">تخيّل إنت الزبون: دوس وشوف شلون الوزن ينقص، وبعد ثواني يطلع الحدث بـ🔔 التنبيهات ويّا المقطع.</div>
   <div class="nums"><button class="b" data-demo="1">🖐 شيل علبة</button><button class="b" data-demo="2">شيل 2</button><button class="b s" data-demo="-1">↩ رجّع علبة</button></div></div>`;
  if(!S.length)h+=ST.demo?`<div class="card empty">⏳ ميزان التجربة يشتغل… ثواني.</div>`:`<div class="card empty">⏳ ما لگيت ولا ميزان بعد.<br><br>شغّل قطعة الميزان وخليها على نفس الشبكة.<br>إذا ما بانت بدقيقة: اكتب عنوانها بـ⚙️ الإعدادات.<br><br>ما عندك ميزان هسة؟<br><br><button class="b" data-demo="on">🧪 جرّب بلا ميزان</button></div>`;
- for(const s of S){
+ const QS=[...new Set(S.map(s=>s.sect||''))].sort((x,y)=>!x-!y||x.localeCompare(y,'ar'));if(SECT!=null&&!QS.includes(SECT))SECT=null;
+ if(QS.some(Boolean))h+=`<div class="nums" id="sectf" style="margin:0 0 10px">${[null,...QS].map(q=>`<button class="b ${q===SECT?'':'s'}" data-q="${q==null?'*':esc(q)}">${q==null?'الكل '+S.length:(q?esc(q):'بلا قسم')+' '+S.filter(s=>(s.sect||'')==q).length}</button>`).join('')}</div>`;
+ for(const s of S){if(SECT!=null&&(s.sect||'')!=SECT)continue;
   const warn=!s.online?'القطعة مو متصلة':!s.sensor?'الحسّاس ما يقرا (تأكد من السلك)':s.sat?'الحسّاس واصل حدّه (ثقيل كلش أو سلك مفصول)':'';
-  h+=`<div class="card" data-sid="${esc(s.id)}"><div class="row"><span class="dot ${s.online?'on':'off'}"></span><h2>${esc(s.name)}</h2>${s.stand?`<span class="tag">${esc(s.stand)}</span>`:''}<span class="sp"></span><button class="b s" data-a="rename">✏️</button></div>
+  h+=`<div class="card" data-sid="${esc(s.id)}"><div class="row"><span class="dot ${s.online?'on':'off'}"></span><h2>${esc(s.name)}</h2>${s.sect||s.stand?`<span class="tag">${esc([s.sect,s.stand].filter(Boolean).join(' · '))}</span>`:''}<span class="sp"></span><button class="b s" data-a="rename">✏️</button></div>
   ${warn?`<div class="warn">⚠ ${warn}</div>`:''}
   ${s.gcal=='hang'?`<div class="warn">👉 علّگ <b>الوزن المعروف</b> على الچنگال هسة… (عندك 3 دقايق)</div>`:s.gcal=='off'?`<div class="warn">✓ انعاير بالغرام. هسة شيل الوزن.</div>`:''}
   ${s.chk?`<div class="warn">🔄 انعلّگ شي جديد (${s.chk.g} غرام). شنو هو؟<div class="row" style="margin-top:8px">${(s.chk.cand||[]).map(c=>`<button class="b" data-a="pick" data-code="${esc(c.code)}">✓ ${esc(c.name)} (${c.n})</button>`).join('')}${s.code?`<button class="b s" data-a="same">نفس المنتج</button>`:''}<button class="b s" data-a="prod">منتج ثاني</button></div></div>`
@@ -147,6 +149,7 @@ $('#t-scales').addEventListener('focusin',e=>{if(e.target.matches('input,select'
 $('#t-scales').addEventListener('focusout',()=>setTimeout(()=>editing=false,300));
 $('#t-scales').addEventListener('change',async e=>{const a=e.target.dataset.a,sid=e.target.closest('[data-sid]')?.dataset.sid;if(!sid)return;
  try{if(a=='cam')await post('/api/scale',{id:sid,cam:e.target.value}),toast('✓ انربطت الكاميرا');if(a=='code')await post('/api/scale',{id:sid,code:e.target.value}),toast('✓ انحفظ الرمز');load()}catch(x){toast('❌ '+x.message)}});
+$('#t-scales').addEventListener('click',e=>{const b=e.target.closest('#sectf button');if(!b)return;SECT=b.dataset.q=='*'?null:b.dataset.q;render(true)});
 $('#t-scales').addEventListener('click',async e=>{const d=e.target.closest('button[data-demo]');if(!d)return;
  try{if(d.dataset.demo=='on'){await post('/api/demo',{on:1});toast('🧪 وضع التجربة اشتغل');}else{const n=+d.dataset.demo;await post('/api/demo_take',{n});toast(n>0?'🖐 شلت '+n+'… شوف الوزن':'↩ رجّعت علبة')}load()}catch(x){toast('❌ '+x.message)}});
 $('#t-scales').addEventListener('click',async e=>{const b=e.target.closest('button[data-a]');if(!b)return;const sid=b.closest('[data-sid]').dataset.sid,a=b.dataset.a;
@@ -205,6 +208,7 @@ async function rRep(force){
   <div style="text-align:center"><div class="big" style="color:${T.missing?'var(--bad)':'var(--ok)'}">${T.missing}</div><div class="mut">🚨 ناقصة بلا سبب</div></div></div>
   ${T.taken?`<div class="bar2">${P.map(p=>T[p[0]]?`<i style="width:${T[p[0]]/sum*100}%;background:${p[2]}"></i>`:'').join('')}</div><div class="lg2">${P.filter(p=>T[p[0]]).map(p=>`<span><b style="background:${p[2]}"></b>${p[1]} ${T[p[0]]}</span>`).join('')}</div>`:'<div class="mut" style="margin-top:10px">ماكو علبة طلعت بهاليوم.</div>'}
   <div class="rg"><div class="stat"><div class="big">${T.refill}</div><div class="mut">📦 تعبئة</div></div><div class="stat"><div class="big">${T.viol}</div><div class="mut">⚠️ مخالفات محتملة</div></div><div class="stat"><div class="big">${T.night}</div><div class="mut">🌙 بعد الدوام</div></div>${T.unsure?`<div class="stat" style="border:1px solid var(--warn)"><div class="big">${T.unsure}</div><div class="mut">❓ نقص وزن بلا عدد</div></div>`:''}</div></div>`;
+ if((r.sections||[]).length)h+=`<div class="card"><h3>📂 حسب القسم</h3><table class="rt"><thead><tr><th>القسم</th><th>طلعت</th><th>انباعت</th><th>رجعت</th><th>ناقصة</th></tr></thead><tbody>${r.sections.map(x=>`<tr><td>${x.name?esc(x.name):'بلا قسم'}</td><td>${x.taken}</td><td>${x.sold}</td><td>${x.back}</td><td style="${x.missing?'color:var(--bad);font-weight:700':''}">${x.missing}</td></tr>`).join('')}</tbody></table></div>`;
  if(r.hooks.length)h+=`<div class="card"><h3>كل علّاگة</h3><div class="mut">اللي بيها نقص تطلع أول.</div><table class="rt"><thead><tr><th>العلّاگة</th><th>طلعت</th><th>انباعت</th><th>رجعت</th><th>ناقصة</th></tr></thead><tbody>${r.hooks.map(x=>`<tr><td>${esc(x.name)}</td><td>${x.taken}</td><td>${x.sold}</td><td>${x.back}</td><td style="${x.missing?'color:var(--bad);font-weight:700':''}">${x.missing}</td></tr>`).join('')}</tbody></table></div>`;
  h+=`<div class="card"><h3>📨 التقرير اليومي</h3><div class="mut">وقت ما المحل يسد، يوصلك ملخص آخر 24 ساعة بالتلگرام أو تطبيق الهاتف.</div><label class="chk"><input type="checkbox" id="drep" ${ST.cfg.daily_report?'checked':''}><span>دزّه كل يوم وقت السدّة (${esc(ST.cfg.close)})</span></label><p><button class="b s" id="rsend">📨 دز التقرير هسه</button></p></div>`;
  $('#t-rep').innerHTML=h;
@@ -247,11 +251,16 @@ function itCard(){
   return (m!=null&&nog?`<div class="warn">⚠ ${nog==hs.length?'كل چنگالاتها':nog+' چنگال'} بلا معايرة غرام، فيبقى على التلقائي لحد ما ينعاير (⚖️ الموازين ← «⚖️ عاير الچنگال بالغرام»).</div>`:'')+
    (m!=null&&lo&&m>lo?`<div class="warn">⚠ الرقم أكبر من وزن العلبة (${esc(lo)} غرام): شيل علبة وحدة ما راح ينحسب.</div>`:'')};
  const bline=(b,hs,i,inS)=>`<div class="row" style="margin-top:6px"><span class="sp mut">لوحة ${i} · ${hs.length} چنگال · ${esc(hs.map(h=>h.name).slice(0,3).join('، '))}${hs.length>3?'…':''}</span><button class="b s" type="button" data-its="${esc(b)}">${inS?'↔ انقلها':'➕ حطها بعارضة'}</button></div>`;
- const rows=Object.entries(G).map(([n,bs])=>{const hs=bs.flatMap(x=>x[1]),m=hs[0].min_g;
-   return `<div style="${sep}"><b>عارضة «${esc(n)}»</b> <span class="mut">${bs.length} لوحة · ${hs.length} چنگال</span><div class="mut" style="margin-top:6px">أقل وزن لكل العارضة:</div>${minRow('s:'+n,m)}${warns(hs,m)}${bs.map(x=>bline(x[0],x[1],x[2],1)).join('')}</div>`}).join('')+
-  lone.map(([b,hs,i])=>`<div style="${sep}"><b>لوحة بلا عارضة</b>${bline(b,hs,i,0)}<div class="mut" style="margin-top:6px">أقل وزن لهاي اللوحة:</div>${minRow('b:'+b,hs[0].min_g)}${warns(hs,hs[0].min_g)}</div>`).join('');
+ const qb=(key,cur)=>`<button class="b s" type="button" data-itq="${esc(key)}">${cur?'📂 غيّر القسم':'📂 حطها بقسم'}</button>`;
+ const U=[];   // الوحدات: عارضة مسمّاة أو لوحة لحالها، وكل وحدة بقسمها
+ Object.entries(G).forEach(([n,bs])=>{const hs=bs.flatMap(x=>x[1]),m=hs[0].min_g,q=hs[0].sect||'';
+  U.push([q,`<div style="${sep}"><div class="row"><span class="sp"><b>عارضة «${esc(n)}»</b> <span class="mut">${bs.length} لوحة · ${hs.length} چنگال</span></span>${qb('s:'+n,q)}</div><div class="mut" style="margin-top:6px">أقل وزن لكل العارضة:</div>${minRow('s:'+n,m)}${warns(hs,m)}${bs.map(x=>bline(x[0],x[1],x[2],1)).join('')}</div>`])});
+ lone.forEach(([b,hs,i])=>U.push([hs[0].sect||'',`<div style="${sep}"><div class="row"><b class="sp">لوحة بلا عارضة</b>${qb('b:'+b,hs[0].sect)}</div>${bline(b,hs,i,0)}<div class="mut" style="margin-top:6px">أقل وزن لهاي اللوحة:</div>${minRow('b:'+b,hs[0].min_g)}${warns(hs,hs[0].min_g)}</div>`]));
+ const Q=[...new Set(U.map(u=>u[0]))].sort((x,y)=>!x-!y||x.localeCompare(y,'ar'));
+ const rows=Q.map(q=>{const us=U.filter(u=>u[0]==q);
+  return (Q.some(Boolean)?`<div class="row" style="margin-top:16px;padding:8px 10px;border-radius:10px;background:var(--card2)"><span class="sp"><b>${q?'📂 قسم «'+esc(q)+'»':'بلا قسم'}</b> <span class="mut">${us.length} عارضة</span></span>${q?`<button class="b s" type="button" data-itx="${esc(q)}">⚖️ وزن القسم</button>`:''}</div>`:'')+us.map(u=>u[1]).join('')}).join('');
  return `<div class="card" id="itc" style="border-color:var(--acc)"><h3>🛠 حساب IT: أقل وزن لكل عارضة</h3>
-  <div class="mut">العارضة اسم يجمع لوحة أو أكثر. أي تغيّر بالوزن <b>أقل</b> من الرقم، العارضة ما تحسبه ولا تهتم بيه. اتركه فارغ = تلقائي (ثلث وزن العلبة).</div>
+  <div class="mut">الترتيب: <b>قسم</b> ← <b>عارضة</b> ← لوحة. العارضة تجمع لوحة أو أكثر، والقسم يجمع عارضة أو أكثر. أي تغيّر بالوزن <b>أقل</b> من الرقم، العارضة ما تحسبه ولا تهتم بيه. اتركه فارغ = تلقائي (ثلث وزن العلبة).</div>
   ${rows||'<div class="mut" style="margin-top:8px">ماكو لوحة مربوطة بعد.</div>'}
   ${Object.keys(B).length>1?`<div style="${sep}"><b>كل العارضات مرة وحدة</b><div class="row" style="margin-top:6px"><input class="sp" data-itv="all" inputmode="decimal" dir="ltr" placeholder="تلقائي"><span>غرام</span><button class="b s" type="button" data-itb="all">طبّق على الكل</button></div></div>`:''}</div>`}
 function rSet(force){
@@ -297,7 +306,12 @@ function rSet(force){
 $('#t-set').addEventListener('focusin',()=>editing=true);$('#t-set').addEventListener('focusout',()=>setTimeout(()=>editing=false,300));
 $('#t-set').addEventListener('submit',async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));f.scales=f.scales.split(/[,،\s]+/).filter(Boolean);if(!f.tg_token)delete f.tg_token;
  try{await post('/api/settings',f);toast('✓ انحفظ');await load();rSet(true)}catch(x){toast('❌ '+x.message)}});
-$('#t-set').addEventListener('click',async e=>{const ib=e.target.dataset&&e.target.dataset.itb,is=e.target.dataset&&e.target.dataset.its;
+$('#t-set').addEventListener('click',async e=>{const D=e.target.dataset||{},ib=D.itb,is=D.its,iq=D.itq,ix=D.itx;
+ if(iq){const names=[...new Set(ST.scales.map(s=>s.sect).filter(Boolean))],st=iq.startsWith('s:'),id=iq.slice(2),cur=(ST.scales.find(s=>st?s.stand==id:s.board==id)||{}).sect||'';
+  const v=await ask('شنو اسم القسم؟ مثل: الإكسسوارات، الهواتف (فارغ = بلا قسم)',cur,false,names);if(v==null)return;
+  try{await post('/api/it',Object.assign(st?{stand:id}:{board:id},{section:v}));await load();rSet(true);toast(v.trim()?'✓ صارت بالقسم «'+v.trim()+'»':'✓ صارت بلا قسم')}catch(x){toast('❌ '+x.message)}return}
+ if(ix){const v=await ask('أقل وزن بالغرام لكل عارضات القسم «'+ix+'»؟ (فارغ = تلقائي)','');if(v==null)return;const g=v.trim().replace(',','.');
+  try{await post('/api/it',{section:ix,min_g:g});await load();rSet(true);toast(g&&+g?'✓ القسم كله: أقل وزن '+g+' غرام':'✓ القسم كله رجع تلقائي')}catch(x){toast('❌ '+x.message)}return}
  if(is){const names=[...new Set(ST.scales.map(s=>s.stand).filter(Boolean))],cur=(ST.scales.find(s=>s.board==is)||{}).stand||'';
   const v=await ask('شنو اسم العارضة اللي بيها هاي اللوحة؟ (فارغ = تطلع من العارضة)',cur,false,names);if(v==null)return;
   try{await post('/api/it',{board:is,stand:v});await load();rSet(true);toast(v.trim()?'✓ اللوحة صارت بالعارضة «'+v.trim()+'»':'✓ اللوحة طلعت من العارضة')}catch(x){toast('❌ '+x.message)}return}
