@@ -122,6 +122,29 @@ ul{padding-inline-start:20px;margin:.3em 0}
 .say .bub2{background:none;border:0;padding:0;color:var(--mute);font-size:14.5px}
 .rx{direction:ltr;text-align:center;margin:.6em 0;line-height:2.3}
 h2 .rx{font-weight:500;font-size:19px;margin-top:.4em}
+.chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:10px 0}
+.chip{border:2px solid var(--line);background:var(--bg);border-radius:14px;padding:6px 13px;min-height:44px;box-shadow:0 3px 0 var(--line);direction:ltr}
+.chip:active{transform:translateY(3px);box-shadow:none}
+.chip.on{background:var(--rose);color:var(--bg);border-color:var(--rose);box-shadow:0 3px 0 light-dark(#7d2545,#a85a78)}
+.mis{background:var(--soft);border-radius:14px;padding:8px 14px;margin:8px 0;font-weight:500;line-height:1.7;animation:pop .35s}
+.mis.ok{background:var(--okbg);color:var(--ok)}
+.stage{background:var(--bg);border-radius:20px;padding:12px;margin:10px 0;text-align:center;position:relative;overflow:hidden}
+.out2{direction:ltr;text-align:center;font-weight:600;font-size:18px;min-height:2.2em;line-height:1.6}
+.lbl{font-size:14px;color:var(--mute);margin:8px 0 -4px;text-align:center}
+.skip{display:block;margin:12px auto 0;color:var(--mute);font-size:13px;text-decoration:underline;min-height:36px}
+.lit{height:16px;border-radius:8px;margin-top:8px;transition:background .8s;background:#a9c5e6}
+.g3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.emo{font-size:36px;background:var(--bg);border:2px solid var(--line);border-radius:18px;padding:6px 2px;box-shadow:0 3px 0 var(--line);line-height:1.3}
+.emo small{display:block;font-size:12.5px}.emo:disabled{opacity:.4;box-shadow:none}
+.fls{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;direction:ltr;text-align:center}
+.fl b{display:block;color:var(--rose)}.fl small,.fl em{font-style:normal;font-size:12.5px;display:block;line-height:1.3}.fl em{min-height:1.4em;font-weight:600;color:var(--rose)}
+.fl.bo{animation:pop .4s}
+.sl{display:inline-block;min-width:108px;border-bottom:4px solid;padding:2px 8px;margin:6px 4px;font-weight:600}
+.gd{border-color:var(--gold)}.pk{border-color:var(--pink)}
+mark.gd{background:#f6dfa0;color:#3b2430;border-radius:6px;padding:0 4px}mark.pk{background:var(--soft);color:inherit;border-radius:6px;padding:0 4px}
+.cut{direction:ltr;font-size:18px;font-weight:600;display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap;min-height:3.4em}
+.cut span{transition:transform .45s;display:inline-block}
+.big{font-size:74px;line-height:1.25;min-height:96px}
 .left{font-weight:600;color:var(--rose);font-size:19px;animation:pulse 1.4s infinite}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.mol .bd,.mol line{stroke-dashoffset:0}}
 </style>
@@ -173,6 +196,7 @@ const cap=s=>`<p style="text-align:center">${s}</p>`;
 /* المحتوى: ['l',عنوان,شرح] أو ['q',سؤال,[الصحيح أولاً...],تفسير] */
 const L=[
 {n:'مجموعة الكاربوكسيل',s:[
+['x','مختبر الحامضية','acid'],
 ['l','تعرّف على البطلة',COOH+`<p>كاربونيل [[C=O]] + هيدروكسيل [[–OH]] على الكاربون نفسه = <b>كاربوكسيل</b>.</p><div class="eq">[[R–COOH]] &nbsp;·&nbsp; [[–CO2H]]</div>`],
 ['q','المجموعة الفعالة في الحوامض الكربوكسيلية:',['–COOH','–CHO','–OH','–CO–'],'كاربونيل + هيدروكسيل.'],
 ['l','حوامض... لكن ضعيفة',`<p>هيدروجين [[O–H]] ينفصل كبروتون [[H⁺]]، لكن جزئياً فقط.</p><div class="eq">[[HCl, H2SO4, HNO3, H3PO4 > RCOOH > ROH]]</div><p>مقياس القوة pKa: كلما <b>قلّ</b> زادت قوة الحامض.</p><div class="eq">[[HCl]] −7 &nbsp;·&nbsp; [[RCOOH]] ≈ 4.7 &nbsp;·&nbsp; [[CH3OH]] ≈ 15</div>`],
@@ -184,6 +208,7 @@ const L=[
 ['q','أضعف حامض:',['(CH3)3CCOOH','(CH3)2CHCOOH','CH3CH2COOH'],'ثلاث مجموعات مثيل مانحة.'],
 ['q','رتّب من الأقوى حامضية إلى الأضعف:<div class="rx" style="font-size:16px;text-align:left">A: 2-chlorobenzoic acid<br>B: benzoic acid<br>C: 3-aminobenzoic acid<br>D: 2,3-dimethylbenzoic acid<br>E: 3,4-difluorobenzoic acid</div>',['E > A > B > C > D','A > E > B > D > C','D > C > B > A > E'],'ذرتا F ثم Cl (ساحبة) ثم البنزويك، ثم NH₂ المانحة، ثم مجموعتا مثيل.']]},
 {n:'الأسماء الشائعة',s:[
+['x','من أين جاءت الأسماء؟','src'],
 ['l','أسماء من مصادرها',`<table><tr><td>[[HCOOH]]</td><td>((formic acid)) · النمل</td></tr><tr><td>[[CH3COOH]]</td><td>((acetic acid)) · الخل</td></tr><tr><td>[[CH3CH(OH)COOH]]</td><td>((lactic acid)) · اللبن</td></tr><tr><td>[[CH2=CHCOOH]]</td><td>((acrylic acid))</td></tr><tr><td>[[CH3(CH2)16COOH]]</td><td>((stearic acid)) · الدهون</td></tr></table>`],
 ['q','الاسم الشائع لـ [[HCOOH]]:',['formic acid','acetic acid','lactic acid'],'من النمل.'],
 ['q','[[CH3CH(OH)COOH]] هو:',['lactic acid','acrylic acid','stearic acid'],'حامض اللبن.'],
@@ -192,6 +217,7 @@ const L=[
 ['q','[[CH2=CH–COOH]] اسمه الشائع:',['acrylic acid','acetic acid','formic acid'],'واسمه النظامي 2-propenoic acid.'],
 ['q','[[CH3(CH2)16COOH]]:',['stearic acid','lactic acid','acrylic acid'],'18 ذرة كاربون، من الدهون.']]},
 {n:'التسمية النظامية',s:[
+['x','ابنِ الجزيء وسمِّه','build'],
 ['l','أربع قواعد',`<ul><li>أطول سلسلة <b>تحتوي كاربون COOH</b>.</li><li>كاربون COOH هو <b>رقم 1</b>.</li><li>المعوّضات بترتيب <b>أبجدي</b>.</li><li>الاسم: alkan<s>e</s> + <b>oic acid</b>.</li></ul><div class="eq">propane ⟶ ((propanoic acid))</div>`],
 ['q','الكاربون رقم 1 هو:',['كاربون الكاربوكسيل','الكاربون الطرفي البعيد','الحامل للمعوّض'],'دائماً كاربون COOH.'],
 ['l','جرّب معي',`<div class="eq">[[CH3CH2CH(Cl)CH2CH(C2H5)COOH]]</div><p>كم ذرة في السلسلة؟ {{6 ← hexanoic}}</p><p>موقع Cl؟ {{4}} &nbsp; موقع ethyl؟ {{2}}</p><p>الاسم: {{((4-chloro-2-ethylhexanoic acid))}}</p>`],
@@ -202,6 +228,7 @@ const L=[
 ['q','الاسم النظامي لحامض السالسليك:',['2-hydroxybenzoic acid','4-hydroxybenzoic acid','benzene-1,4-dicarboxylic acid'],'OH على الموقع 2.'],
 ['q','[[C6H5CH2CH2COOH]]:',['3-phenylpropanoic acid','2-phenylpropanoic acid','benzoic acid'],'الفنيل على الكاربون 3.']]},
 {n:'الخواص الفيزيائية',s:[
+['x','سباق الغليان','boil'],
 ['l','سائل أم صلب؟',BEAKERS+`<table><tr><td>C1 – C4</td><td>سوائل خفيفة</td></tr><tr><td>C5 – C9</td><td>سوائل ثقيلة</td></tr><tr><td>C10 فأكثر</td><td>صلبة</td></tr></table>`],
 ['q','الحوامض من C5 إلى C9:',['سوائل ثقيلة','سوائل خفيفة','مواد صلبة'],'C1–C4 خفيفة، C10+ صلبة.'],
 ['l','لماذا تغلي بصعوبة؟',DIMER+`<p>كل جزيئتين ترتبطان <b>بآصرتين هيدروجينيتين</b> (ثنائي)، لذلك درجة غليانها <b>أعلى من الكحولات</b>.</p><p>وتذوب الصغيرة منها في الماء لأنها تكوّن أواصر هيدروجينية معه.</p>`],
@@ -210,6 +237,7 @@ const L=[
 ['q','رتّب من الأعلى غلياناً إلى الأقل:<div class="rx" style="font-size:16px;text-align:left">A: CH₃CH₂CHO (ألديهايد)<br>B: CH₃COCH₃ (كيتون)<br>C: CH₃CH₂CH₂OH (كحول)<br>D: CH₃CH₂COOH (حامض)<br>E: CH₃CH₂CH₃ (ألكان)</div>',['D > C > B > A > E','C > D > B > A > E','D > C > A > B > E'],'حامض > كحول > كيتون > ألديهايد > ألكان.'],
 ['q','أقل درجة غليان:',['CH3CH2CH3','CH3CH2CHO','CH3CH2CH2OH'],'الألكان: قوى فاندرفالز فقط.']]},
 {n:'طرق التحضير',s:[
+['x','ورشة التحضير','prep'],
 ['l','١. الأكسدة',`<div class="eq">[[R–CH2OH =([O]/H⁺)> R–CHO =([O]/H⁺)> R–COOH]]</div><div class="rx">[[CH3CH2OH =(2[O])> ]] {{[[CH3COOH]]}}</div><div class="rx">[[C6H5CHO =([O])> ]] {{[[C6H5COOH]] benzoic acid}}</div><div class="rx">((2-methylbutanol)) [[=(2[O])>]] {{((2-methylbutanoic acid))}}</div><p>عدد ذرات الكاربون لا يتغير.</p>`],
 ['q','الأكسدة التامة للإيثانول تعطي:',['CH3COOH','CH3CHO','HCOOH'],'كحول أولي ← ألديهايد ← حامض.'],
 ['l','٢. التحلل المائي لهاليدات الأسيل',`<div class="eq">[[R–COX + H2O =(Δ)> R–COOH + HX]]</div><div class="rx">[[C6H5COCl + H2O =(Δ)> ]] {{[[C6H5COOH + HCl]]}}</div>`],
@@ -219,6 +247,7 @@ const L=[
 ['q','لتحضير ((2-methylbutanoic acid)) بكرينيارد نبدأ بـ:',['2-bromobutane','1-bromobutane','2-bromopentane'],'4 ذرات + CO₂.'],
 ['q','يُحضّر كاشف كرينيارد في:',['إيثر جاف','ماء','كحول'],'الماء يحطم الكاشف.']]},
 {n:'تفاعلات الحامض',s:[
+['x','مصنع العطور','scent'],
 ['l','١. تكوين الأملاح',`<div class="eq">[[RCOOH + NaOH => RCOONa + H2O]]</div><div class="rx">[[CH3CH2CH2COOH + NaOH => ]] {{[[CH3CH2CH2COONa + H2O]] · ((sodium butanoate))}}</div><p>الاسم: ic acid ⟵ <b>ate</b>.</p>`],
 ['q','[[CH3CH2CH2COOH + NaOH]] يعطي:',['sodium butanoate + H₂O','sodium propanoate + H₂O','butane + Na₂CO₃'],'حامض + قاعدة = ملح + ماء.'],
 ['l','٢. تكوين الإستر',`<div class="eq">[[RCOOH + R′OH <=(H⁺)> RCOOR′ + H2O]]</div><div class="rx">((hexanoic acid)) + ((1-pentanol)) ⟶ {{((pentyl hexanoate)) + [[H2O]]}}</div><div class="rx">((benzoic acid)) + ((1-propanol)) ⟶ {{((propyl benzoate)) + [[H2O]]}}</div>`],
@@ -228,6 +257,7 @@ const L=[
 ['q','التحليل الكهربائي لـ [[CH3COONa]]:',['ethane','methane','propane'],'CH₃–CH₃.'],
 ['q','في تفاعل الأسترة يتكوّن مع الإستر:',['H2O','H2','CO2'],'OH من الحامض + H من الكحول.']]},
 {n:'هاليدات الحامض',s:[
+['x','بدّل القطعة','swap'],
 ['l','عائلة المشتقات',`<p>نبدّل [[–OH]] في الحامض فنحصل على:</p><div class="g2"><div>`+HALIDE+`((acyl halide))<br>هاليد الحامض</div><div>`+ESTER+`((ester))<br>إستر</div><div>`+AMIDE+`((amide))<br>أميد</div><div>`+ANHY+`((acid anhydride))<br>أنهيدريد</div></div>`],
 ['q','[[R–CO–O–CO–R]] هو:',['anhydride','ester','amide','acyl halide'],'جزيئتا حامض فقدتا ماء.'],
 ['l','تسمية هاليد الحامض',HALIDE+`<div class="eq">alkane ⟶ alkanoic acid ⟶ <b>alkanoyl halide</b></div><p>X = chloride, fluoride, bromide, iodide</p><div class="rx">[[CH3CH2CH2COBr]] ⟶ {{((butanoyl bromide))}}</div><div class="rx">[[C6H5COI]] ⟶ {{((benzoyl iodide))}}</div><p>على حلقة: <b>carbonyl halide</b></p>`+ring('h',[[1,'COBr']])+cap('{{((cyclohexane carbonyl bromide))}}')],
@@ -238,11 +268,13 @@ const L=[
 ['q','[[CH3CH2C≡CCH(CH3)COCl]]:',['2-methyl-3-hexynoyl chloride','5-methyl-3-hexynoyl chloride','2-methyl-3-hexenoyl chloride'],'آصرة ثلاثية: yn.'],
 ['q',ring('b',[[1,'COCl'],[3,'CH2CH2CH2CH3']])+'الاسم:',['3-butylbenzoyl chloride','4-butylbenzoyl chloride','3-butylbenzoic acid'],'كاربون الحلقة الحامل لـ COCl رقم 1.']]},
 {n:'الأنهيدريدات',s:[
+['x','ادمج حامضين','anhy'],
 ['l','التسمية سهلة',ANHY+`<p>نبدّل كلمة acid بكلمة <b>anhydride</b>.</p><div class="rx">[[CH3CO–O–COCH3]] ⟶ {{((ethanoic anhydride)) أو acetic anhydride}}</div><div class="rx">[[CH3CH2CO–O–COCH2CH3]] ⟶ {{((propanoic anhydride))}}</div><div class="rx">[[C6H5CO–O–COC6H5]] ⟶ {{((benzoic anhydride))}}</div><p><b>المختلط:</b> نذكر الحامضين أبجدياً.</p><div class="rx">[[CH3CO–O–CO(CH2)5CH3]] ⟶ {{((ethanoic heptanoic anhydride))}}</div><div class="rx">[[CH3CH2CO–O–COC6H5]] ⟶ {{((benzoic propanoic anhydride))}}</div>`],
 ['q','[[CH3CO–O–COCH3]]:',['ethanoic anhydride','methanoic anhydride','ethyl ethanoate'],'ويسمى acetic anhydride.'],
 ['q','[[CH3CH2CO–O–COC6H5]]:',['benzoic propanoic anhydride','propanoic benzoic anhydride','propyl benzoate'],'أبجدياً: b قبل p.'],
 ['q','[[CH3CO–O–COCH2(CH2)4CH3]]:',['ethanoic heptanoic anhydride','ethanoic hexanoic anhydride','heptyl ethanoate'],'الطرف الثاني 7 ذرات.']]},
 {n:'الإسترات: تسمية وتحضير',s:[
+['x','ركّب اسم الإستر','ename'],
 ['l','اسم من كلمتين',ESTER+`<p>الأولى من الكحول: <b>alkyl</b> · الثانية من الحامض: <b>alkanoate</b></p><div class="rx">[[CH3CH2CH2COOCH2CH3]] ⟶ {{((ethyl butanoate))}}</div><div class="rx">[[CH3(CH2)5COOCH(CH3)2]] ⟶ {{((isopropyl heptanoate))}}</div><div class="rx">[[C6H5COOC6H5]] ⟶ {{((phenyl benzoate))}}</div><div class="rx">[[CH3CH2CH(C2H5)CH2COOCH2CH3]] ⟶ {{((ethyl 3-ethylpentanoate))}}</div>`],
 ['q','[[CH3CH2CH2COOCH2CH3]]:',['ethyl butanoate','butyl ethanoate','propyl propanoate'],'ethyl من الكحول، butanoate من الحامض.'],
 ['q','[[CH3(CH2)4CH=CHCH2COOCH3]]:',['methyl 3-nonenoate','methyl 3-octenoate','nonyl methanoate'],'9 ذرات والآصرة المزدوجة من C3.'],
@@ -252,6 +284,7 @@ const L=[
 ['q','((hexanoyl bromide)) + ((cyclohexanol)) بوجود NaOH:',['cyclohexyl hexanoate + HBr','hexyl cyclohexanoate + HBr','hexanoic acid + HBr'],'RCOX + R′OH ⟵ RCOOR′ + HX.'],
 ['q','الأنهيدريد مع الكحول يعطي:',['إستر + حامض كربوكسيلي','إستر + ماء','إستر + HX'],'نصف الأنهيدريد يصير إستراً والآخر حامضاً.']]},
 {n:'تفاعلات الإسترات',s:[
+['x','اقطع الإستر','ecut'],
 ['l','١. التحلل المائي',`<div class="eq">[[RCOOR′ + H2O <=(H⁺)> RCOOH + R′OH]]</div><p>عكس الأسترة تماماً.</p><div class="rx">((isopropyl hexanoate)) + [[H2O]] ⟶ {{((hexanoic acid)) + ((2-propanol))}}</div>`],
 ['q','التحلل المائي الحامضي لـ ((cyclobutyl benzoate)):',['benzoic acid + cyclobutanol','benzyl alcohol + cyclobutanol','sodium benzoate + cyclobutanol'],'إستر + ماء ⇌ حامض + كحول.'],
 ['l','٢. الاختزال بـ LiAlH₄',`<div class="eq">[[RCOOR′ =(LiAlH4)> RCH2OH + R′OH]]</div><p>يعطي <b>كحولين</b>.</p><div class="rx">[[CH3CH2CH2COOCH2CH3]] ⟶ {{[[CH3CH2CH2CH2OH + CH3CH2OH]]}}</div>`],
@@ -260,6 +293,7 @@ const L=[
 ['q','تصبّن الدهون بـ NaOH يعطي الصابون مع:',['glycerol','ethanol','glucose'],'الكليسرول: كحول ثلاثي الهيدروكسيل.'],
 ['q','[[RCOOR′ + NaOH =(Δ)>]]',['RCOONa + R′OH','RCOOH + R′ONa','RCH2OH + R′OH'],'ملح الحامض + كحول.']]},
 {n:'الأميدات',s:[
+['x','غيّر الأميد','amide'],
 ['l','مجموعة الأميد',AMIDE+`<p>أبسط مثال صناعي هو اليوريا:</p><div class="eq">[[2NH3 + CO2 =(150–200°C/ضغط)> NH2–CO–NH2 + H2O]]</div><p><b>التصنيف حسب ما يتصل بالنتروجين:</b></p><table><tr><td>[[R–CO–NH2]]</td><td>أولي 1°</td></tr><tr><td>[[R–CO–NHR]]</td><td>ثانوي 2°</td></tr><tr><td>[[R–CO–NR2]]</td><td>ثالثي 3°</td></tr></table>`],
 ['q','[[R–CO–NHR]] أميد:',['ثانوي','أولي','ثالثي'],'ذرة H واحدة على النتروجين.'],
 ['l','الغليان والذوبان',`<p>الآصرة الهيدروجينية تحتاج H مرتبطة بـ <b>F أو O أو N</b>.</p><p>الأولي فيه [[N–H]] اثنتان، الثانوي واحدة، الثالثي لا شيء.</p><div class="eq">درجة الغليان: 1° > 2° > 3°</div><p>وتذوب الأميدات في الماء بتكوين أواصر هيدروجينية معه.</p>`],
@@ -291,28 +325,120 @@ let st={stars:[],xp:0};try{st=JSON.parse(localStorage.getItem('cx-acids-v2'))||s
 const save=()=>{try{localStorage.setItem('cx-acids-v2',JSON.stringify(st))}catch(e){}};
 const starStr=n=>'★'.repeat(n)+'☆'.repeat(3-n);
 
-function home(){const done=L.filter((_,i)=>st.stars[i]).length;
+let clean=[];const cl=()=>{clean.forEach(f=>{try{f()}catch(e){}});clean=[]};
+const PRE=['','meth','eth','prop','but','pent','hex','hept','oct'];
+const chipRow=(id,a,sel=-1)=>`<div class="chips" id="${id}">${a.map((t,i)=>`<button class="chip${i===sel?' on':''}" data-i="${i}">${t}</button>`).join('')}</div>`;
+const onChip=(el,id,fn)=>el.querySelector('#'+id).onclick=e=>{const b=e.target.closest('.chip');if(!b)return;el.querySelectorAll('#'+id+' .chip').forEach(x=>x.classList.toggle('on',x===b));S.tap();fn(+b.dataset.i,b)};
+const mis=(el,t,ok)=>{const m=el.querySelector('.mis');m.innerHTML=t;m.classList.toggle('ok',!!ok);m.style.animation='none';m.offsetWidth;m.style.animation=''};
+const centre=b=>{const r=b.getBoundingClientRect();return[r.left+r.width/2,r.top+r.height/2]};
+const nm=t=>`<bdi class="nm" dir="ltr">${t}</bdi>`,wob=e=>e.animate([{transform:'translateX(7px)'},{transform:'translateX(-7px)'},{transform:'none'}],260);
+const FLASK=`<svg viewBox="0 0 160 150" style="width:120px" id="fk"><path d="M64 14 V52 L26 118 Q18 136 38 136 H122 Q142 136 134 118 L96 52 V14" style="fill:var(--card);stroke:var(--ink);stroke-width:4;stroke-linejoin:round"/><path id="lq" d="M46 92 H114 L128 118 Q134 130 122 130 H38 Q26 130 32 118Z" fill="#e88fab" style="transition:fill .6s"/><line x1="56" y1="14" x2="104" y2="14" style="stroke:var(--ink);stroke-width:5;stroke-linecap:round"/><circle class="bub" cx="64" cy="120" r="5" fill="#fff"/><circle class="bub" cx="92" cy="122" r="4" fill="#fff" style="animation-delay:.9s"/></svg>`;
+const EXP={
+acid(el,done){el.innerHTML=`<div class="mis">ضع كل مادة في الماء وراقب: من يطلق بروتونات H⁺ أكثر؟ جرّب الثلاث.</div>${chipRow('c',['HCl','CH3COOH','CH3CH2OH'].map(F))}<div class="stage"><canvas width="600" height="300" style="width:100%;display:block"></canvas><div class="lit"></div><small>ورقة زهرة الشمس</small></div><div class="out2" dir="rtl" style="direction:rtl"></div>`;
+  const c=el.querySelector('canvas').getContext('2d'),seen=new Set(),D=[[14,'#d6345a','Cl⁻','HCl','تأيّن كامل: حامض معدني قوي'],[3,'#f3a9bf','RCOO⁻','RCOOH','تأيّن جزئي: حامض ضعيف'],[0,'#a9c5e6','','ROH','لا يتأيّن: الكحول أضعف بكثير']];let P=[],on=true;
+  const loop=()=>{if(!on)return;c.clearRect(0,0,600,300);c.fillStyle='rgba(150,195,235,.3)';c.fillRect(0,70,600,230);
+    P.forEach(p=>{p.age++;p.x+=p.vx;p.y+=p.vy;if(p.y>80&&p.vy>1.2)p.vy*=.92;if(p.x<p.r||p.x>600-p.r)p.vx*=-1;if(p.y>300-p.r)p.vy=-Math.abs(p.vy);if(p.y<74+p.r&&p.age>60)p.vy=Math.abs(p.vy);
+      if(p.split&&p.age>80){p.split=0;p.t=p.a;p.c='#b23d67';P.push({x:p.x,y:p.y,vx:(Math.random()-.5)*6,vy:(Math.random()-.5)*6,r:17,c:'#e9b949',tc:'#3b2430',t:'H⁺',age:61});S.pop()}
+      c.beginPath();c.arc(p.x,p.y,p.r,0,7);c.fillStyle=p.c;c.fill();c.fillStyle=p.tc||'#fff';c.font='600 '+(p.r>20?17:16)+'px Readex Pro,sans-serif';c.textAlign='center';c.fillText(p.t,p.x,p.y+6)});requestAnimationFrame(loop)};
+  onChip(el,'c',i=>{P=[...Array(14)].map((_,k)=>({x:50+Math.random()*500,y:-30-Math.random()*220,vx:(Math.random()-.5)*2,vy:3+Math.random()*2,r:32,c:'#e88fab',t:D[i][3],a:D[i][2],split:k<D[i][0],age:0}));
+    el.querySelector('.lit').style.background=D[i][1];el.querySelector('.out2').textContent=D[i][4];seen.add(i);
+    if(seen.size===3)setTimeout(()=>{mis(el,'النتيجة: الحوامض المعدنية > الكربوكسيلية > الكحولات',1);done()},2200)});
+  clean.push(()=>on=false);loop()},
+src(el,done){const IT=[['🐜','النمل','formic acid','HCOOH'],['🍶','الخل','acetic acid','CH3COOH'],['🥛','اللبن الرائب','lactic acid','CH3CH(OH)COOH'],['💊','الأسبرين','salicylic acid','C6H4(OH)COOH'],['🧼','الدهون والصابون','stearic acid','CH3(CH2)16COOH'],['👕','البوليستر','terephthalic acid','C6H4(COOH)2']];let n=0;
+  el.innerHTML=`<div class="mis">اضغط كل مصدر لتستخلص منه حامضه. اجمع الستة.</div><div class="g3">${IT.map((x,i)=>`<button class="emo" data-i="${i}">${x[0]}<small>${x[1]}</small></button>`).join('')}</div><div class="stage"><svg viewBox="0 0 120 130" style="width:96px"><clipPath id="vc"><path d="M42 8 V96 Q42 118 60 118 Q78 118 78 96 V8Z"/></clipPath><g clip-path="url(#vc)"><rect id="lv" x="40" y="120" width="40" height="130" fill="#e88fab" style="transition:transform .6s"/></g><path d="M40 8 V96 Q40 120 60 120 Q80 120 80 96 V8" style="fill:none;stroke:var(--ink);stroke-width:4"/></svg><div class="out2">؟</div></div>`;
+  el.querySelector('.g3').onclick=e=>{const b=e.target.closest('.emo');if(!b||b.disabled)return;b.disabled=true;S.tap();const x=IT[b.dataset.i],[x1,y1]=centre(b),[x2,y2]=centre(el.querySelector('svg')),d=document.createElement('div');
+    d.className='fly';d.style.cssText=`left:${x1}px;top:${y1}px;font-size:30px`;d.textContent='💧';document.body.append(d);
+    d.animate([{transform:'translate(-50%,-50%)'},{transform:`translate(${x2-x1-15}px,${y2-y1-15}px) scale(.6)`}],{duration:RM?1:600,easing:'ease-in'}).onfinish=()=>{d.remove();n++;el.querySelector('#lv').style.transform=`translateY(${-n*17}px)`;el.querySelector('.out2').innerHTML=nm(x[2])+'<br>'+F(x[3]);S.pop();burst(x2,y2,8);if(n===6){mis(el,'جمعت الأسماء الشائعة الستة!',1);done()}}}},
+build(el,done){const T=['butanoic acid','3-methylbutanoic acid','4-chloro-2-ethylhexanoic acid'],CY=['','methyl','chloro','ethyl'],SF={methyl:'CH₃',chloro:'Cl',ethyl:'C₂H₅'};let n=3,sub={},m=0;
+  el.innerHTML=`<div class="mis"></div><div class="stage"><svg class="mol" viewBox="0 0 620 190" style="max-width:none"></svg><div class="out2"></div></div><div class="chips"><button class="chip" id="mi">− كاربون</button><button class="chip" id="pl">+ كاربون</button></div><p class="lbl">اضغط أي ذرة كاربون لتضع عليها معوّضاً (اضغط مجدداً للتبديل)</p>`;
+  const name=()=>{for(const p in sub){const L={methyl:1,ethyl:2}[sub[p]];if(L&&n-p<L)return''}const g={};Object.keys(sub).forEach(p=>(g[sub[p]]=g[sub[p]]||[]).push(+p));return Object.keys(g).sort().map(t=>g[t].sort((a,b)=>a-b).join(',')+'-'+(g[t].length>1?'di':'')+t).join('-')+PRE[n]+'anoic acid'};
+  const X=k=>540-(k-1)*62,Y=k=>k%2?112:84;
+  const draw=()=>{let h='';for(let k=1;k<n;k++)h+=`<line x1="${X(k)}" y1="${Y(k)}" x2="${X(k+1)}" y2="${Y(k+1)}" style="stroke:var(--mute);stroke-width:5"/>`;
+    for(let k=n;k>=1;k--){const x=X(k),y=Y(k),t=sub[k];if(t)h+=`<line x1="${x}" y1="${y}" x2="${x}" y2="${y-48}" style="stroke:var(--mute);stroke-width:4"/><g class="at"><circle cx="${x}" cy="${y-52}" r="18" fill="${t==='chloro'?'#6fc3a2':'#e9b949'}"/><text x="${x}" y="${y-47}" text-anchor="middle" style="font-size:12px;fill:#3b2430">${SF[t]}</text></g>`;
+      h+=`<g data-k="${k}" style="cursor:pointer"><circle cx="${x}" cy="${y}" r="21" fill="${k===1?'#e8799b':'#6b4656'}"/><text x="${x}" y="${y+5}" text-anchor="middle" style="fill:#fff;font-size:14px">C</text></g><text x="${x}" y="${y+44}" text-anchor="middle" style="fill:var(--rose);font-size:17px">${k}</text>`}
+    h+=`<text x="564" y="118" style="font-size:15px">OOH</text>`;const sv=el.querySelector('svg'),x0=X(Math.max(n,4))-40;sv.setAttribute('viewBox',`${x0} 0 ${620-x0} 175`);sv.innerHTML=h;
+    const v=name();el.querySelector('.out2').innerHTML=v?nm(v):'<span dir="rtl" style="color:var(--bad);font-size:15px">المعوّض جعل السلسلة أطول! اختر موقعاً أقرب إلى COOH</span>';
+    if(m<3&&v===T[m]){m++;S.ok();burst(...centre(el.querySelector('.out2')));if(m===3){mis(el,'ممتاز! أتقنت قواعد التسمية: أطول سلسلة، الترقيم من COOH، ترتيب أبجدي.',1);done()}else task()}};
+  const task=()=>mis(el,`المهمة ${m+1} من 3: ابنِ ${nm(T[m])}`);
+  el.querySelector('svg').onclick=e=>{const g=e.target.closest('[data-k]');if(!g)return;const k=+g.dataset.k;if(k===1){S.bad();return}S.tap();const t=CY[(CY.indexOf(sub[k]||'')+1)%4];if(t)sub[k]=t;else delete sub[k];draw()};
+  el.querySelector('#pl').onclick=()=>{S.tap();n=Math.min(7,n+1);draw()};el.querySelector('#mi').onclick=()=>{S.tap();n=Math.max(1,n-1);for(const p in sub)if(p>n)delete sub[p];draw()};
+  task();draw()},
+boil(el,done){const FL=[['A','ألديهايد',48],['B','كيتون',56],['C','كحول',97],['D','حامض',141],['E','ألكان',-42]];let t=-60,iv,fin=false;
+  const fs=b=>`<svg viewBox="0 0 80 100"><path d="M18 70 H62 L69 84 Q71 90 64 90 H16 Q9 90 11 84Z" fill="${b?'#e9b949':'#e88fab'}"/>${b?'<circle class="bub" cx="32" cy="76" r="4" fill="#fff"/><circle class="bub" cx="46" cy="80" r="3" fill="#fff" style="animation-delay:.5s;animation-duration:1s"/><circle class="bub" cx="40" cy="40" r="7" fill="var(--mute)" opacity=".5" style="animation-delay:.2s"/>':''}<path d="M30 10 V38 L10 82 Q6 92 16 92 H64 Q74 92 70 82 L50 38 V10" style="fill:none;stroke:var(--ink);stroke-width:3"/></svg>`;
+  el.innerHTML=`<div class="mis">خمسة مركبات متقاربة الحجم. اضغط زر اللهب باستمرار: من يغلي أولاً ومن يصمد للأخير؟</div><div class="stage"><div class="fls">${FL.map((f,i)=>`<div class="fl" id="f${i}">${fs(0)}<b>${f[0]}</b><small>${f[1]}</small><em></em></div>`).join('')}</div></div><div class="out2">−60°C</div><div class="bar"><i style="animation:none;transition:none;background:linear-gradient(90deg,#9ec5e8,#e88fab,#d6345a)"></i></div><div class="chips"><button class="chip on" id="fire" style="font-size:20px;padding:10px 30px;touch-action:none;user-select:none;-webkit-user-select:none">🔥 سخّن</button></div>`;
+  const stop=()=>clearInterval(iv),up=d=>{if(fin)return;t=Math.min(150,t+d);el.querySelector('.out2').textContent=Math.round(t)+'°C';el.querySelector('.bar i').style.width=(t+60)/2.1+'%';
+    FL.forEach((f,i)=>{const e=el.querySelector('#f'+i);if(t>=f[2]&&!e.dataset.b){e.dataset.b=1;e.classList.add('bo');e.querySelector('svg').outerHTML=fs(1);e.querySelector('em').textContent=f[2]+'°C';S.pop();buzz(20)}});
+    if(t>=141){fin=true;stop();mis(el,'الترتيب: D > C > B > A > E. الحامض يصمد للأخير لأن جزيئاته ترتبط ثنائيات بآصرتين هيدروجينيتين.',1);done()}};
+  const f=el.querySelector('#fire');f.onpointerdown=()=>{stop();iv=setInterval(()=>up(1.3),30)};f.onpointerup=f.onpointerleave=f.onpointercancel=stop;f.onclick=()=>up(4);f.oncontextmenu=e=>e.preventDefault();clean.push(stop)},
+prep(el,done){const R={ox:'[O] / H⁺',h2o:'H₂O / Δ',mg:'Mg / dry ether',co2:'CO₂',h3o:'H₂O / H⁺'},MS=[['حضّر '+nm('acetic acid')+' من الإيثانول','CH3CH2OH',[['ox','CH3CHO'],['ox','CH3COOH']]],['حضّر '+nm('benzoic acid')+' من benzoyl chloride','C6H5COCl',[['h2o','C6H5COOH + HCl']]],['حضّر '+nm('propanoic acid')+' من ethyl chloride (تحتاج ذرة كاربون إضافية!)','CH3CH2Cl',[['mg','CH3CH2MgCl'],['co2','CH3CH2COOMgCl'],['h3o','CH3CH2COOH + Mg(OH)Cl']]]];let m=0,k=0,busy=false;
+  el.innerHTML=`<div class="mis"></div><div class="stage">${FLASK}<div class="out2"></div><div id="hs" style="direction:ltr;font-size:13px;color:var(--mute);line-height:1.9"></div></div><p class="lbl">اختر الكاشف المناسب لكل خطوة</p><div class="chips" id="rg">${Object.keys(R).map(r=>`<button class="chip" data-r="${r}">${R[r]}</button>`).join('')}</div>`;
+  const show=()=>{const M_=MS[m];mis(el,`المهمة ${m+1} من 3: ${M_[0]}`);el.querySelector('.out2').innerHTML=F(k?M_[2][k-1][1]:M_[1]);el.querySelector('#lq').style.fill=['#e88fab','#e9b949','#9a8fdc','#6fc3a2'][k];el.querySelector('#hs').innerHTML=k?[M_[1],...M_[2].slice(0,k).map(x=>x[1])].map(F).join(' ⟶ '):''};
+  el.querySelector('#rg').onclick=e=>{const b=e.target.closest('.chip');if(!b||busy)return;const st=MS[m][2][k];
+    if(b.dataset.r===st[0]){k++;S.ok();burst(...centre(el.querySelector('#fk')));el.querySelector('#fk').animate([{transform:'rotate(-14deg)'},{transform:'rotate(14deg)'},{transform:'none'}],420);show();
+      if(k===MS[m][2].length){if(m===2){mis(el,'أتقنت الطرق الثلاث: الأكسدة، التحلل المائي، كرينيارد (+1 كاربون).',1);done()}else{busy=true;setTimeout(()=>{busy=false;m++;k=0;show()},1300)}}}
+    else{S.bad();wob(b);el.querySelector('#hs').innerHTML='<span dir="rtl">هذا الكاشف لا ينفع هنا، جرّب غيره</span>'}};show()},
+scent(el,done){const A=[['methanoic','H'],['ethanoic','CH3'],['butanoic','CH3CH2CH2']],B=[['methyl','CH3','methanol'],['ethyl','CH2CH3','ethanol'],['propyl','CH2CH2CH3','1-propanol'],['pentyl','CH2(CH2)3CH3','1-pentanol']],FR={'ethanoic|pentyl':['🍌','الموز'],'butanoic|ethyl':['🍍','الأناناس'],'butanoic|methyl':['🍏','التفاح'],'ethanoic|propyl':['🍐','الكمثرى']},T=[['🍌','pentyl ethanoate'],['🍍','ethyl butanoate'],['🍏','methyl butanoate']];let a=0,b=0,m=0;
+  el.innerHTML=`<div class="mis"></div><p class="lbl">الحامض</p>${chipRow('ca',A.map(x=>x[0]+' acid'),0)}<p class="lbl">الكحول</p>${chipRow('cb',B.map(x=>x[2]),0)}<div class="chips"><button class="chip on" id="mix" style="direction:rtl">امزج مع H⁺</button></div><div class="stage"><div class="big">🧪</div><div class="out2"></div><small></small></div>`;
+  const task=()=>mis(el,`المهمة ${m+1} من 3: اصنع عطر ${T[m][0]} واسمه ${nm(T[m][1])}. أي حامض وأي كحول تحتاج؟`);
+  onChip(el,'ca',i=>a=i);onChip(el,'cb',i=>b=i);
+  el.querySelector('#mix').onclick=()=>{const name=B[b][0]+' '+A[a][0].replace('oic','oate'),fr=FR[A[a][0]+'|'+B[b][0]],g=el.querySelector('.big');g.textContent=fr?fr[0]:'🧪';g.animate([{transform:'scale(.2) rotate(-30deg)'},{transform:'scale(1.3)'},{transform:'none'}],500);
+    el.querySelector('.out2').innerHTML=nm(name)+'<br>'+F(A[a][1]+'COO'+B[b][1])+' + H<sub>2</sub>O';el.querySelector('.stage small').textContent=fr?'رائحة '+fr[1]:'إستر عطري';
+    if(m<3&&name===T[m][1]){m++;S.ok();burst(...centre(g));if(m===3){mis(el,'القاعدة: الكلمة الأولى من الكحول (alkyl) والثانية من الحامض (oate).',1);done()}else task()}else{S.pop();if(m<3)wob(el.querySelector('.mis'))}};task()},
+swap(el,done){const PC=[['OH',COOH,'carboxylic acid','الحامض الأصلي'],['X هالوجين',HALIDE,'acyl halide','هاليد الحامض'],['OR′',ESTER,'ester','إستر'],['NH₂',AMIDE,'amide','أميد'],['O–COR',ANHY,'acid anhydride','أنهيدريد']],HL=['chloride','bromide','fluoride','iodide'],HS=['Cl','Br','F','I'],seen=new Set();let n=4,h=1,ok2=false;
+  el.innerHTML=`<div class="mis">١) بدّل مجموعة OH بكل قطعة لتصنع المشتقات الأربعة.</div>${chipRow('pc',PC.map(x=>x[0]),0)}<div class="stage"><div id="st">${COOH}</div><div class="out2">${nm('carboxylic acid')}</div></div><div class="mis" id="m2">٢) سمِّ هاليد الحامض: غيّر الطول والهالوجين حتى تصنع ${nm('pentanoyl chloride')}</div><div class="chips"><button class="chip" id="mi">− كاربون</button><button class="chip" id="pl">+ كاربون</button></div>${chipRow('hl',HS,1)}<div class="stage"><div class="out2" id="o2"></div></div>`;
+  const chk=()=>{if(seen.size===4&&ok2)done()},d2=()=>{const name=PRE[n]+'anoyl '+HL[h];el.querySelector('#o2').innerHTML=F((n===2?'CH3':n===3?'CH3CH2':`CH3(CH2)${n-2}`)+'CO'+HS[h])+'<br>'+nm(name);if(name==='pentanoyl chloride'&&!ok2){ok2=true;S.ok();const m=el.querySelector('#m2');m.classList.add('ok');m.innerHTML='٢) صحيح! <bdi dir="ltr">alkane ⟶ alkanoic acid ⟶ alkanoyl halide</bdi>';burst(...centre(el.querySelector('#o2')));chk()}};
+  onChip(el,'pc',i=>{el.querySelector('#st').innerHTML=PC[i][1];el.querySelector('.out2').innerHTML=nm(PC[i][2])+' <span dir="rtl">· '+PC[i][3]+'</span>';S.pop();if(i){seen.add(i);if(seen.size===4){mis(el,'١) صنعت المشتقات الأربعة!',1);chk()}}});
+  onChip(el,'hl',i=>{h=i;d2()});el.querySelector('#pl').onclick=()=>{S.tap();n=Math.min(7,n+1);d2()};el.querySelector('#mi').onclick=()=>{S.tap();n=Math.max(2,n-1);d2()};d2()},
+anhy(el,done){const A=[['ethanoic','CH3','CH3'],['propanoic','CH3CH2','CH2CH3'],['benzoic','C6H5','C6H5'],['heptanoic','CH3(CH2)5','(CH2)5CH3']],T=['ethanoic anhydride','benzoic propanoic anhydride','ethanoic heptanoic anhydride'];let a=0,b=0,m=0,busy=false;
+  el.innerHTML=`<div class="mis"></div><p class="lbl">الحامض الأول</p>${chipRow('ca',A.map(x=>x[0]),0)}<p class="lbl">الحامض الثاني</p>${chipRow('cb',A.map(x=>x[0]),0)}<div class="stage"><div class="cut"><span id="pa"></span><span id="w" style="opacity:0;color:#4a9bd6;position:absolute;left:50%;margin-left:-30px">💧H₂O</span><span id="pb"></span></div><div class="out2"></div></div><div class="chips"><button class="chip on" id="mg" style="direction:rtl">ادمجهما وانزع الماء</button></div>`;
+  const task=()=>mis(el,`المهمة ${m+1} من 3: اصنع ${nm(T[m])}`),pre=()=>{el.querySelector('#pa').innerHTML=F(A[a][1])+'CO–<mark class="pk">OH</mark>';el.querySelector('#pb').innerHTML='<mark class="pk">H</mark>O–CO'+F(A[b][2]);el.querySelector('.out2').innerHTML=''};
+  onChip(el,'ca',i=>{a=i;pre()});onChip(el,'cb',i=>{b=i;pre()});
+  el.querySelector('#mg').onclick=()=>{if(busy)return;busy=true;const pa=el.querySelector('#pa'),pb=el.querySelector('#pb'),w=el.querySelector('#w');pa.style.transform='translateX(26px)';pb.style.transform='translateX(-26px)';S.tap();
+    setTimeout(()=>{pa.style.transform=pb.style.transform='';pa.innerHTML=F(A[a][1])+'CO–O';pb.innerHTML='–CO'+F(A[b][2]);w.animate([{opacity:1,transform:'none'},{opacity:0,transform:'translateY(60px)'}],900);
+      const name=a===b?A[a][0]+' anhydride':[A[a][0],A[b][0]].sort().join(' ')+' anhydride';el.querySelector('.out2').innerHTML=nm(name);busy=false;
+      if(m<3&&name===T[m]){m++;S.ok();burst(...centre(el.querySelector('.out2')));if(m===3){mis(el,'القاعدة: نبدّل acid بـ anhydride، والمختلط يُرتَّب أبجدياً.',1);done()}else task()}else S.pop()},RM?0:480)};task();pre()},
+ename(el,done){const R=[['CH3CH2CH2CO','CH2CH3','ethyl','butanoate'],['CH3(CH2)5CO','CH(CH3)2','isopropyl','heptanoate'],['C6H5CO','C6H5','phenyl','benzoate'],['CH3CO','CH2(CH2)3CH3','pentyl','ethanoate']],W=shuffle(R.flatMap(r=>[r[2],r[3]]));let m=0,g=[0,0],busy=false;
+  el.innerHTML=`<div class="mis">اسم الإستر كلمتان: الأولى من جهة <mark class="gd">الكحول</mark> والثانية من جهة <mark class="pk">الحامض</mark>. اختر الكلمتين الصحيحتين.</div><div class="stage"><small id="cn"></small><div class="cut" id="f"></div><div style="direction:ltr"><span class="sl gd" id="s1">؟</span><span class="sl pk" id="s2">؟</span></div></div>${chipRow('w',W)}`;
+  const show=()=>{const r=R[m];g=[0,0];el.querySelector('#cn').textContent=`المركب ${m+1} من 4`;el.querySelector('#f').innerHTML=`<mark class="pk">${F(r[0])}</mark>–O–<mark class="gd">${F(r[1])}</mark>`;el.querySelector('#s1').textContent=el.querySelector('#s2').textContent='؟'};
+  el.querySelector('#w').onclick=e=>{const b=e.target.closest('.chip');if(!b||busy)return;const r=R[m],w=W[b.dataset.i];
+    if(w===r[2]){g[0]=1;el.querySelector('#s1').textContent=w;S.pop()}else if(w===r[3]){g[1]=1;el.querySelector('#s2').textContent=w;S.pop()}else{S.bad();wob(b);return}
+    if(g[0]&&g[1]){S.ok();burst(...centre(el.querySelector('#s1')));busy=true;setTimeout(()=>{busy=false;m++;if(m===4){mis(el,'أتقنتها: alkyl من الكحول ثم alkanoate من الحامض.',1);done()}else show()},RM?0:900)}};show()},
+ecut(el,done){const RX=[['H₂O / H⁺','CH3CH2CH2COOH','CH3CH2OH','تحلل مائي: حامض + كحول (عكس الأسترة)'],['LiAlH₄','CH3CH2CH2CH2OH','CH3CH2OH','اختزال: كحولان'],['NaOH / Δ','CH3CH2CH2COONa','CH3CH2OH','تصبّن: ملح الحامض (صابون) + كحول']],seen=new Set();let tm;
+  el.innerHTML=`<div class="mis">هذا الإستر ${nm('ethyl butanoate')}. صبّ عليه كل كاشف وشاهد أين ينقطع وماذا ينتج. جرّب الثلاثة.</div><div class="stage"><div class="cut"><span id="l"></span><span id="sc">✂</span><span id="r"></span></div><div class="out2" style="direction:rtl;font-size:16px"></div><div id="sp"></div></div>${chipRow('rg',RX.map(x=>x[0]))}`;
+  const l=el.querySelector('#l'),r=el.querySelector('#r'),sc=el.querySelector('#sc'),set0=()=>{l.innerHTML=F('CH3CH2CH2CO');r.innerHTML=F('OCH2CH3');sc.textContent='✂';l.style.transform=r.style.transform=''};set0();
+  onChip(el,'rg',i=>{clearTimeout(tm);set0();el.querySelector('#sp').innerHTML='';requestAnimationFrame(()=>{l.style.transform='translateX(-20px)';r.style.transform='translateX(20px)'});
+    tm=setTimeout(()=>{l.innerHTML=F(RX[i][1]);r.innerHTML=F(RX[i][2]);sc.textContent='+';l.style.transform=r.style.transform='';el.querySelector('.out2').textContent=RX[i][3];S.pop();burst(...centre(sc),8);if(i===2)el.querySelector('#sp').innerHTML=SOAP;
+      seen.add(i);if(seen.size===3){mis(el,'ثلاثة كواشف، ثلاثة نواتج. الانقطاع دائماً عند آصرة C–O.',1);done()}},RM?0:520)});clean.push(()=>clearTimeout(tm))},
+amide(el,done){const seen=new Set(),s=[0,0],BP=[221,205,165],NM=['ethanamide','N-methylethanamide','N,N-dimethylethanamide'],CL=['أميد أولي 1°','أميد ثانوي 2°','أميد ثالثي 3°'];
+  el.innerHTML=`<div class="mis">بدّل ذرتي الهيدروجين على النتروجين بمجموعات مثيل، وراقب الصنف والاسم ودرجة الغليان. اصنع الأصناف الثلاثة.</div><div class="stage"><div id="st"></div><div class="out2"></div><small id="inf" style="font-size:14px"></small><div class="bar" style="margin-top:8px"><i style="animation:none;background:linear-gradient(90deg,#9ec5e8,#e88fab,#d6345a)"></i></div></div><div class="chips"><button class="chip" data-j="0" style="direction:rtl">بدّل الذرة الأولى</button><button class="chip" data-j="1" style="direction:rtl">بدّل الذرة الثانية</button></div>`;
+  const at=(v,x,y)=>v?['R',x,y,'CH₃']:['H',x,y],draw=()=>{const k=s[0]+s[1];el.querySelector('#st').innerHTML=mol(260,215,[['R',34,90,'CH₃'],['C',104,90],['O',146,38],['N',152,138],at(s[0],216,128),at(s[1],152,194)],[[0,1],[1,2,2],[1,3],[3,4],[3,5]]);
+    el.querySelector('.out2').innerHTML=nm(NM[k]);el.querySelector('#inf').innerHTML=`${CL[k].replace(/(\d°)/,'<bdi dir="ltr">$1</bdi>')} · عدد أواصر <bdi dir="ltr">N–H</bdi> = ${2-k} · يغلي عند <bdi dir="ltr">${BP[k]}°C</bdi>`;el.querySelector('.bar i').style.width=BP[k]/2.3+'%';
+    seen.add(k);if(seen.size===3){mis(el,'كلما قلّت أواصر N–H قلّت الأواصر الهيدروجينية فانخفض الغليان: <bdi dir="ltr">1° > 2° > 3°</bdi>',1);done()}};
+  el.querySelectorAll('[data-j]').forEach(b=>b.onclick=()=>{s[b.dataset.j]^=1;S.pop();draw()});draw()}};
+
+function home(){cl();const done=L.filter((_,i)=>st.stars[i]).length;
   app.innerHTML=`<div class="top"><span class="pill">★ ${st.stars.reduce((a,b)=>a+(b||0),0)} / ${L.length*3}</span><span class="pill">${st.xp} نقطة</span><button class="pill" id="mute">${mute?'الصوت مغلق':'الصوت يعمل'}</button></div>
-  <div class="goal">${HERO}<h1>الحوامض الكربوكسيلية</h1><div>هدفك: أكمل ${L.length} محطة في جلسة واحدة</div><div class="top" style="margin-top:10px"><div class="bar"><i style="width:${done/L.length*100}%"></i></div><b>${done}/${L.length}</b></div><div class="say" style="justify-content:center">${MAS(done?'happy':'hi')}<div class="bub2">${done===0?'كل محطة: شرح قصير ثم أسئلة عليه. السؤال الذي تخطئ فيه يعود في آخر المحطة.':done>=L.length?'أنهيت المادة كلها يا بطل!':done===L.length-1?'بقي الامتحان النهائي فقط!':'باقي '+(L.length-done)+' محطات.. لا تتوقف الآن!'}</div></div></div>
+  <div class="goal">${HERO}<h1>الحوامض الكربوكسيلية</h1><div>هدفك: أكمل ${L.length} محطة في جلسة واحدة</div><div class="top" style="margin-top:10px"><div class="bar"><i style="width:${done/L.length*100}%"></i></div><b>${done}/${L.length}</b></div><div class="say" style="justify-content:center">${MAS(done?'happy':'hi')}<div class="bub2">${done===0?'كل محطة تبدأ بتجربة تلعبها بيدك، ثم شرح قصير وأسئلة.':done>=L.length?'أنهيت المادة كلها يا بطل!':done===L.length-1?'بقي الامتحان النهائي فقط!':'باقي '+(L.length-done)+' محطات.. لا تتوقف الآن!'}</div></div></div>
   <div class="map">${L.map((l,i)=>{const d=st.stars[i],open=i===0||st.stars[i-1];return`<button class="st ${d?'done':open?'open':'lock'}" data-i="${i}" style="animation-delay:${i*.05}s"><span class="c">${d?'✓':i+1}</span><span><b>${l.n}</b><small>${d?starStr(d):open?'':'مقفلة'}</small></span></button>`}).join('')}</div>`;
   $('#mute').onclick=()=>{mute=!mute;S.tap();home()};
   app.querySelectorAll('.st').forEach(b=>b.onclick=()=>{const i=+b.dataset.i;if(i&&!st.stars[i-1]){S.bad();b.animate([{transform:'translateX(6px)'},{transform:'translateX(-6px)'},{transform:'none'}],250);return}S.tap();play(i)});
   const cur=app.querySelector('.st.open');if(cur&&done)cur.scrollIntoView({block:'center'})}
 
 function play(li){const lv=L[li],q=lv.exam?shuffle(ALLQ).slice(0,25):[...lv.s],total=q.length;let i=0,miss=0,right=0,streak=0,ans=false;const xp0=st.xp;
-  const step=()=>{if(i>=q.length)return finish();const s=q[i],isQ=s[0]==='q';ans=false;scrollTo(0,0);
+  const step=()=>{if(i>=q.length)return finish();cl();const s=q[i],isQ=s[0]==='q',isX=s[0]==='x';ans=false;scrollTo(0,0);
     app.innerHTML=`<div class="top"><button class="x" id="x" aria-label="خروج">✕</button><div class="bar"><i style="width:${Math.min(i,total)/total*100}%"></i></div><span class="pill">${streak>1?'متتالية ×'+streak:st.xp+' نقطة'}</span></div>
-    <div class="say">${MAS('hi')}<div class="bub2" id="say">${isQ?pick(['أنت لها!','فكّر ثم اختر','هذه تعرفها','لا تستعجل']):/\{\{/.test(s[2])?'حاول أن تجيب في ذهنك، ثم اضغط المربع لترى الجواب':pick(['ركّز معي هنا','هذه مهمة للامتحان','سهلة، صدقني'])}</div></div>
-    <div class="card"><span class="tag">${isQ?(lv.exam?`سؤال ${i+1} من ${total}`:'سؤال'):'تعلّم'} · باقي ${q.length-i}</span>${isQ?`<h2 style="font-size:20px">${M(QT(s[1]))}</h2><div class="opts">${shuffle(s[2].map((o,k)=>[o,k])).map(([o,k])=>`<button data-k="${k}">${O(o)}</button>`).join('')}</div><div id="exp"></div>`:`<h2>${s[1]}</h2>${M(s[2])}`}</div>
-    <div class="foot"><button class="go" id="go" ${isQ?'disabled':''}>${isQ?'اختر إجابة':'فهمت، التالي'}</button></div>`;
+    <div class="say">${MAS('hi')}<div class="bub2" id="say">${isQ?pick(['أنت لها!','فكّر ثم اختر','هذه تعرفها','لا تستعجل']):isX?'جرّب بيدك، ما في إجابة خاطئة هنا':/\{\{/.test(s[2])?'حاول أن تجيب في ذهنك، ثم اضغط المربع لترى الجواب':pick(['ركّز معي هنا','هذه مهمة للامتحان','سهلة، صدقني'])}</div></div>
+    <div class="card"><span class="tag">${isQ?(lv.exam?`سؤال ${i+1} من ${total}`:'سؤال'):isX?'تجربة':'تعلّم'} · باقي ${q.length-i}</span>${isQ?`<h2 style="font-size:20px">${M(QT(s[1]))}</h2><div class="opts">${shuffle(s[2].map((o,k)=>[o,k])).map(([o,k])=>`<button data-k="${k}">${O(o)}</button>`).join('')}</div><div id="exp"></div>`:isX?`<h2>${s[1]}</h2><div id="xp" data-key="${s[2]}"></div><button class="skip" id="skip">تخطَّ التجربة</button>`:`<h2>${s[1]}</h2>${M(s[2])}`}</div>
+    <div class="foot"><button class="go" id="go" ${isQ||isX?'disabled':''}>${isQ?'اختر إجابة':isX?'أكمل التجربة أولاً':'فهمت، التالي'}</button></div>`;
     $('#x').onclick=()=>{S.tap();home()};$('#go').onclick=()=>{if($('#go').dataset.b)return;$('#go').dataset.b=1;ans=true;S.tap();$('.card').classList.add('out');setTimeout(()=>{i++;step()},RM?0:170)};
+    if(isX){const fin=()=>{const g=$('#go');if(!g||!g.disabled)return;g.disabled=false;g.textContent='رائع، التالي';st.xp+=20;save();S.win();confetti();mood('happy','تجربة ناجحة! +20');const k=$('#skip');if(k)k.remove()};EXP[s[2]]($('#xp'),fin);$('#skip').onclick=()=>{const g=$('#go');g.disabled=false;g.textContent='التالي';$('#skip').remove()}}
     app.querySelectorAll('.rv').forEach(b=>b.onclick=()=>{if(!b.classList.contains('on')){b.classList.add('on');S.pop();const r=b.getBoundingClientRect();burst(r.left+r.width/2,r.top+r.height/2,8)}});
     if(isQ)app.querySelectorAll('.opts button').forEach(b=>b.onclick=()=>{if(ans)return;ans=true;const ok=b.dataset.k==='0',r=b.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2;
       app.querySelectorAll('.opts button').forEach(x=>{if(x.dataset.k==='0')x.classList.add('r')});
       if(ok){S.ok();streak++;right++;const g=10+(streak>2?5:0);st.xp+=g;burst(cx,cy);fly(cx,cy-10,'+'+g);buzz(30);mood('happy',streak>2?'نار! '+streak+' متتالية':pick(['أحسنت!','يا سلام!','بطل!','ممتاز!']));if([3,5,8,12].includes(streak)){combo('متتالية ×'+streak);S.win()}}else{S.bad();buzz([60,40,60]);b.classList.add('w');streak=0;miss++;if(!lv.exam)q.push(s);mood('sad',pick(['ولا يهمك، اقرأ التفسير','قريبة! سنعيدها بعد قليل']))}
       save();$('#exp').innerHTML=`<div class="exp"><b style="color:var(--${ok?'ok':'bad'})">${ok?['أحسنت!','ممتاز!','صحيح!','رائع!'][Math.random()*4|0]:'ليست هذه.'}</b> ${M(s[3])}${ok||lv.exam?'':'<br><small>سيعود هذا السؤال في نهاية المحطة.</small>'}</div>`;
       $('#go').disabled=false;$('#go').textContent='التالي';$('#exp').scrollIntoView({block:'nearest',behavior:'smooth'})})};
-  const finish=()=>{const p=lv.exam?Math.round(right/total*100):0,stars=lv.exam?(p>=90?3:p>=75?2:p>=50?1:0):(miss===0?3:miss<=2?2:1);
+  const finish=()=>{cl();const p=lv.exam?Math.round(right/total*100):0,stars=lv.exam?(p>=90?3:p>=75?2:p>=50?1:0):(miss===0?3:miss<=2?2:1);
     if(stars){st.stars[li]=Math.max(st.stars[li]||0,stars);st.xp+=50;save();S.win();confetti()}else S.bad();
     const next=li+1<L.length,dn=L.filter((_,k)=>st.stars[k]).length,left=L.length-dn,gain=st.xp-xp0,msg=!stars?'':left===0?'أنهيت كل المحطات!':dn===L.length/2?'نصف الطريق! كمّل':left===1?'بقي الامتحان النهائي فقط!':'باقي '+left+' محطات فقط!';
     app.innerHTML=`<div class="end">${MAS(stars?'dance':'sad')}<div class="stars">${[...starStr(stars)].map(c=>`<span>${c}</span>`).join('')}</div>
