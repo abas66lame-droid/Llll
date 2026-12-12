@@ -91,10 +91,38 @@ button:focus-visible{outline:3px solid var(--rose);outline-offset:2px}
 @keyframes fall{to{transform:translateY(110vh) rotate(720deg)}}
 table{border-collapse:collapse;width:100%;font-size:15px}td{padding:5px 4px;border-bottom:1px solid var(--line)}td:first-child{direction:ltr;text-align:left}
 ul{padding-inline-start:20px;margin:.3em 0}
+
+.bg{position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none}
+.bg i{position:absolute;bottom:-90px;border-radius:50%;background:radial-gradient(circle at 30% 30%,#fff8,transparent 60%),var(--pink);opacity:.16;animation:drift linear infinite}
+@keyframes drift{to{transform:translateY(-125vh) translateX(30px)}}
+.bar i{background:linear-gradient(90deg,transparent 30%,#fff7 50%,transparent 70%) 0 0/200% 100%,var(--rose);animation:shim 1.8s linear infinite}
+@keyframes shim{from{background-position:200% 0,0 0}to{background-position:-200% 0,0 0}}
+.say{display:flex;align-items:center;gap:10px;margin-top:12px}
+.bub2{background:var(--card);border:1.5px solid var(--line);border-radius:18px;padding:5px 14px;font-size:15px;position:relative;animation:pop .35s}
+.bub2::before{content:"";position:absolute;inset-inline-start:-7px;top:50%;width:12px;height:12px;background:var(--card);border:1.5px solid var(--line);border-top:0;border-inline-end:0;transform:translateY(-50%) rotate(-45deg)}
+[dir=rtl] .bub2::before{transform:translateY(-50%) rotate(135deg);border:1.5px solid var(--line);border-bottom:0;border-inline-start:0}
+.mas{width:62px;height:62px;flex:none;animation:bob 2.2s ease-in-out infinite}
+.mas .eyes{transform-box:fill-box;transform-origin:center;animation:blink 3.6s infinite}
+.mas.happy{animation:jump .7s}.mas.sad{animation:shake .45s}.mas.dance{width:110px;height:110px;animation:dance .8s ease-in-out infinite}
+@keyframes bob{50%{transform:translateY(-5px)}}
+@keyframes blink{0%,93%,100%{transform:scaleY(1)}96%{transform:scaleY(.1)}}
+@keyframes jump{30%{transform:translateY(-22px) scale(1.12) rotate(-8deg)}60%{transform:translateY(0) scale(.94,1.06)}80%{transform:translateY(-8px) rotate(6deg)}}
+@keyframes dance{25%{transform:rotate(-12deg) translateY(-10px)}75%{transform:rotate(12deg) translateY(-10px)}}
+.card.out{animation:out .17s forwards}
+@keyframes out{to{transform:translateX(50px);opacity:0}}
+.opts button{animation:slide .32s backwards}
+.opts button:nth-child(2){animation-delay:.07s}.opts button:nth-child(3){animation-delay:.14s}.opts button:nth-child(4){animation-delay:.21s}
+.st{animation:pop .4s backwards}
+.combo{position:fixed;inset:0;display:grid;place-items:center;z-index:10;pointer-events:none;font-size:44px;font-weight:700;color:var(--rose);text-shadow:0 4px 0 var(--card),0 0 30px var(--gold);animation:combo 1.1s forwards}
+@keyframes combo{0%{transform:scale(.2) rotate(-12deg);opacity:0}30%{transform:scale(1.25) rotate(4deg);opacity:1}70%{transform:scale(1);opacity:1}100%{transform:scale(1.6);opacity:0}}
+.fly{position:fixed;z-index:10;pointer-events:none;font-weight:700;font-size:22px;color:var(--gold);text-shadow:0 2px 0 var(--ink)}
+.dot{position:fixed;z-index:10;width:9px;height:9px;border-radius:50%;pointer-events:none}
+.left{font-weight:600;color:var(--rose);font-size:19px;animation:pulse 1.4s infinite}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.mol .bd,.mol line{stroke-dashoffset:0}}
 </style>
 </head>
 <body>
+<div class="bg"><i style="left:5%;width:70px;height:70px;animation-duration:19s;animation-delay:-3s"></i><i style="left:22%;width:40px;height:40px;animation-duration:14s;animation-delay:-9s"></i><i style="left:38%;width:90px;height:90px;animation-duration:24s;animation-delay:-15s"></i><i style="left:55%;width:50px;height:50px;animation-duration:17s;animation-delay:-1s"></i><i style="left:70%;width:110px;height:110px;animation-duration:27s;animation-delay:-20s"></i><i style="left:84%;width:36px;height:36px;animation-duration:13s;animation-delay:-6s"></i><i style="left:93%;width:64px;height:64px;animation-duration:21s;animation-delay:-12s"></i></div>
 <main id="app"></main>
 <script>
 {
@@ -246,6 +274,12 @@ const tone=(f,d=.12,t='sine',w=0,v=.15)=>{if(mute)return;try{ac=ac||new(window.A
 const S={tap:()=>tone(520,.06,'triangle'),pop:()=>{tone(700,.08);tone(1050,.1,'sine',.07)},ok:()=>{tone(660,.1);tone(990,.18,'sine',.09)},bad:()=>tone(170,.25,'sawtooth',0,.08),win:()=>[523,659,784,1047,1319].forEach((f,i)=>tone(f,.22,'triangle',i*.11))};
 const confetti=()=>{if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;for(let i=0;i<50;i++){const c=document.createElement('i');c.className='cf';c.style.cssText=`left:${Math.random()*100}vw;background:${['#e88fab','#e9b949','#f6d3dd','#b23d67','#fff3cf'][i%5]};animation-duration:${1.6+Math.random()*1.6}s;animation-delay:${Math.random()*.4}s`;document.body.append(c);setTimeout(()=>c.remove(),3800)}};
 
+const RM=matchMedia('(prefers-reduced-motion: reduce)').matches,pick=a=>a[Math.random()*a.length|0],buzz=v=>{try{navigator.vibrate&&navigator.vibrate(v)}catch(e){}};
+const burst=(x,y,n=12)=>{if(RM)return;for(let k=0;k<n;k++){const d=document.createElement('i'),a=Math.PI*2*k/n,r=40+Math.random()*45;d.className='dot';d.style.cssText=`left:${x}px;top:${y}px;background:${['#e88fab','#e9b949','#b23d67','#6fc3a2'][k%4]}`;document.body.append(d);d.animate([{transform:'translate(-50%,-50%) scale(1)',opacity:1},{transform:`translate(${Math.cos(a)*r}px,${Math.sin(a)*r}px) scale(0)`,opacity:0}],{duration:600,easing:'cubic-bezier(.2,.8,.3,1)'}).onfinish=()=>d.remove()}};
+const fly=(x,y,t)=>{if(RM)return;const d=document.createElement('b');d.className='fly';d.textContent=t;d.style.cssText=`left:${x}px;top:${y}px`;document.body.append(d);d.animate([{transform:'translate(-50%,0)',opacity:1},{transform:'translate(-50%,-90px) scale(1.5)',opacity:0}],{duration:900,easing:'ease-out'}).onfinish=()=>d.remove()};
+const combo=t=>{if(RM)return;const d=document.createElement('div');d.className='combo';d.textContent=t;document.body.append(d);setTimeout(()=>d.remove(),1100)};
+const MAS=m=>`<svg class="mas ${m}" viewBox="0 0 80 80"><circle cx="15" cy="20" r="9" fill="#fff1d6" stroke="#3b2430" stroke-width="2"/><circle cx="65" cy="20" r="9" fill="#fff1d6" stroke="#3b2430" stroke-width="2"/><circle cx="40" cy="45" r="30" fill="#e88fab"/><ellipse cx="29" cy="29" rx="11" ry="6" fill="#fff" opacity=".4"/><g class="eyes"><circle cx="30" cy="42" r="4.5" fill="#3b2430"/><circle cx="50" cy="42" r="4.5" fill="#3b2430"/><circle cx="31.5" cy="40.5" r="1.5" fill="#fff"/><circle cx="51.5" cy="40.5" r="1.5" fill="#fff"/></g><path d="${m==='sad'?'M31 60 Q40 52 49 60':m==='hi'?'M32 55 Q40 62 48 55':'M29 53 Q40 68 51 53Z'}" fill="${m==='sad'||m==='hi'?'none':'#3b2430'}" stroke="#3b2430" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="21" cy="52" r="4" fill="#f9c3d3"/><circle cx="59" cy="52" r="4" fill="#f9c3d3"/></svg>`;
+const mood=(m,t)=>{const e=$('.mas');if(e)e.outerHTML=MAS(m);const b=$('#say');if(b){b.textContent=t;b.style.animation='none';b.offsetWidth;b.style.animation=''}};
 /* الحالة */
 let st={stars:[],xp:0};try{st=JSON.parse(localStorage.getItem('cx-acids-v2'))||st}catch(e){}
 const save=()=>{try{localStorage.setItem('cx-acids-v2',JSON.stringify(st))}catch(e){}};
@@ -253,31 +287,32 @@ const starStr=n=>'★'.repeat(n)+'☆'.repeat(3-n);
 
 function home(){const done=L.filter((_,i)=>st.stars[i]).length;
   app.innerHTML=`<div class="top"><span class="pill">★ ${st.stars.reduce((a,b)=>a+(b||0),0)} / ${L.length*3}</span><span class="pill">${st.xp} نقطة</span><button class="pill" id="mute">${mute?'الصوت مغلق':'الصوت يعمل'}</button></div>
-  <div class="goal">${HERO}<h1>الحوامض الكربوكسيلية</h1><div>هدفك: أكمل ${L.length} محطة في جلسة واحدة</div><div class="top" style="margin-top:10px"><div class="bar"><i style="width:${done/L.length*100}%"></i></div><b>${done}/${L.length}</b></div></div>
-  <div class="map">${L.map((l,i)=>{const d=st.stars[i],open=i===0||st.stars[i-1];return`<button class="st ${d?'done':open?'open':'lock'}" data-i="${i}"><span class="c">${d?'✓':i+1}</span><span><b>${l.n}</b><small>${d?starStr(d):open?'':'مقفلة'}</small></span></button>`}).join('')}</div>`;
+  <div class="goal">${HERO}<h1>الحوامض الكربوكسيلية</h1><div>هدفك: أكمل ${L.length} محطة في جلسة واحدة</div><div class="top" style="margin-top:10px"><div class="bar"><i style="width:${done/L.length*100}%"></i></div><b>${done}/${L.length}</b></div><div class="say" style="justify-content:center">${MAS(done?'happy':'hi')}<div class="bub2">${done===0?'أنا أوكسي! هيا نبدأ الرحلة':done>=L.length?'أنهيت المادة كلها يا بطل!':done===L.length-1?'بقي الامتحان النهائي فقط!':'باقي '+(L.length-done)+' محطات.. لا تتوقف الآن!'}</div></div></div>
+  <div class="map">${L.map((l,i)=>{const d=st.stars[i],open=i===0||st.stars[i-1];return`<button class="st ${d?'done':open?'open':'lock'}" data-i="${i}" style="animation-delay:${i*.05}s"><span class="c">${d?'✓':i+1}</span><span><b>${l.n}</b><small>${d?starStr(d):open?'':'مقفلة'}</small></span></button>`}).join('')}</div>`;
   $('#mute').onclick=()=>{mute=!mute;S.tap();home()};
   app.querySelectorAll('.st').forEach(b=>b.onclick=()=>{const i=+b.dataset.i;if(i&&!st.stars[i-1]){S.bad();b.animate([{transform:'translateX(6px)'},{transform:'translateX(-6px)'},{transform:'none'}],250);return}S.tap();play(i)});
   const cur=app.querySelector('.st.open');if(cur&&done)cur.scrollIntoView({block:'center'})}
 
-function play(li){const lv=L[li],q=lv.exam?shuffle(ALLQ).slice(0,25):[...lv.s],total=q.length;let i=0,miss=0,right=0,streak=0;
-  const step=()=>{if(i>=q.length)return finish();const s=q[i],isQ=s[0]==='q';scrollTo(0,0);
+function play(li){const lv=L[li],q=lv.exam?shuffle(ALLQ).slice(0,25):[...lv.s],total=q.length;let i=0,miss=0,right=0,streak=0,ans=false;const xp0=st.xp;
+  const step=()=>{if(i>=q.length)return finish();const s=q[i],isQ=s[0]==='q';ans=false;scrollTo(0,0);
     app.innerHTML=`<div class="top"><button class="x" id="x" aria-label="خروج">✕</button><div class="bar"><i style="width:${Math.min(i,total)/total*100}%"></i></div><span class="pill">${streak>1?'متتالية ×'+streak:st.xp+' نقطة'}</span></div>
-    <div class="card"><span class="tag">${isQ?(lv.exam?`سؤال ${i+1} من ${total}`:'سؤال'):'تعلّم'}</span>${isQ?`<h2 style="font-size:20px">${M(s[1])}</h2><div class="opts">${shuffle(s[2].map((o,k)=>[o,k])).map(([o,k])=>`<button data-k="${k}">${O(o)}</button>`).join('')}</div><div id="exp"></div>`:`<h2>${s[1]}</h2>${M(s[2])}`}</div>
+    <div class="say">${MAS('hi')}<div class="bub2" id="say">${isQ?pick(['أنت لها!','فكّر ثم اختر','هذه تعرفها','لا تستعجل']):/\{\{/.test(s[2])?'اضغط علامات ؟ واكشف الجواب':pick(['ركّز معي هنا','هذه مهمة للامتحان','سهلة، صدقني'])}</div></div>
+    <div class="card"><span class="tag">${isQ?(lv.exam?`سؤال ${i+1} من ${total}`:'سؤال'):'تعلّم'} · باقي ${q.length-i}</span>${isQ?`<h2 style="font-size:20px">${M(s[1])}</h2><div class="opts">${shuffle(s[2].map((o,k)=>[o,k])).map(([o,k])=>`<button data-k="${k}">${O(o)}</button>`).join('')}</div><div id="exp"></div>`:`<h2>${s[1]}</h2>${M(s[2])}`}</div>
     <div class="foot"><button class="go" id="go" ${isQ?'disabled':''}>${isQ?'اختر إجابة':'فهمت، التالي'}</button></div>`;
-    $('#x').onclick=()=>{S.tap();home()};$('#go').onclick=()=>{S.tap();i++;step()};
-    app.querySelectorAll('.rv').forEach(b=>b.onclick=()=>{if(!b.classList.contains('on')){b.classList.add('on');S.pop()}});
-    if(isQ)app.querySelectorAll('.opts button').forEach(b=>b.onclick=()=>{if(!$('#go').disabled)return;const ok=b.dataset.k==='0';
+    $('#x').onclick=()=>{S.tap();home()};$('#go').onclick=()=>{if($('#go').dataset.b)return;$('#go').dataset.b=1;ans=true;S.tap();$('.card').classList.add('out');setTimeout(()=>{i++;step()},RM?0:170)};
+    app.querySelectorAll('.rv').forEach(b=>b.onclick=()=>{if(!b.classList.contains('on')){b.classList.add('on');S.pop();const r=b.getBoundingClientRect();burst(r.left+r.width/2,r.top+r.height/2,8)}});
+    if(isQ)app.querySelectorAll('.opts button').forEach(b=>b.onclick=()=>{if(ans)return;ans=true;const ok=b.dataset.k==='0',r=b.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2;
       app.querySelectorAll('.opts button').forEach(x=>{if(x.dataset.k==='0')x.classList.add('r')});
-      if(ok){S.ok();streak++;right++;st.xp+=10+(streak>2?5:0)}else{S.bad();b.classList.add('w');streak=0;miss++;if(!lv.exam)q.push(s)}
+      if(ok){S.ok();streak++;right++;const g=10+(streak>2?5:0);st.xp+=g;burst(cx,cy);fly(cx,cy-10,'+'+g);buzz(30);mood('happy',streak>2?'نار! '+streak+' متتالية':pick(['أحسنت!','يا سلام!','بطل!','ممتاز!']));if([3,5,8,12].includes(streak)){combo('متتالية ×'+streak);S.win()}}else{S.bad();buzz([60,40,60]);b.classList.add('w');streak=0;miss++;if(!lv.exam)q.push(s);mood('sad',pick(['ولا يهمك، اقرأ التفسير','قريبة! سنعيدها بعد قليل']))}
       save();$('#exp').innerHTML=`<div class="exp"><b style="color:var(--${ok?'ok':'bad'})">${ok?['أحسنت!','ممتاز!','صحيح!','رائع!'][Math.random()*4|0]:'ليست هذه.'}</b> ${M(s[3])}${ok||lv.exam?'':'<br><small>سيعود هذا السؤال في نهاية المحطة.</small>'}</div>`;
       $('#go').disabled=false;$('#go').textContent='التالي';$('#exp').scrollIntoView({block:'nearest',behavior:'smooth'})})};
   const finish=()=>{const p=lv.exam?Math.round(right/total*100):0,stars=lv.exam?(p>=90?3:p>=75?2:p>=50?1:0):(miss===0?3:miss<=2?2:1);
     if(stars){st.stars[li]=Math.max(st.stars[li]||0,stars);st.xp+=50;save();S.win();confetti()}else S.bad();
-    const next=li+1<L.length;
-    app.innerHTML=`<div class="end"><div class="stars">${[...starStr(stars)].map(c=>`<span>${c}</span>`).join('')}</div>
-    <h1>${lv.exam?p+'%':stars===3?'محطة مثالية!':'أكملت المحطة!'}</h1><p>${lv.exam?(stars?`${right} من ${total}. أنهيت المادة كلها، مبروك!`:`${right} من ${total}. تحتاج 50% على الأقل، حاول مرة أخرى.`):`${lv.n} · ${miss?miss+' أخطاء صحّحتها':'بلا أي خطأ'} · +50 نقطة`}</p><button class="pill" id="hm" style="margin-top:10px">الخريطة</button></div>
+    const next=li+1<L.length,dn=L.filter((_,k)=>st.stars[k]).length,left=L.length-dn,gain=st.xp-xp0,msg=!stars?'':left===0?'أنهيت كل المحطات!':dn===L.length/2?'نصف الطريق! كمّل':left===1?'بقي الامتحان النهائي فقط!':'باقي '+left+' محطات فقط!';
+    app.innerHTML=`<div class="end">${MAS(stars?'dance':'sad')}<div class="stars">${[...starStr(stars)].map(c=>`<span>${c}</span>`).join('')}</div>
+    <h1>${lv.exam?p+'%':stars===3?'محطة مثالية!':'أكملت المحطة!'}</h1><p>${lv.exam?(stars?`${right} من ${total}. أنهيت المادة كلها، مبروك!`:`${right} من ${total}. تحتاج 50% على الأقل، حاول مرة أخرى.`):`${lv.n} · ${miss?miss+' أخطاء صحّحتها':'بلا أي خطأ'} · +<b id="xpc">0</b> نقطة`}</p><p class="left">${msg}</p><button class="pill" id="hm" style="margin-top:10px">الخريطة</button></div>
     <div class="foot"><button class="go" id="go">${!stars?'أعد الامتحان':next?'المحطة التالية':'العودة للخريطة'}</button></div>`;
-    $('#hm').onclick=()=>{S.tap();home()};
+    $('#hm').onclick=()=>{S.tap();home()};const xc=$('#xpc');if(xc){let v=0;const t=setInterval(()=>{v=Math.min(gain,v+Math.ceil(gain/25));xc.textContent=v;if(v>=gain)clearInterval(t)},40)}
     $('#go').onclick=()=>{S.tap();!stars?play(li):next?play(li+1):home()}};
   step()}
 home();
