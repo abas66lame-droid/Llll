@@ -116,7 +116,7 @@ function rScales(){
  if(!S.length)h+=ST.demo?`<div class="card empty">⏳ ميزان التجربة يشتغل… ثواني.</div>`:`<div class="card empty">⏳ ما لگيت ولا ميزان بعد.<br><br>شغّل قطعة الميزان وخليها على نفس الشبكة.<br>إذا ما بانت بدقيقة: اكتب عنوانها بـ⚙️ الإعدادات.<br><br>ما عندك ميزان هسة؟<br><br><button class="b" data-demo="on">🧪 جرّب بلا ميزان</button></div>`;
  for(const s of S){
   const warn=!s.online?'القطعة مو متصلة':!s.sensor?'الحسّاس ما يقرا (تأكد من السلك)':s.sat?'الحسّاس واصل حدّه (ثقيل كلش أو سلك مفصول)':'';
-  h+=`<div class="card" data-sid="${esc(s.id)}"><div class="row"><span class="dot ${s.online?'on':'off'}"></span><h2>${esc(s.name)}</h2><span class="sp"></span><button class="b s" data-a="rename">✏️</button></div>
+  h+=`<div class="card" data-sid="${esc(s.id)}"><div class="row"><span class="dot ${s.online?'on':'off'}"></span><h2>${esc(s.name)}</h2>${s.stand?`<span class="tag">${esc(s.stand)}</span>`:''}<span class="sp"></span><button class="b s" data-a="rename">✏️</button></div>
   ${warn?`<div class="warn">⚠ ${warn}</div>`:''}
   ${s.gcal=='hang'?`<div class="warn">👉 علّگ <b>الوزن المعروف</b> على الچنگال هسة… (عندك 3 دقايق)</div>`:s.gcal=='off'?`<div class="warn">✓ انعاير بالغرام. هسة شيل الوزن.</div>`:''}
   ${s.chk?`<div class="warn">🔄 انعلّگ شي جديد (${s.chk.g} غرام). شنو هو؟<div class="row" style="margin-top:8px">${(s.chk.cand||[]).map(c=>`<button class="b" data-a="pick" data-code="${esc(c.code)}">✓ ${esc(c.name)} (${c.n})</button>`).join('')}${s.code?`<button class="b s" data-a="same">نفس المنتج</button>`:''}<button class="b s" data-a="prod">منتج ثاني</button></div></div>`
@@ -240,15 +240,20 @@ $('#t-cams').addEventListener('click',async e=>{const b=e.target.closest('button
 function itCard(){
  if(!ST.it)return `<div class="card"><h3>🛠 حساب IT</h3><div class="mut">«أقل وزن» لكل عارضة يضبطه قسم الـIT. يطلعون من هنا ويدخلون برمز IT المكتوب بشاشة حاسبة المحل.</div></div>`;
  const B={};for(const s of ST.scales)(B[s.board]=B[s.board]||[]).push(s);
- const rows=Object.entries(B).map(([b,hs],i)=>{const m=hs[0].min_g,nog=hs.filter(h=>!h.gpr).length,bx=hs.map(h=>h.box_g).filter(Boolean),lo=bx.length?Math.min(...bx):null;
-  return `<div style="margin:12px 0;padding-top:10px;border-top:1px solid var(--line)"><b>عارضة ${i+1}</b> <span class="mut">${hs.length} چنگال · ${esc(hs.map(h=>h.name).slice(0,3).join('، '))}${hs.length>3?'…':''}</span>
-   <div class="row" style="margin-top:6px"><input class="sp" data-itv="${esc(b)}" inputmode="decimal" dir="ltr" placeholder="تلقائي" value="${m!=null?esc(m):''}"><span>غرام</span><button class="b" type="button" data-itb="${esc(b)}">احفظ</button></div>
-   ${m!=null&&nog?`<div class="warn">⚠ ${nog==hs.length?'هاي العارضة':nog+' چنگال'} بلا معايرة غرام، فيبقى على التلقائي لحد ما ينعاير (⚖️ الموازين ← «⚖️ عاير الچنگال بالغرام»).</div>`:''}
-   ${m!=null&&lo&&m>lo?`<div class="warn">⚠ الرقم أكبر من وزن العلبة (${esc(lo)} غرام): شيل علبة وحدة من هاي العارضة ما راح ينحسب.</div>`:''}</div>`}).join('');
+ const G={},lone=[];Object.entries(B).forEach(([b,hs],i)=>{const x=[b,hs,i+1],n=hs[0].stand;if(n)(G[n]=G[n]||[]).push(x);else lone.push(x)});
+ const sep='margin:12px 0;padding-top:10px;border-top:1px solid var(--line)';
+ const minRow=(key,m)=>`<div class="row" style="margin-top:6px"><input class="sp" data-itv="${esc(key)}" inputmode="decimal" dir="ltr" placeholder="تلقائي" value="${m!=null?esc(m):''}"><span>غرام</span><button class="b" type="button" data-itb="${esc(key)}">احفظ</button></div>`;
+ const warns=(hs,m)=>{const nog=hs.filter(h=>!h.gpr).length,bx=hs.map(h=>h.box_g).filter(Boolean),lo=bx.length?Math.min(...bx):null;
+  return (m!=null&&nog?`<div class="warn">⚠ ${nog==hs.length?'كل چنگالاتها':nog+' چنگال'} بلا معايرة غرام، فيبقى على التلقائي لحد ما ينعاير (⚖️ الموازين ← «⚖️ عاير الچنگال بالغرام»).</div>`:'')+
+   (m!=null&&lo&&m>lo?`<div class="warn">⚠ الرقم أكبر من وزن العلبة (${esc(lo)} غرام): شيل علبة وحدة ما راح ينحسب.</div>`:'')};
+ const bline=(b,hs,i,inS)=>`<div class="row" style="margin-top:6px"><span class="sp mut">لوحة ${i} · ${hs.length} چنگال · ${esc(hs.map(h=>h.name).slice(0,3).join('، '))}${hs.length>3?'…':''}</span><button class="b s" type="button" data-its="${esc(b)}">${inS?'↔ انقلها':'➕ حطها بعارضة'}</button></div>`;
+ const rows=Object.entries(G).map(([n,bs])=>{const hs=bs.flatMap(x=>x[1]),m=hs[0].min_g;
+   return `<div style="${sep}"><b>عارضة «${esc(n)}»</b> <span class="mut">${bs.length} لوحة · ${hs.length} چنگال</span><div class="mut" style="margin-top:6px">أقل وزن لكل العارضة:</div>${minRow('s:'+n,m)}${warns(hs,m)}${bs.map(x=>bline(x[0],x[1],x[2],1)).join('')}</div>`}).join('')+
+  lone.map(([b,hs,i])=>`<div style="${sep}"><b>لوحة بلا عارضة</b>${bline(b,hs,i,0)}<div class="mut" style="margin-top:6px">أقل وزن لهاي اللوحة:</div>${minRow('b:'+b,hs[0].min_g)}${warns(hs,hs[0].min_g)}</div>`).join('');
  return `<div class="card" id="itc" style="border-color:var(--acc)"><h3>🛠 حساب IT: أقل وزن لكل عارضة</h3>
-  <div class="mut">أي تغيّر بالوزن <b>أقل</b> من هذا الرقم، العارضة ما تحسبه ولا تهتم بيه. اتركه فارغ = تلقائي (ثلث وزن العلبة).</div>
-  ${rows||'<div class="mut" style="margin-top:8px">ماكو عارضة مربوطة بعد.</div>'}
-  ${Object.keys(B).length>1?`<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line)"><b>كل العارضات مرة وحدة</b><div class="row" style="margin-top:6px"><input class="sp" data-itv="all" inputmode="decimal" dir="ltr" placeholder="تلقائي"><span>غرام</span><button class="b s" type="button" data-itb="all">طبّق على الكل</button></div></div>`:''}</div>`}
+  <div class="mut">العارضة اسم يجمع لوحة أو أكثر. أي تغيّر بالوزن <b>أقل</b> من الرقم، العارضة ما تحسبه ولا تهتم بيه. اتركه فارغ = تلقائي (ثلث وزن العلبة).</div>
+  ${rows||'<div class="mut" style="margin-top:8px">ماكو لوحة مربوطة بعد.</div>'}
+  ${Object.keys(B).length>1?`<div style="${sep}"><b>كل العارضات مرة وحدة</b><div class="row" style="margin-top:6px"><input class="sp" data-itv="all" inputmode="decimal" dir="ltr" placeholder="تلقائي"><span>غرام</span><button class="b s" type="button" data-itb="all">طبّق على الكل</button></div></div>`:''}</div>`}
 function rSet(force){
  if($('#t-set').innerHTML&&!force)return;const c=ST.cfg;
  $('#t-set').innerHTML=itCard()+`<form class="card" id="fs" autocomplete="off"><h3>🏪 المحل</h3>
@@ -292,10 +297,14 @@ function rSet(force){
 $('#t-set').addEventListener('focusin',()=>editing=true);$('#t-set').addEventListener('focusout',()=>setTimeout(()=>editing=false,300));
 $('#t-set').addEventListener('submit',async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));f.scales=f.scales.split(/[,،\s]+/).filter(Boolean);if(!f.tg_token)delete f.tg_token;
  try{await post('/api/settings',f);toast('✓ انحفظ');await load();rSet(true)}catch(x){toast('❌ '+x.message)}});
-$('#t-set').addEventListener('click',async e=>{const ib=e.target.dataset&&e.target.dataset.itb;
- if(ib){const v=(document.querySelector('[data-itv="'+ib+'"]').value||'').trim().replace(',','.');
+$('#t-set').addEventListener('click',async e=>{const ib=e.target.dataset&&e.target.dataset.itb,is=e.target.dataset&&e.target.dataset.its;
+ if(is){const names=[...new Set(ST.scales.map(s=>s.stand).filter(Boolean))],cur=(ST.scales.find(s=>s.board==is)||{}).stand||'';
+  const v=await ask('شنو اسم العارضة اللي بيها هاي اللوحة؟ (فارغ = تطلع من العارضة)',cur,false,names);if(v==null)return;
+  try{await post('/api/it',{board:is,stand:v});await load();rSet(true);toast(v.trim()?'✓ اللوحة صارت بالعارضة «'+v.trim()+'»':'✓ اللوحة طلعت من العارضة')}catch(x){toast('❌ '+x.message)}return}
+ if(ib){const v=(e.target.closest('.row').querySelector('[data-itv]').value||'').trim().replace(',','.');
   if(ib=='all'&&!await ask(v?'كل العارضات تصير أقل وزن '+v+' غرام؟':'كل العارضات ترجع تلقائي؟',null,true))return;
-  try{await post('/api/it',{board:ib,min_g:v});await load();rSet(true);toast(v&&+v?'✓ انحفظ: أقل وزن '+v+' غرام':'✓ رجع تلقائي')}catch(x){toast('❌ '+x.message)}return}
+  const body=ib=='all'?{board:'all'}:ib.startsWith('s:')?{stand:ib.slice(2)}:{board:ib.slice(2)};body.min_g=v;
+  try{await post('/api/it',body);await load();rSet(true);toast(v&&+v?'✓ انحفظ: أقل وزن '+v+' غرام':'✓ رجع تلقائي')}catch(x){toast('❌ '+x.message)}return}
  if(e.target.id=='demo'){try{await post('/api/demo',{on:ST.demo?0:1});toast(ST.demo?'انطفى':'🧪 اشتغل: روح لـ⚖️ الموازين');await load();rSet(true)}catch(x){toast('❌ '+x.message)}}
  if(e.target.id=='tgt'){try{await post('/api/test_tg');toast('✓ وصلت رسالة التجربة')}catch(x){toast('❌ '+x.message)}}
  if(e.target.id=='ntt'){try{await post('/api/test_ntfy');toast('✓ انبعث. شوف التطبيق')}catch(x){toast('❌ '+x.message)}}

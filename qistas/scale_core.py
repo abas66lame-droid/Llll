@@ -600,24 +600,47 @@ class Scales:
     def _min_sync(self, sid):
         det = self.det.get(sid); g = abs((self.cfg.get(sid) or {}).get('gpr') or 0); m = self.min_g(sid)
         if det: det.min_raw = m / g if m and g else None
+    # العارضة اسم يجمع أكثر من لوحة (طلب المستخدم 2026-12-12 «خلي العارضة اسم يجمع اكثر من لوحة»): cfg[board]['stand'].
+    # اللوحات اللي إلها نفس الاسم = عارضة وحدة، و«أقل وزن» ينضبط إلها كلها سوا. لوحة بلا اسم = لحالها.
+    def stand(self, sid):
+        return (self.cfg.get(self.parent(sid)) or {}).get('stand') or ''
+    def _boards(self, stand=None):
+        return sorted(x for x in self.cfg if self.parent(x) == x and (stand is None or (self.cfg[x].get('stand') or '') == stand))
+    def set_stand(self, j):
+        """{'board': رقم اللوحة, 'stand': اسم العارضة (فارغ = تطلع من العارضة)}. لوحة تدخل عارضة موجودة تاخذ «أقل وزن» مالتها."""
+        b = str(j.get('board') or ''); name = ' '.join(str(j.get('stand') or '').split())[:40]
+        with self.lock:
+            if b not in self.cfg or self.parent(b) != b: raise ValueError('اللوحة مو موجودة')
+            if name:
+                mates = [x for x in self._boards(name) if x != b]
+                self.cfg[b]['stand'] = name
+                if mates:
+                    m = self.cfg[mates[0]].get('min_g')
+                    if m: self.cfg[b]['min_g'] = m
+                    else: self.cfg[b].pop('min_g', None)
+            else: self.cfg[b].pop('stand', None)
+            for s in self.cfg:
+                if self.parent(s) == b: self._min_sync(s)
+            self._dirty = True
+        self.log('[قسطاس] IT: اللوحة %s %s' % (b, ('صارت بالعارضة «%s»' % name) if name else 'طلعت من عارضتها'))
+        self.save(); return {'board': b, 'stand': name, 'min_g': self.min_g(b)}
     def set_min(self, j):
-        """{'board': رقم اللوحة أو 'all', 'min_g': غرام (0 أو فارغ = تلقائي)}. يرجّع عدد اللوحات اللي تغيّرت."""
+        """{'board': رقم اللوحة أو 'all'، أو 'stand': اسم العارضة, 'min_g': غرام (0 أو فارغ = تلقائي)}. يرجّع عدد اللوحات اللي تغيّرت."""
         raw = str(j.get('min_g') if j.get('min_g') is not None else '').strip()
         try: g = float(raw) if raw else 0.0
         except ValueError: raise ValueError('اكتب الوزن بالغرام (رقم)')
         if g != g or g < 0 or g > self.MIN_G_MAX: raise ValueError('أقل وزن من 1 لـ %d غرام (0 = تلقائي)' % self.MIN_G_MAX)
-        b = str(j.get('board') or '')
+        b = str(j.get('board') or ''); sn = ' '.join(str(j.get('stand') or '').split())
         with self.lock:
-            boards = sorted({self.parent(s) for s in self.cfg}) if b == 'all' else [b]
-            if b != 'all' and b not in self.cfg: raise ValueError('العارضة مو موجودة')
+            boards = self._boards(sn) if sn else self._boards() if b == 'all' else [b]
+            if (sn and not boards) or (not sn and b != 'all' and (b not in self.cfg or self.parent(b) != b)): raise ValueError('العارضة مو موجودة')
             for x in boards:
-                if x not in self.cfg: continue
                 if g: self.cfg[x]['min_g'] = round(g, 1)
                 else: self.cfg[x].pop('min_g', None)
             for s in self.cfg:
                 if self.parent(s) in boards: self._min_sync(s)
             self._dirty = True
-        self.log('[قسطاس] IT: أقل وزن %s = %s' % ('لكل العارضات' if b == 'all' else 'للعارضة ' + b, ('%g غرام' % g) if g else 'تلقائي'))
+        self.log('[قسطاس] IT: أقل وزن %s = %s' % ('للعارضة «%s»' % sn if sn else 'لكل العارضات' if b == 'all' else 'للوحة ' + b, ('%g غرام' % g) if g else 'تلقائي'))
         self.save(); return {'boards': len(boards), 'min_g': round(g, 1) if g else None}
     def set(self, j):
         with self.lock: return self._set(j)
@@ -707,7 +730,7 @@ class Scales:
                         'sensor': (sensor and tn - ((d.get('dead_h') or {}).get(sid) or 0) > 5) or not online, 'sat': bool(tn - ((d.get('sat_h') or {}).get(sid) or 0) < 30), 'board': self.parent(sid), 'hook': int(sid.split(':h')[1]) if ':h' in sid else 1,
                         'addr': d.get('addr') or '', 'fw': d.get('fw'), 'calibrated': bool(u), 'calibrating': sid in self.calib, 'moving': bool(det and det.moving),
                         'staff': [self.staff[sid][1], self.staff[sid][0]] if sid in self.staff and tn < self.staff[sid][0] else None,
-                        'min_g': self.min_g(sid), 'min_on': bool(det and det.min_raw),
+                        'stand': self.stand(sid), 'min_g': self.min_g(sid), 'min_on': bool(det and det.min_raw),
                         'gpr': bool(c.get('gpr')), 'gcal': (self.gcal.get(sid) or [0, 0, ''])[2] if tn - (self.gcal.get(sid) or [0])[0] < self.CALIB_S else '',
                         'prod': (self.prods.get(c.get('code') or '') or {}).get('name') or '', 'box_g': round(self.box_g(sid)) if self.box_g(sid) else None,
                         'load_g': round(self.load_g(sid)) if self.load_g(sid) is not None else None, 'chk': c.get('chk'),

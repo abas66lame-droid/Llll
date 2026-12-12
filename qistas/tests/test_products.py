@@ -62,6 +62,19 @@ try:
         try: S.set_min(bad); check('أقل وزن غلط مرفوض', False, bad)
         except ValueError: check('أقل وزن غلط مرفوض', True)
     S2 = scale_core.Scales(tmp, log=lambda m: None, hosts=lambda: [], tick=0.2); S2.ensure(sid)
+    # العارضة اسم يجمع أكثر من لوحة: لوحتين (وحدة بيها چنگالين) بنفس العارضة، وثالثة تدخل بعدين
+    for h in ('bA', 'bB', 'bB:h2', 'bC'): S2.ensure(h); S2.cfg[h]['gpr'] = 0.004
+    S2.set_stand({'board': 'bA', 'stand': 'عارضة السماعات'}); S2.set_stand({'board': 'bB', 'stand': ' عارضة  السماعات '})
+    r = S2.set_min({'stand': 'عارضة السماعات', 'min_g': 40})
+    check('عارضة من لوحتين: أقل وزن ينضبط لكل چنگالاتها', r['boards'] == 2 and all(S2.min_g(h) == 40 and abs(S2.det[h].min_raw - 40 / 0.004) < 1 for h in ('bA', 'bB', 'bB:h2')) and S2.det['bC'].min_raw is None and S2.min_g(sid) == 15, r)
+    S2.set_stand({'board': 'bC', 'stand': 'عارضة السماعات'}); check('لوحة تدخل العارضة تاخذ أقل وزنها', S2.min_g('bC') == 40 and S2.det['bC'].min_raw and S2.state()['scales'][-1]['stand'] in ('عارضة السماعات', '') and S2.stand('bB:h2') == 'عارضة السماعات')
+    S2.set_stand({'board': 'bA', 'stand': ''}); S2.set_min({'stand': 'عارضة السماعات', 'min_g': ''})
+    check('لوحة طلعت من العارضة تبقى على رقمها، والعارضة رجعت تلقائي', S2.stand('bA') == '' and S2.min_g('bA') == 40 and S2.min_g('bB') is None and S2.det['bB:h2'].min_raw is None)
+    for bad in ({'stand': 'ماكو', 'min_g': 5}, {'board': 'bB:h2', 'min_g': 5}):
+        try: S2.set_min(bad); check('عارضة مو موجودة أو چنگال بدل لوحة = مرفوض', False, bad)
+        except ValueError: check('عارضة مو موجودة أو چنگال بدل لوحة = مرفوض', True)
+    try: S2.set_stand({'board': 'bB:h2', 'stand': 'x'}); check('تسمية چنگال بدل لوحة مرفوضة', False)
+    except ValueError: check('تسمية چنگال بدل لوحة مرفوضة', True)
     check('أقل وزن يبقى بعد إعادة التشغيل', S2.min_g(sid) == 15 and S2.det[sid].min_raw and abs(S2.det[sid].min_raw - S.det[sid].min_raw) < 1e-6, (S2.min_g(sid), S2.det[sid].min_raw))
 finally:
     sc.http.shutdown(); shutil.rmtree(tmp, ignore_errors=True)

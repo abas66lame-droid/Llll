@@ -25,7 +25,7 @@ function tick(){const t=T();for(const e of M.ev)if(e.sale=='wait'&&t>=e.due){e.s
 const day=t=>new Date(t*1000).toDateString();
 function state(){tick();const t=T(),E=M.ev.filter(e=>day(e.t)==day(t)),taken=E.filter(e=>e.kind=='taken').reduce((a,e)=>a+e.n,0),back=-E.filter(e=>e.kind=='returned').reduce((a,e)=>a+e.n,0);
  return{day:'',sale_wait:M.wait,demo:true,shop_open:true,ip:'192.168.1.20',port:8780,cfg:Object.assign({},M.cfg,{cameras:M.cams}),
-  scales:[Object.assign({},M.sc,{online:true,sensor:true,sat:false,calibrated:true,calibrating:false,gpr:true,min_g:M.min_g||null,min_on:!!M.min_g,gcal:'',chk:M.chk,prod:(M.prods.find(p=>p.code==M.sc.code)||{}).name||'',box_g:(M.prods.find(p=>p.code==M.sc.code)||{}).g||null,load_g:M.packs*((M.prods.find(p=>p.code==M.sc.code)||{}).g||0),moving:t<M.hand,board:M.sc.id,staff:M.staff&&t<M.staff[1]?M.staff:null,hook:1,taken,back,out:taken-back,fill:0,ask:0,now:M.packs,
+  scales:[Object.assign({},M.sc,{online:true,sensor:true,sat:false,calibrated:true,calibrating:false,gpr:true,stand:M.stand||'',min_g:M.min_g||null,min_on:!!M.min_g,gcal:'',chk:M.chk,prod:(M.prods.find(p=>p.code==M.sc.code)||{}).name||'',box_g:(M.prods.find(p=>p.code==M.sc.code)||{}).g||null,load_g:M.packs*((M.prods.find(p=>p.code==M.sc.code)||{}).g||0),moving:t<M.hand,board:M.sc.id,staff:M.staff&&t<M.staff[1]?M.staff:null,hook:1,taken,back,out:taken-back,fill:0,ask:0,now:M.packs,
    wait:E.filter(e=>e.sale=='wait').length,alerts:E.filter(e=>e.sale=='alert').length,live:M.live.filter((_,i)=>i%2==0)})],
   it:!!M.it,products:M.prods,feed:M.ev.slice().sort((a,b)=>b.t-a.t).slice(0,80).map(e=>Object.assign({},e,{name:M.sc.name}))}}
 const R=(b,st)=>new Response(JSON.stringify(b),{status:st||200,headers:{'Content-Type':'application/json'}});
@@ -34,8 +34,9 @@ const find=id=>M.ev.find(e=>e.id==id);
 const API={
  '/api/login':j=>{const p=String(j.pin).trim();if(p!='123456'&&p!='654321')return R({error:'الرمز غلط. بالتجربة الرمز 123456 (ورمز IT: 654321)'},403);M.logged=true;M.it=p=='654321';return R({ok:true,it:M.it})},
  '/api/logout':()=>(M.logged=false,M.it=false,R({ok:true})),
- '/api/it':j=>{if(!M.it)return R({error:'هذا لحساب IT بس. بالتجربة: اطلع وادخل بالرمز 654321'},403);const v=String(j.min_g==null?'':j.min_g).trim(),g=v?+v:0;if(!(g>=0&&g<=2000))return err('أقل وزن من 1 لـ 2000 غرام (0 = تلقائي)');
-  if(j.board!='all'&&j.board!=M.sc.id)return err('العارضة مو موجودة');M.min_g=g?Math.round(g*10)/10:null;return R({ok:true,r:{boards:1,min_g:M.min_g}})},
+ '/api/it':j=>{if(!M.it)return R({error:'هذا لحساب IT بس. بالتجربة: اطلع وادخل بالرمز 654321'},403);if('stand' in j&&!('min_g' in j)){if(j.board!=M.sc.id)return err('اللوحة مو موجودة');M.stand=String(j.stand||'').trim().replace(/\s+/g,' ').slice(0,40);return R({ok:true,r:{board:j.board,stand:M.stand,min_g:M.min_g||null}})}
+  const v=String(j.min_g==null?'':j.min_g).trim(),g=v?+v:0;if(!(g>=0&&g<=2000))return err('أقل وزن من 1 لـ 2000 غرام (0 = تلقائي)');
+  if(j.stand?j.stand!=M.stand:(j.board!='all'&&j.board!=M.sc.id))return err('العارضة مو موجودة');M.min_g=g?Math.round(g*10)/10:null;return R({ok:true,r:{boards:1,min_g:M.min_g}})},
  '/api/demo':j=>err(j.on?'شغّال من قبل':'هاي نسخة تجربة: البرنامج الحقيقي يشتغل على حاسبة المحل'),
  '/api/demo_take':j=>{const n=+j.n;if(!n||Math.abs(n)>5)return err('من 1 لـ 5');if(n>0&&M.packs<n)return err('العلّاگة بيها '+M.packs+' بس');const t=T();M.hand=t+2;
   setTimeout(()=>{M.packs-=n},1000);const bg=(M.prods.find(p=>p.code==M.sc.code)||{}).g||0;if(!(M.min_g&&bg&&Math.abs(n)*bg<M.min_g))setTimeout(()=>add(n,t+1),2600);return R({ok:true,r:M.packs-n})},
