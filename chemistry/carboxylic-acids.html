@@ -151,7 +151,7 @@ mark.gd{background:#f6dfa0;color:#3b2430;border-radius:6px;padding:0 4px}mark.pk
 .bins{display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr));gap:8px;margin-top:10px}
 .bin{border:2px dashed var(--pink);border-radius:18px;padding:8px 4px;min-height:110px;background:var(--bg);display:flex;flex-direction:column;align-items:center}
 .bin b{font-size:15px}.bin div{display:flex;flex-wrap:wrap;gap:4px;justify-content:center;margin-top:6px;direction:ltr}
-.bin span{background:var(--okbg);color:var(--ok);border-radius:8px;padding:0 6px;font-size:13px;animation:pop .35s}
+.bin{min-width:0;overflow:hidden}.bin span{background:var(--okbg);color:var(--ok);border-radius:8px;padding:0 4px;font-size:11px;animation:pop .35s}
 .orow{display:flex;align-items:center;gap:10px;justify-content:center;direction:ltr;font-weight:600;padding:4px;animation:slide .3s}
 .orow b{width:30px;height:30px;border-radius:50%;background:var(--rose);color:var(--bg);display:grid;place-items:center;font-size:14px}
 .etr{direction:ltr;display:flex;align-items:center;justify-content:center;gap:10px;margin:8px 0;font-weight:600}
