@@ -39,13 +39,14 @@ class Det:
     الفترات الهادئة: الإيد اللي تبقى على العلّاگة 25 ث كانت تكبّر «التذبذب» لحد ما علبة حقيقية تنبلع كأنها ميلان."""
     WS, HOLD = 0.7, 1.5
     def __init__(self, unit_d=None):
-        self.unit_d = unit_d; self.win = collections.deque(); self.sds = collections.deque(maxlen=300); self.last_t = None
+        self.unit_d = unit_d; self.min_raw = None; self.win = collections.deque(); self.sds = collections.deque(maxlen=300); self.last_t = None
         self.base = None; self.cand = None; self.cand_t = 0.0; self.level = None; self.moving = False; self.move_t = 0.0
     def noise(self):
         if len(self.sds) < 10: return None
         return sorted(self.sds)[len(self.sds) // 5]   # أهدأ الفترات = تذبذب القطعة نفسها
     def small(self):
         n = self.noise() or 0
+        if self.min_raw: return max(self.min_raw, 8 * n)   # حساب IT حدّد «أقل وزن» لهاي العارضة: هو الحد (وما ينزل تحت تذبذب الحسّاس)
         return 0.35 * abs(self.unit_d) if self.unit_d else max(25 * n, 1.0)
     def feed(self, t, v):
         """قراءة وحدة. يرجّع حدث {'t','d','t0'} إذا الوزن انتقل لمستوى ثابت جديد، وإلا None."""
@@ -201,7 +202,7 @@ class Scales:
         """ميزان وحد (علّاگة). قطعة بيها أكثر من علّاگة (FW 3): الأولى برقم القطعة، والباقي «رقم:h2»، «رقم:h3»…"""
         with self.lock:
             if sub not in self.cfg: self.cfg[sub] = {'name': 'علّاگة %d' % (len(self.cfg) + 1), 'cam': '', 'unit_d': None, 'empty': None, 'samples': []}; self._dirty = True
-            if sub not in self.det: self.det[sub] = Det(self.cfg[sub].get('unit_d')); self.live[sub] = collections.deque(maxlen=150)
+            if sub not in self.det: self.det[sub] = Det(self.cfg[sub].get('unit_d')); self.live[sub] = collections.deque(maxlen=150); self._min_sync(sub)
     @staticmethod
     def parent(sub): return sub.split(':h')[0]
     def discover_loop(self):
@@ -332,7 +333,7 @@ class Scales:
         if gc and abs(ev['d']) >= 20 * nz and (gc[2] == 'hang' and ev['t0'] >= gc[0] - 0.5 or gc[2] == 'off' and gc[3] and abs(ev['d'] / -gc[3] - 1) < 0.15):
             # معايرة الغرام: «علّگ الوزن المعروف» ثم «شيله». ما تنحسب شيل ولا رجوع
             if gc[2] == 'hang':
-                c['gpr'] = -gc[1] / ev['d']; c['empty'] = (self.det[sid].base or 0) - ev['d']; self.gcal[sid] = [time.time(), gc[1], 'off', ev['d']]
+                c['gpr'] = -gc[1] / ev['d']; c['empty'] = (self.det[sid].base or 0) - ev['d']; self._min_sync(sid); self.gcal[sid] = [time.time(), gc[1], 'off', ev['d']]
                 if not self._unit_from_prod(sid): self._learn_prod(sid)
                 self.log('[قسطاس] %s: انعاير بالغرام' % c['name'])
             else: self.gcal.pop(sid, None)
@@ -590,6 +591,34 @@ class Scales:
             e['kind'] = 'restock'
             if bg and e.get('g'): e['n'] = -max(1, round(-e['g'] / bg))
             self._emit('update', e)
+    # ---------- حساب IT: أقل وزن لكل عارضة (طلب المستخدم 2026-12-12 «حساب it يبرمجون كل عارضة على اقل وزن تحسبه وتهتم فيه») ----------
+    # العارضة = لوحة الوزن (ESP32) وكل چنگالاتها. القيمة بالغرام محفوظة على أول چنگال باللوحة (cfg[board]['min_g']).
+    # تتحوّل لوحدات الحسّاس بمعايرة الغرام مال كل چنگال (gpr)؛ چنگال بلا معايرة غرام يبقى على الحساب التلقائي.
+    MIN_G_MAX = 2000
+    def min_g(self, sid):
+        return (self.cfg.get(self.parent(sid)) or {}).get('min_g') or None
+    def _min_sync(self, sid):
+        det = self.det.get(sid); g = abs((self.cfg.get(sid) or {}).get('gpr') or 0); m = self.min_g(sid)
+        if det: det.min_raw = m / g if m and g else None
+    def set_min(self, j):
+        """{'board': رقم اللوحة أو 'all', 'min_g': غرام (0 أو فارغ = تلقائي)}. يرجّع عدد اللوحات اللي تغيّرت."""
+        raw = str(j.get('min_g') if j.get('min_g') is not None else '').strip()
+        try: g = float(raw) if raw else 0.0
+        except ValueError: raise ValueError('اكتب الوزن بالغرام (رقم)')
+        if g != g or g < 0 or g > self.MIN_G_MAX: raise ValueError('أقل وزن من 1 لـ %d غرام (0 = تلقائي)' % self.MIN_G_MAX)
+        b = str(j.get('board') or '')
+        with self.lock:
+            boards = sorted({self.parent(s) for s in self.cfg}) if b == 'all' else [b]
+            if b != 'all' and b not in self.cfg: raise ValueError('العارضة مو موجودة')
+            for x in boards:
+                if x not in self.cfg: continue
+                if g: self.cfg[x]['min_g'] = round(g, 1)
+                else: self.cfg[x].pop('min_g', None)
+            for s in self.cfg:
+                if self.parent(s) in boards: self._min_sync(s)
+            self._dirty = True
+        self.log('[قسطاس] IT: أقل وزن %s = %s' % ('لكل العارضات' if b == 'all' else 'للعارضة ' + b, ('%g غرام' % g) if g else 'تلقائي'))
+        self.save(); return {'boards': len(boards), 'min_g': round(g, 1) if g else None}
     def set(self, j):
         with self.lock: return self._set(j)
     def _set(self, j):   # (مراجعة 2026-12-08) بالقفل: حفظ من خيط ثاني وقت التعديل كان يطلع «dictionary changed size»
@@ -678,6 +707,7 @@ class Scales:
                         'sensor': (sensor and tn - ((d.get('dead_h') or {}).get(sid) or 0) > 5) or not online, 'sat': bool(tn - ((d.get('sat_h') or {}).get(sid) or 0) < 30), 'board': self.parent(sid), 'hook': int(sid.split(':h')[1]) if ':h' in sid else 1,
                         'addr': d.get('addr') or '', 'fw': d.get('fw'), 'calibrated': bool(u), 'calibrating': sid in self.calib, 'moving': bool(det and det.moving),
                         'staff': [self.staff[sid][1], self.staff[sid][0]] if sid in self.staff and tn < self.staff[sid][0] else None,
+                        'min_g': self.min_g(sid), 'min_on': bool(det and det.min_raw),
                         'gpr': bool(c.get('gpr')), 'gcal': (self.gcal.get(sid) or [0, 0, ''])[2] if tn - (self.gcal.get(sid) or [0])[0] < self.CALIB_S else '',
                         'prod': (self.prods.get(c.get('code') or '') or {}).get('name') or '', 'box_g': round(self.box_g(sid)) if self.box_g(sid) else None,
                         'load_g': round(self.load_g(sid)) if self.load_g(sid) is not None else None, 'chk': c.get('chk'),

@@ -45,6 +45,7 @@ def load_cfg():
     c = scale_core.jread(CFG_FP, {}) or {}
     for k, v in DEF.items(): c.setdefault(k, json.loads(json.dumps(v)))
     if not re.fullmatch(r'\d{6}', str(c.get('pin') or '')): c['pin'] = '%06d' % secrets.randbelow(10 ** 6)
+    while not re.fullmatch(r'\d{6}', str(c.get('it_pin') or '')) or c['it_pin'] == c['pin']: c['it_pin'] = '%06d' % secrets.randbelow(10 ** 6)   # رمز حساب IT (غير رمز المدير)
     return c
 def save_cfg():
     with LOCK: scale_core.jwrite(CFG_FP, CFG)
@@ -340,7 +341,7 @@ def ev_out(e):
             'img': med(e.get('img')), 'img_after': med(e.get('img_a')), 'clip': med(e.get('clip')), 'clip_ready': bool(e.get('clip_done'))}
 def hook_out(x):
     return {k: x.get(k) for k in ('id', 'name', 'code', 'cam', 'online', 'calibrated', 'now', 'taken', 'back', 'out', 'fill', 'wait', 'alerts', 'staff', 'board', 'hook')} | {
-        'sensor_ok': x.get('sensor'), 'product': x.get('prod') or None, 'box_grams': x.get('box_g'), 'load_grams': x.get('load_g'), 'grams_calibrated': x.get('gpr'), 'product_check': bool(x.get('chk'))}
+        'sensor_ok': x.get('sensor'), 'product': x.get('prod') or None, 'box_grams': x.get('box_g'), 'load_grams': x.get('load_g'), 'grams_calibrated': x.get('gpr'), 'min_grams': x.get('min_g'), 'product_check': bool(x.get('chk'))}
 def flag_notify(e):
     if not has_notify(): return
     c = (S.cfg.get(e['sid']) or {}); img = S.p('img', e['img_a']) if e.get('img_a') else S.p('img', e['img']) if e.get('img') else None
@@ -439,6 +440,9 @@ class H(http.server.BaseHTTPRequestHandler):
     def authed(self):
         m = re.search(r'(?:^|;\s*)mz=([A-Za-z0-9_-]{20,80})', self.headers.get('Cookie') or '')
         return bool(m) and hsh(m.group(1)) in (CFG.get('sessions') or [])
+    def is_it(self):   # دخل برمز IT؟ (حساب IT يسوي كل شي + يضبط «أقل وزن» لكل عارضة)
+        m = re.search(r'(?:^|;\s*)mz=([A-Za-z0-9_-]{20,80})', self.headers.get('Cookie') or '')
+        return bool(m) and hsh(m.group(1)) in (CFG.get('it_sessions') or [])
     def same_origin(self):
         o = self.headers.get('Origin')
         if not o: return (self.headers.get('Sec-Fetch-Site') or 'same-origin') in ('same-origin', 'none')
@@ -566,7 +570,7 @@ class H(http.server.BaseHTTPRequestHandler):
             with S.lock: feed = [dict(e) for e in S.ev[-600:] if e.get('kind') in ('taken', 'returned', 'unsure', 'restock', 'newprod') or e.get('sale')]
             feed = sorted(feed, key=lambda e: -e['t'])[:80]
             for e in feed: e['name'] = names.get(e['sid'], e['sid'])
-            return self.send(200, st | {'feed': feed, 'cfg': pub_cfg(), 'shop_open': shop_open(), 'ip': lan_ip(), 'port': CFG['port'], 'demo': bool(DEMO['b'])})
+            return self.send(200, st | {'feed': feed, 'cfg': pub_cfg(), 'shop_open': shop_open(), 'ip': lan_ip(), 'port': CFG['port'], 'demo': bool(DEMO['b']), 'it': self.is_it()})
         if p == '/api/report':
             try: return self.send(200, report((qs.get('day') or [None])[0]))
             except ValueError as e: return self.send(400, {'error': str(e)})
@@ -588,15 +592,22 @@ class H(http.server.BaseHTTPRequestHandler):
         if p == '/api/login':
             ip = self.client_address[0]; f = FAILS.get(ip, [0, 0])
             if f[0] >= 5 and time.time() - f[1] < 300: return self.send(429, {'error': 'غلطت 5 مرات، انتظر 5 دقايق'})
-            if not secrets.compare_digest(str(j.get('pin') or ''), str(CFG['pin'])):
+            pin = str(j.get('pin') or '').encode(); ok = secrets.compare_digest(pin, str(CFG['pin']).encode()); it = secrets.compare_digest(pin, str(CFG['it_pin']).encode())
+            if not (ok or it):
                 FAILS[ip] = [f[0] + 1 if time.time() - f[1] < 300 else 1, time.time()]; return self.send(403, {'error': 'الرمز غلط'})
             FAILS.pop(ip, None); tok = secrets.token_urlsafe(32)
-            with LOCK: CFG['sessions'] = (CFG.get('sessions') or [])[-49:] + [hsh(tok)]; save_cfg()
-            log('دخول جديد من %s' % ip)
-            return self.send(200, {'ok': True}, extra=[('Set-Cookie', 'mz=%s; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict' % tok)])
+            with LOCK:
+                CFG['sessions'] = (CFG.get('sessions') or [])[-49:] + [hsh(tok)]
+                if it: CFG['it_sessions'] = (CFG.get('it_sessions') or [])[-19:] + [hsh(tok)]
+                save_cfg()
+            log('دخول جديد من %s%s' % (ip, ' (حساب IT)' if it else ''))
+            return self.send(200, {'ok': True, 'it': it}, extra=[('Set-Cookie', 'mz=%s; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict' % tok)])
         if not self.authed(): return self.send(401, {'error': 'سجّل دخول'})
         try:
-            if p == '/api/scale': r = S.set(j)
+            if p == '/api/it':   # أقل وزن لكل عارضة: حساب IT بس
+                if not self.is_it(): return self.send(403, {'error': 'هذا لحساب IT بس. ادخل برمز IT المكتوب بشاشة حاسبة المحل'})
+                r = S.set_min(j)
+            elif p == '/api/scale': r = S.set(j)
             elif p == '/api/fix': r = S.fix(j)
             elif p == '/api/sold': r = S.sold(j)
             elif p == '/api/staff': r = S.staff_mode(j)
@@ -628,7 +639,9 @@ class H(http.server.BaseHTTPRequestHandler):
             elif p == '/api/inbox_scan': inbox_scan(); r = dict(INBOX)
             elif p == '/api/logout':
                 m = re.search(r'(?:^|;\s*)mz=([A-Za-z0-9_-]+)', self.headers.get('Cookie') or '')
-                with LOCK: CFG['sessions'] = [x for x in CFG.get('sessions') or [] if not m or x != hsh(m.group(1))]; save_cfg()
+                with LOCK:
+                    for k in ('sessions', 'it_sessions'): CFG[k] = [x for x in CFG.get(k) or [] if not m or x != hsh(m.group(1))]
+                    save_cfg()
                 return self.send(200, {'ok': True}, extra=[('Set-Cookie', 'mz=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict')])
             else: return self.send(404, {'error': 'مو موجود'})
         except (ValueError, TypeError, KeyError) as e: return self.send(400, {'error': str(e)})
@@ -754,7 +767,7 @@ def main():
     try: srv = Srv(('0.0.0.0', port), H)
     except OSError as e: log('المنفذ %d مشغول (قسطاس شغّال من قبل؟): %s' % (port, e)); sys.exit(1)
     ip = lan_ip()
-    print('\n' + '=' * 56 + '\n  قسطاس شغّال\n  افتح على الهاتف (نفس الواي فاي):  http://%s:%d\n  رمز الدخول:  %s\n' % (ip, port, CFG['pin']) + '=' * 56 + '\n', flush=True)
+    print('\n' + '=' * 56 + '\n  قسطاس شغّال\n  افتح على الهاتف (نفس الواي فاي):  http://%s:%d\n  رمز الدخول:  %s\n  رمز حساب IT:  %s\n' % (ip, port, CFG['pin'], CFG['it_pin']) + '=' * 56 + '\n', flush=True)
     log('قسطاس اشتغل على المنفذ %d' % port)
     srv.serve_forever()
 

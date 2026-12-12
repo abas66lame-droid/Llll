@@ -49,11 +49,11 @@ canvas{width:100%;height:60px;display:block;margin-top:8px}
 .logo{width:1.9em;height:1.9em;vertical-align:middle;margin-inline-end:6px}.logo.lg{width:96px;height:96px;margin:0 0 4px}.brand{display:inline-flex;align-items:center}
 </style></head><body>
 <div id="login" class="hide"><div class="big"><svg class="logo lg" viewBox="0 0 200 200" aria-hidden="true"><g fill="#fff"><rect x="20" y="92" width="58" height="10" rx="5"/><rect x="122" y="92" width="58" height="10" rx="5"/><path d="M92 126 L80 166 Q79 172 85 172 H115 Q121 172 120 166 L108 126 Z"/><path d="M10 140 A20 15 0 0 0 50 140 Z M150 140 A20 15 0 0 0 190 140 Z"/></g><g stroke="#fff" stroke-width="3.5" stroke-linecap="round"><path d="M30 101 L15 140 M30 101 L45 140 M170 101 L155 140 M170 101 L185 140"/></g><circle cx="100" cy="97" r="29" fill="#101820" stroke="#19c3b0" stroke-width="11"/><circle cx="109" cy="88" r="6.5" fill="#fff"/></svg>
-<br>قسطاس</div><p class="mut">اكتب رمز الدخول (6 أرقام).<br>تلگاه بشاشة البرنامج على حاسبة المحل.</p>
+<br>قسطاس</div><p class="mut">اكتب رمز الدخول (6 أرقام).<br>تلگاه بشاشة البرنامج على حاسبة المحل.<br>قسم الـIT يدخل برمز IT.</p>
 <input id="pin" inputmode="numeric" maxlength="6" autocomplete="one-time-code"><p><button class="b" id="go" style="width:100%">دخول</button></p><p id="lerr" class="mut"></p></div>
 <div id="app" class="hide">
 <header><b class="brand"><svg class="logo" viewBox="0 0 200 200" aria-hidden="true"><g fill="#fff"><rect x="20" y="92" width="58" height="10" rx="5"/><rect x="122" y="92" width="58" height="10" rx="5"/><path d="M92 126 L80 166 Q79 172 85 172 H115 Q121 172 120 166 L108 126 Z"/><path d="M10 140 A20 15 0 0 0 50 140 Z M150 140 A20 15 0 0 0 190 140 Z"/></g><g stroke="#fff" stroke-width="3.5" stroke-linecap="round"><path d="M30 101 L15 140 M30 101 L45 140 M170 101 L155 140 M170 101 L185 140"/></g><circle cx="100" cy="97" r="29" fill="#101820" stroke="#19c3b0" stroke-width="11"/><circle cx="109" cy="88" r="6.5" fill="#fff"/></svg>
-قسطاس</b><span class="site" id="site"></span><span class="dot" id="conn" title="الاتصال بحاسبة المحل"></span></header>
+قسطاس</b><span class="site" id="site"></span><span class="tag hide" id="itb">IT</span><span class="dot" id="conn" title="الاتصال بحاسبة المحل"></span></header>
 <main>
  <section id="t-scales"></section>
  <section id="t-feed" class="hide"></section>
@@ -91,7 +91,7 @@ async function load(){
  catch(e){$('#conn').className='dot off'}
 }
 function render(force){
- if(!ST)return;$('#site').textContent=ST.cfg.site||'';
+ if(!ST)return;$('#site').textContent=ST.cfg.site||'';$('#itb').classList.toggle('hide',!ST.it);
  const al=ST.feed.filter(e=>e.sale=='alert').length+ST.feed.filter(e=>e.kind=='unsure').length+ST.feed.filter(e=>e.viol&&!e.seen).length;$('#nb').textContent=al;$('#nb').classList.toggle('hide',!al);
  newAlerts();
  if(editing&&!force)return;   // المستخدم يكتب بحقل: لا نعيد الرسم
@@ -236,9 +236,22 @@ addEventListener('scroll',()=>{if(!$('#t-cams').classList.contains('hide'))refre
 $('#t-cams').addEventListener('submit',async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));if(!f.count)delete f.count;try{const r=await post('/api/camera',f);toast(f.count?'✓ انضافت '+(r&&r.r&&r.r.added!=null?r.r.added:'')+' كاميرا':'✓ انحفظت الكاميرا');await load();rCams(true)}catch(x){toast('❌ '+x.message)}});
 $('#t-cams').addEventListener('click',async e=>{const b=e.target.closest('button[data-a=del]');if(!b)return;if(!await ask('أشيل هالكاميرا؟',null,1))return;try{await post('/api/camera',{id:b.closest('[data-c]').dataset.c,delete:1});await load();rCams(true)}catch(x){toast('❌ '+x.message)}});
 // ---------- الإعدادات ----------
+// ---------- حساب IT: أقل وزن لكل عارضة (العارضة = لوحة الوزن وكل چنگالاتها) ----------
+function itCard(){
+ if(!ST.it)return `<div class="card"><h3>🛠 حساب IT</h3><div class="mut">«أقل وزن» لكل عارضة يضبطه قسم الـIT. يطلعون من هنا ويدخلون برمز IT المكتوب بشاشة حاسبة المحل.</div></div>`;
+ const B={};for(const s of ST.scales)(B[s.board]=B[s.board]||[]).push(s);
+ const rows=Object.entries(B).map(([b,hs],i)=>{const m=hs[0].min_g,nog=hs.filter(h=>!h.gpr).length,bx=hs.map(h=>h.box_g).filter(Boolean),lo=bx.length?Math.min(...bx):null;
+  return `<div style="margin:12px 0;padding-top:10px;border-top:1px solid var(--line)"><b>عارضة ${i+1}</b> <span class="mut">${hs.length} چنگال · ${esc(hs.map(h=>h.name).slice(0,3).join('، '))}${hs.length>3?'…':''}</span>
+   <div class="row" style="margin-top:6px"><input class="sp" data-itv="${esc(b)}" inputmode="decimal" dir="ltr" placeholder="تلقائي" value="${m!=null?esc(m):''}"><span>غرام</span><button class="b" type="button" data-itb="${esc(b)}">احفظ</button></div>
+   ${m!=null&&nog?`<div class="warn">⚠ ${nog==hs.length?'هاي العارضة':nog+' چنگال'} بلا معايرة غرام، فيبقى على التلقائي لحد ما ينعاير (⚖️ الموازين ← «⚖️ عاير الچنگال بالغرام»).</div>`:''}
+   ${m!=null&&lo&&m>lo?`<div class="warn">⚠ الرقم أكبر من وزن العلبة (${esc(lo)} غرام): شيل علبة وحدة من هاي العارضة ما راح ينحسب.</div>`:''}</div>`}).join('');
+ return `<div class="card" id="itc" style="border-color:var(--acc)"><h3>🛠 حساب IT: أقل وزن لكل عارضة</h3>
+  <div class="mut">أي تغيّر بالوزن <b>أقل</b> من هذا الرقم، العارضة ما تحسبه ولا تهتم بيه. اتركه فارغ = تلقائي (ثلث وزن العلبة).</div>
+  ${rows||'<div class="mut" style="margin-top:8px">ماكو عارضة مربوطة بعد.</div>'}
+  ${Object.keys(B).length>1?`<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line)"><b>كل العارضات مرة وحدة</b><div class="row" style="margin-top:6px"><input class="sp" data-itv="all" inputmode="decimal" dir="ltr" placeholder="تلقائي"><span>غرام</span><button class="b s" type="button" data-itb="all">طبّق على الكل</button></div></div>`:''}</div>`}
 function rSet(force){
  if($('#t-set').innerHTML&&!force)return;const c=ST.cfg;
- $('#t-set').innerHTML=`<form class="card" id="fs" autocomplete="off"><h3>🏪 المحل</h3>
+ $('#t-set').innerHTML=itCard()+`<form class="card" id="fs" autocomplete="off"><h3>🏪 المحل</h3>
   <label>اسم الفرع</label><input name="site" value="${esc(c.site)}">
   <div class="row"><div class="sp"><label>يفتح</label><input name="open" type="time" value="${esc(c.open)}"></div><div class="sp"><label>يسد</label><input name="close" type="time" value="${esc(c.close)}"></div></div>
   <label>العلبة اللي تطلع تنتظر بيعها كم دقيقة؟</label><input name="sale_wait_min" inputmode="numeric" value="${esc(c.sale_wait_min)}">
@@ -279,7 +292,11 @@ function rSet(force){
 $('#t-set').addEventListener('focusin',()=>editing=true);$('#t-set').addEventListener('focusout',()=>setTimeout(()=>editing=false,300));
 $('#t-set').addEventListener('submit',async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));f.scales=f.scales.split(/[,،\s]+/).filter(Boolean);if(!f.tg_token)delete f.tg_token;
  try{await post('/api/settings',f);toast('✓ انحفظ');await load();rSet(true)}catch(x){toast('❌ '+x.message)}});
-$('#t-set').addEventListener('click',async e=>{if(e.target.id=='demo'){try{await post('/api/demo',{on:ST.demo?0:1});toast(ST.demo?'انطفى':'🧪 اشتغل: روح لـ⚖️ الموازين');await load();rSet(true)}catch(x){toast('❌ '+x.message)}}
+$('#t-set').addEventListener('click',async e=>{const ib=e.target.dataset&&e.target.dataset.itb;
+ if(ib){const v=(document.querySelector('[data-itv="'+ib+'"]').value||'').trim().replace(',','.');
+  if(ib=='all'&&!await ask(v?'كل العارضات تصير أقل وزن '+v+' غرام؟':'كل العارضات ترجع تلقائي؟',null,true))return;
+  try{await post('/api/it',{board:ib,min_g:v});await load();rSet(true);toast(v&&+v?'✓ انحفظ: أقل وزن '+v+' غرام':'✓ رجع تلقائي')}catch(x){toast('❌ '+x.message)}return}
+ if(e.target.id=='demo'){try{await post('/api/demo',{on:ST.demo?0:1});toast(ST.demo?'انطفى':'🧪 اشتغل: روح لـ⚖️ الموازين');await load();rSet(true)}catch(x){toast('❌ '+x.message)}}
  if(e.target.id=='tgt'){try{await post('/api/test_tg');toast('✓ وصلت رسالة التجربة')}catch(x){toast('❌ '+x.message)}}
  if(e.target.id=='ntt'){try{await post('/api/test_ntfy');toast('✓ انبعث. شوف التطبيق')}catch(x){toast('❌ '+x.message)}}
  if(e.target.id=='ntnew'){if(ST.cfg.ntfy_topic&&!await ask('تسوي قناة جديدة؟ القديمة توگف، ولازم تكتب الاسم الجديد بالتطبيق.',null,true))return;try{await post('/api/ntfy_new');await load();rSet(true);toast('✓ اكتب اسم القناة بتطبيق ntfy')}catch(x){toast('❌ '+x.message)}}

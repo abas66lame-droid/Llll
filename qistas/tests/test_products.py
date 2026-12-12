@@ -50,6 +50,19 @@ try:
     time.sleep(8)
     al = [x for x in S.ev if x.get('sale') == 'alert']
     check('كل نقص بلا سبب نبّه (حتى اللي ما كنا نعرف وزنه)', len(al) >= 5, [(x['kind'], x.get('n')) for x in al])
+    # حساب IT: أقل وزن لكل عارضة (2026-12-12). هنا الچنگال معاير بالغرام، كيبل B = 88 غرام، وعليه 4 علب
+    n0 = len(S.ev); S.set_min({'board': sid, 'min_g': 200}); check('IT: أقل وزن 200 غرام انحفظ وشغّال', st()['min_g'] == 200 and st()['min_on'] and abs(S.det[sid].min_raw - 200 * RPG) < 0.05 * 200 * RPG, (st()['min_g'], S.det[sid].min_raw))
+    sc.take(1); time.sleep(7); check('أقل من الحد (علبة 88 غرام) ما تنحسب', len(S.ev) == n0, S.ev[n0:])
+    e = step(lambda: sc.take(3)); check('أكثر من الحد (264 غرام) تنحسب: طلعت 3', e['kind'] == 'taken' and e['n'] == 3, (e['kind'], e.get('n'), e.get('g')))
+    S.set_min({'board': 'all', 'min_g': 0}); n0 = len(S.ev); check('رجع تلقائي', st()['min_g'] is None and not st()['min_on'] and S.det[sid].min_raw is None)
+    hang(22 * RPG); time.sleep(7); check('تلقائي: 22 غرام (أقل من ثلث العلبة) ما تنحسب', len(S.ev) == n0, S.ev[n0:])
+    S.set_min({'board': sid, 'min_g': 15}); e = step(lambda: hang(-22 * RPG))
+    check('IT نزّل الحد لـ15 غرام: نقص 22 غرام ينحسب', abs(abs(e['d']) - 22 * RPG) < 5 * RPG, (e['kind'], e['d'] / RPG))
+    for bad in ({'board': sid, 'min_g': 5000}, {'board': sid, 'min_g': 'x'}, {'board': 'zz', 'min_g': 5}):
+        try: S.set_min(bad); check('أقل وزن غلط مرفوض', False, bad)
+        except ValueError: check('أقل وزن غلط مرفوض', True)
+    S2 = scale_core.Scales(tmp, log=lambda m: None, hosts=lambda: [], tick=0.2); S2.ensure(sid)
+    check('أقل وزن يبقى بعد إعادة التشغيل', S2.min_g(sid) == 15 and S2.det[sid].min_raw and abs(S2.det[sid].min_raw - S.det[sid].min_raw) < 1e-6, (S2.min_g(sid), S2.det[sid].min_raw))
 finally:
     sc.http.shutdown(); shutil.rmtree(tmp, ignore_errors=True)
 print('\nالنتيجة: %d نجح، %d فشل' % (len(OK), len(BAD)))
