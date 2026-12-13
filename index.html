@@ -15838,6 +15838,7 @@ async function renderSalesDeptChooser(deptId){
       
       <div id="salesDeptChooserManagers">${neoLoadPlaceholder('مسؤول القسم')}</div>
       <button onclick="renderSalesDeptMonitor(${neoJsArg(deptId)})" style="width:100%;margin-bottom:10px;padding:16px;font-size:15px;">🏆 نقاط الموظفين — سجل وتصدير Excel</button>
+      ${window.__neoViewer ? '' : `<button class="secondary" onclick="renderSalesDeptImport(${neoJsArg(deptId)})" style="width:100%;margin-bottom:10px;padding:16px;font-size:15px;">📤 رفع ملف Excel — مبيعات · تنظيف · جرد</button>`}
       <button class="secondary" onclick="renderSalesDeptMissingDetail(${neoJsArg(deptId)}, null, ${neoJsArg(salesSelectedDate || todayStr())})" style="width:100%;margin-bottom:10px;padding:16px;font-size:15px;">🔍 النواقص</button>
       <button class="secondary" onclick="renderSalesDeptManage(${neoJsArg(deptId)})" style="width:100%;padding:16px;font-size:15px;">⚙️ إدارة القسم</button>
     </div>`);
@@ -15908,6 +15909,417 @@ async function renderSalesDeptMonitor(deptId){
   ]);
 }
 
+
+/* ══ رفع ملفات Excel: المبيعات والتنظيف والجرد → نقاط الموظفين ══
+   النظام الأساسي (الجرد بالآيباد، المبيعات…) يبقى مفصولاً: لا ربط مباشر.
+   المسؤول يرفع ملف التصدير يومياً، ويختار عمود اسم الموظف وعمود القيمة
+   (ويُحفظ اختياره لكل نوع فلا يعيده كل مرة)، ثم تتحول كل قيمة إلى درجة من 10
+   تُكتب في staff_points تحت معيار خاص بكل نوع: «المبيعات (ملف Excel)» إلخ.
+   إعادة رفع ملف اليوم نفسه تستبدل درجة ذلك المعيار فقط، ولا تمس بقية المعايير. */
+const NEO_XI_TYPES = {
+  sales: { label:'المبيعات', icon:'💰', crit:'المبيعات (ملف Excel)', method:'best',
+           val:/مبيع|المبلغ|مبلغ|اجمالي|إجمالي|المجموع|قيمة|total|sales|amount/i },
+  clean: { label:'التنظيف',  icon:'🧽', crit:'التنظيف (ملف Excel)',  method:'pct',
+           val:/نسب|نتيج|درج|تنظيف|score|percent|%/i },
+  inv:   { label:'الجرد',    icon:'📦', crit:'الجرد (ملف Excel)',    method:'pct',
+           val:/نسب|جرد|انجاز|إنجاز|عدد|count|percent|%/i }
+};
+const NEO_XI_METHODS = {
+  best:   'مقارنة بالأعلى — صاحب أعلى قيمة بالملف ياخذ 10',
+  target: 'نسبة من هدف يومي — تكتب الهدف',
+  pct:    'القيمة نسبة مئوية جاهزة (0–100)',
+  ten:    'القيمة درجة جاهزة من 10'
+};
+const NEO_XI_NAME_RX = /اسم|الموظف|موظف|البائع|بائع|العامل|name|employee|staff/i;
+const NEO_XI_DATE_RX = /تاريخ|التاريخ|date|يوم/i;
+
+function neoXiNorm(s){
+  return String(s == null ? '' : s)
+    .replace(/[ً-ٰٟـ]/g, '')
+    .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
+    .replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().toLowerCase();
+}
+function neoXiNum(v){
+  if (typeof v === 'number') return isFinite(v) ? v : null;
+  if (v == null) return null;
+  let s = String(v).replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+                   .replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
+                   .replace(/[٬,\s%٪]/g, '').replace(/٫/g, '.');
+  if (!s || !/^-?\d*\.?\d+$/.test(s)) return null;
+  const n = parseFloat(s);
+  return isFinite(n) ? n : null;
+}
+function neoXiYmd(d){
+  return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+}
+/* تاريخ الصف: كائن Date، أو رقم Excel التسلسلي، أو نص yyyy-mm-dd أو dd/mm/yyyy */
+function neoXiDate(v){
+  if (v == null || v === '') return null;
+  if (v instanceof Date && !isNaN(v)) return neoXiYmd(v);
+  if (typeof v === 'number' && v > 20000 && v < 80000){
+    const d = new Date(Math.round((v - 25569) * 86400000));
+    return neoXiYmd(new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  }
+  const s = String(v).trim().replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
+  let m = s.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/);
+  if (m) return m[1] + '-' + m[2].padStart(2,'0') + '-' + m[3].padStart(2,'0');
+  m = s.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2,4})/);
+  if (m){ const y = m[3].length === 2 ? '20' + m[3] : m[3];
+          return y + '-' + m[2].padStart(2,'0') + '-' + m[1].padStart(2,'0'); }
+  return null;
+}
+/* صف العناوين: أول صف (من أول 15) فيه خليتان نصيتان على الأقل */
+function neoXiHeaderRow(rows){
+  for (let i = 0; i < Math.min(rows.length, 15); i++){
+    const r = rows[i] || [];
+    const txt = r.filter(c => typeof c === 'string' && c.trim() && neoXiNum(c) === null).length;
+    if (txt >= 2) return i;
+  }
+  return 0;
+}
+/* مطابقة اسم الملف مع موظفي القسم: تطابق تام، ثم احتواء كل كلمات أحد الاسمين في الآخر — بشرط أن يكون المرشح وحيداً */
+function neoXiMatch(fileName, staff){
+  const n = neoXiNorm(fileName);
+  if (!n) return null;
+  const exact = staff.filter(s => neoXiNorm(s.name) === n);
+  if (exact.length === 1) return exact[0].id;
+  if (exact.length > 1) return null;
+  const ft = n.split(' ');
+  const cand = staff.filter(s => {
+    const st = neoXiNorm(s.name).split(' ');
+    const [a, b] = ft.length <= st.length ? [ft, st] : [st, ft];
+    return a.length >= 1 && a.every(t => b.includes(t)) && (a.length >= 2 || a[0].length >= 3);
+  });
+  return cand.length === 1 ? cand[0].id : null;
+}
+function neoXiScore(v, method, target, best){
+  let s;
+  if (v == null) return null;
+  if (method === 'target') s = target > 0 ? v / target * 10 : null;
+  else if (method === 'best') s = best > 0 ? v / best * 10 : 0;
+  else if (method === 'pct') s = v / 10;
+  else s = v;
+  if (s == null || !isFinite(s)) return null;
+  return Math.max(0, Math.min(10, Math.round(s)));
+}
+/* الحساب الكامل من الحالة: { groups:[{key,name,rows,staffId}], scores:{staffId:{date:{value,score}}} } */
+function neoXiCompute(X){
+  const col = X.map || {};
+  const groups = {}, order = [];
+  const ni = col.name, vi = col.val, di = col.date;
+  if (ni == null || ni === '' || vi == null || vi === '') return { groups: [], scores: {}, dates: [], bad: 0 };
+  let bad = 0;
+  for (let r = X.hdr + 1; r < X.rows.length; r++){
+    const row = X.rows[r] || [];
+    const name = row[ni];
+    const key = neoXiNorm(name);
+    if (!key) continue;
+    const value = neoXiNum(row[vi]);
+    let date = X.date;
+    if (di !== '' && di != null){ const d = neoXiDate(row[di]); if (d) date = d; }
+    if (value === null){ bad++; continue; }
+    if (!groups[key]){ groups[key] = { key, name: String(name).trim(), rows: [] }; order.push(key); }
+    groups[key].rows.push({ value, date });
+  }
+  const avg = X.method === 'pct' || X.method === 'ten';
+  const agg = {};   /* staffId → date → [values] */
+  const list = order.map(k => {
+    const g = groups[k];
+    g.staffId = Object.prototype.hasOwnProperty.call(X.assign, k) ? X.assign[k] : neoXiMatch(g.name, X.staff);
+    if (g.staffId) g.rows.forEach(r => {
+      const a = (agg[g.staffId] = agg[g.staffId] || {});
+      (a[r.date] = a[r.date] || []).push(r.value);
+    });
+    return g;
+  });
+  const scores = {}, best = {}, dates = new Set();
+  for (const sid in agg) for (const d in agg[sid]){
+    const vals = agg[sid][d], sum = vals.reduce((a, b) => a + b, 0);
+    const v = avg ? sum / vals.length : sum;
+    (scores[sid] = scores[sid] || {})[d] = { value: v };
+    best[d] = Math.max(best[d] || 0, v); dates.add(d);
+  }
+  for (const sid in scores) for (const d in scores[sid])
+    scores[sid][d].score = neoXiScore(scores[sid][d].value, X.method, X.target, best[d]);
+  return { groups: list, scores, dates: [...dates].sort(), bad };
+}
+
+async function neoXiCfgLoad(){
+  try{
+    const r = await supabaseClient.from('app_settings').select('value').eq('key','excel_import_cfg').maybeSingle();
+    return (r && r.data && r.data.value) || {};
+  }catch(e){ return {}; }
+}
+async function neoXiCfgSave(type, cfg){
+  try{
+    const all = await neoXiCfgLoad();
+    all[type] = cfg;
+    await supabaseClient.from('app_settings').upsert({ key:'excel_import_cfg', value: all }, { onConflict:'key' });
+  }catch(e){}
+}
+async function neoXiLogLoad(){
+  try{
+    const r = await supabaseClient.from('app_settings').select('value').eq('key','excel_import_log').maybeSingle();
+    const v = r && r.data && r.data.value;
+    return Array.isArray(v) ? v : [];
+  }catch(e){ return []; }
+}
+async function neoXiLogAdd(entry){
+  try{
+    const list = await neoXiLogLoad();
+    list.unshift(entry);
+    await supabaseClient.from('app_settings').upsert({ key:'excel_import_log', value: list.slice(0, 200) }, { onConflict:'key' });
+  }catch(e){}
+}
+
+window.__xi = null;
+
+async function renderSalesDeptImport(deptId){
+  salesSelectedDate = salesSelectedDate || todayStr();
+  currentSalesDeptId = deptId;
+  const typeBtns = Object.keys(NEO_XI_TYPES).map(t =>
+    `<div class="tab${t === 'sales' ? ' active' : ''}" id="xiTab_${t}" onclick="neoXiSetType('${t}')">${NEO_XI_TYPES[t].icon} ${NEO_XI_TYPES[t].label}</div>`).join('');
+  const page = neoSalesPageBegin('overview', `
+    <div class="card">
+      <h2 style="margin-top:10px;">📤 رفع ملف Excel — <span id="xiDeptName">${neoHtml(deptId)}</span></h2>
+      <p style="font-size:12px;color:#8fa3b8;margin:4px 0 12px;">ارفع ملف اليوم من النظام الأساسي. التطبيق يحوّل الأرقام إلى نقاط من 10 لكل موظف، بدون ربط بين النظامين.</p>
+      <div class="tabs">${typeBtns}</div>
+      <label style="display:block;font-size:12px;color:#8fa3b8;margin:10px 0 4px;">تاريخ الملف (إذا الملف ما بيه عمود تاريخ)</label>
+      <input type="date" id="xiDate" value="${salesSelectedDate}" onchange="neoXiSetDate(this.value)" style="margin-bottom:10px;">
+      <input type="file" id="xiFile" accept=".xlsx,.xls,.csv" onchange="neoXiFile(this)" style="display:none;">
+      <button onclick="document.getElementById('xiFile').click()" style="width:100%;padding:16px;font-size:15px;">📂 اختر ملف Excel</button>
+      <div id="xiBody" style="margin-top:12px;"></div>
+    </div>
+    <div class="card">
+      <h2 style="margin-top:0;font-size:16px;">🕘 آخر الملفات المرفوعة</h2>
+      <div id="xiLog">${neoLoadPlaceholder('السجل')}</div>
+    </div>`);
+  if (!page) return;
+  neoSetManageMode(false);
+  window.__xi = { page, deptId, type:'sales', date: salesSelectedDate, rows: null, hdr: 0,
+                  headers: [], map: {}, assign: {}, staff: [], cfg: {}, method:'best', target: 0, file:'' };
+  const X = window.__xi;
+  const [dept, staff, cfg] = await Promise.all([
+    supabaseClient.from('departments').select('name').eq('id', deptId).maybeSingle().then(r => r.data, () => null),
+    getStaffList(deptId).catch(() => []),
+    neoXiCfgLoad()
+  ]);
+  if (!page.current()) return;
+  X.deptName = (dept && dept.name) || String(deptId);
+  page.set('xiDeptName', neoHtml(X.deptName));
+  X.staff = (staff || []).filter(s => !neoIsOff(s.id));
+  X.cfg = cfg || {};
+  neoXiApplyCfg();
+  neoXiRender();
+  neoXiRenderLog();
+}
+window.renderSalesDeptImport = renderSalesDeptImport;
+
+async function neoXiRenderLog(){
+  const X = window.__xi; if (!X) return;
+  const list = (await neoXiLogLoad()).filter(e => String(e.dept) === String(X.deptId)).slice(0, 15);
+  if (!X.page.current()) return;
+  X.page.set('xiLog', list.length ? list.map(e => {
+    const T = NEO_XI_TYPES[e.type] || { icon:'📄', label: e.type };
+    const when = new Date(e.t);
+    return `<div style="border-bottom:1px solid rgba(122,167,255,.12);padding:8px 0;font-size:13px;">
+      ${T.icon} <b>${neoHtml(T.label)}</b> · ${neoHtml(e.dates || '')} · ${e.n} موظف
+      <div style="font-size:11px;color:#8fa3b8;">${neoHtml(e.file || '')} — ${neoHtml(e.by || '')} — ${when.toLocaleString('ar-IQ')}</div></div>`;
+  }).join('') : '<div style="font-size:12px;color:#8fa3b8;">لا توجد ملفات مرفوعة لهذا القسم بعد</div>');
+}
+
+function neoXiApplyCfg(){
+  const X = window.__xi; if (!X) return;
+  const T = NEO_XI_TYPES[X.type], c = X.cfg[X.type] || {};
+  X.method = c.method || T.method;
+  X.target = Number(c.target) || 0;
+  X.map = {}; X.assign = {};
+  if (!X.rows) return;
+  const find = (saved, rx) => {
+    if (saved){ const i = X.headers.findIndex(h => neoXiNorm(h) === neoXiNorm(saved)); if (i >= 0) return i; }
+    const i = X.headers.findIndex(h => rx.test(String(h)));
+    return i >= 0 ? i : '';
+  };
+  X.map.name = find(c.name, NEO_XI_NAME_RX);
+  X.map.val  = find(c.val, T.val);
+  if (X.map.val === X.map.name) X.map.val = '';
+  X.map.date = c.date === '' ? '' : find(c.date, NEO_XI_DATE_RX);
+  if (X.map.date === X.map.name || X.map.date === X.map.val) X.map.date = '';
+}
+
+function neoXiSetType(t){
+  const X = window.__xi; if (!X || !NEO_XI_TYPES[t]) return;
+  X.type = t;
+  Object.keys(NEO_XI_TYPES).forEach(k => {
+    const el = document.getElementById('xiTab_' + k); if (el) el.classList.toggle('active', k === t);
+  });
+  neoXiApplyCfg(); neoXiRender();
+}
+function neoXiSetDate(v){ const X = window.__xi; if (!X || !v) return; X.date = v; neoXiRender(); }
+function neoXiSetMap(k, v){ const X = window.__xi; if (!X) return; X.map[k] = v === '' ? '' : Number(v); X.assign = {}; neoXiRender(); }
+function neoXiSetMethod(v){ const X = window.__xi; if (!X) return; X.method = v; neoXiRender(); }
+function neoXiSetTarget(v){ const X = window.__xi; if (!X) return; X.target = neoXiNum(v) || 0; neoXiRender(); }
+function neoXiAssign(key, sid){ const X = window.__xi; if (!X) return; X.assign[key] = sid || null; neoXiRender(); }
+function neoXiSheet(i){ const X = window.__xi; if (!X || !X.wb) return; neoXiLoadSheet(Number(i)); neoXiRender(); }
+
+function neoXiLoadSheet(i){
+  const X = window.__xi;
+  X.sheetIdx = i;
+  const ws = X.wb.Sheets[X.wb.SheetNames[i]];
+  X.rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' });
+  X.hdr = neoXiHeaderRow(X.rows);
+  const hr = X.rows[X.hdr] || [];
+  const width = X.rows.reduce((m, r) => Math.max(m, (r || []).length), 0);
+  X.headers = Array.from({ length: width }, (_, c) => {
+    const h = hr[c];
+    return (h != null && String(h).trim()) ? String(h).trim() : 'عمود ' + XLSX.utils.encode_col(c);
+  });
+  neoXiApplyCfg();
+}
+
+async function neoXiFile(input){
+  const X = window.__xi; if (!X) return;
+  const f = input.files && input.files[0];
+  input.value = '';
+  if (!f) return;
+  if (typeof XLSX === 'undefined'){ neoToast('تعذّر تحميل أداة Excel — تحقق من الإنترنت'); return; }
+  try{
+    const buf = await f.arrayBuffer();
+    X.wb = XLSX.read(buf, { type: 'array', cellDates: true });
+    X.file = f.name;
+    neoXiLoadSheet(0);
+    neoXiRender();
+  }catch(e){
+    neoToast('ما گدرنا نقرأ الملف — تأكد إنه ملف Excel أو CSV');
+  }
+}
+
+function neoXiRender(){
+  const X = window.__xi; if (!X || !X.page.current()) return;
+  if (!X.rows){
+    X.page.set('xiBody', '<div style="font-size:12px;color:#8fa3b8;">بعد اختيار الملف تطلع هنا الأعمدة ونتيجة كل موظف قبل الحفظ.</div>');
+    return;
+  }
+  const T = NEO_XI_TYPES[X.type];
+  const colOpts = (sel, allowNone) => (allowNone ? `<option value=""${sel === '' ? ' selected' : ''}>— بدون —</option>` : `<option value=""${sel === '' ? ' selected' : ''}>— اختر —</option>`)
+    + X.headers.map((h, i) => `<option value="${i}"${sel === i ? ' selected' : ''}>${neoHtml(h)}</option>`).join('');
+  const sheetSel = X.wb.SheetNames.length > 1
+    ? `<label class="xiL">الورقة</label><select onchange="neoXiSheet(this.value)">${X.wb.SheetNames.map((n, i) => `<option value="${i}"${i === X.sheetIdx ? ' selected' : ''}>${neoHtml(n)}</option>`).join('')}</select>` : '';
+  const R = neoXiCompute(X);
+  X.result = R;
+  const staffOpts = sel => `<option value="">— تجاهل —</option>` + X.staff.map(s =>
+    `<option value="${neoHtml(s.id)}"${String(sel) === String(s.id) ? ' selected' : ''}>${neoHtml(s.name)}</option>`).join('');
+  const multi = R.dates.length > 1;
+  const rowsHtml = R.groups.map(g => {
+    const sc = g.staffId && R.scores[g.staffId];
+    let res = '<span style="color:#8fa3b8;">—</span>';
+    if (sc){
+      const ds = Object.keys(sc);
+      if (ds.length === 1){
+        const o = sc[ds[0]];
+        res = `<b style="font-size:15px;">${o.score == null ? '—' : o.score}</b><span style="color:#8fa3b8;font-size:11px;"> من 10 · القيمة ${(+o.value.toFixed(2)).toLocaleString('en-US')}</span>`;
+      } else {
+        const ok = ds.map(d => sc[d].score).filter(v => v != null);
+        res = `<b>${ok.length ? +(ok.reduce((a, b) => a + b, 0) / ok.length).toFixed(1) : '—'}</b><span style="color:#8fa3b8;font-size:11px;"> من 10 · معدل ${ds.length} يوم</span>`;
+      }
+    }
+    const warn = !g.staffId ? 'background:rgba(241,106,120,.10);' : '';
+    return `<tr style="${warn}"><td>${neoHtml(g.name)}</td>
+      <td><select onchange="neoXiAssign(${neoJsArg(g.key)}, this.value)" style="min-width:120px;">${staffOpts(g.staffId)}</select></td>
+      <td style="white-space:nowrap;">${res}</td></tr>`;
+  }).join('');
+  const matched = R.groups.filter(g => g.staffId).length;
+  const unmatched = R.groups.length - matched;
+  const nStaff = Object.keys(R.scores).length;
+  const ready = nStaff > 0 && (X.method !== 'target' || X.target > 0);
+  const missing = X.staff.filter(s => !R.scores[s.id]);
+  X.page.set('xiBody', `
+    <style>.xiL{display:block;font-size:12px;color:#8fa3b8;margin:10px 0 4px;}</style>
+    <div style="font-size:13px;margin-bottom:6px;">📄 ${neoHtml(X.file)} — ${Math.max(0, X.rows.length - X.hdr - 1)} صف</div>
+    ${sheetSel}
+    <label class="xiL">عمود اسم الموظف</label><select onchange="neoXiSetMap('name', this.value)">${colOpts(X.map.name)}</select>
+    <label class="xiL">عمود القيمة (${neoHtml(T.label)})</label><select onchange="neoXiSetMap('val', this.value)">${colOpts(X.map.val)}</select>
+    <label class="xiL">عمود التاريخ (اختياري — لملف يغطي أكثر من يوم)</label><select onchange="neoXiSetMap('date', this.value)">${colOpts(X.map.date, true)}</select>
+    <label class="xiL">طريقة تحويل القيمة إلى نقاط</label>
+    <select onchange="neoXiSetMethod(this.value)">${Object.keys(NEO_XI_METHODS).map(m => `<option value="${m}"${m === X.method ? ' selected' : ''}>${NEO_XI_METHODS[m]}</option>`).join('')}</select>
+    ${X.method === 'target' ? `<label class="xiL">الهدف اليومي للموظف (القيمة اللي تساوي 10 نقاط)</label>
+      <input type="text" inputmode="decimal" id="xiTarget" value="${X.target || ''}" placeholder="مثلاً 500000" onchange="neoXiSetTarget(this.value)">` : ''}
+    ${R.groups.length ? `
+      <div style="font-size:12px;margin:14px 0 6px;color:#8fa3b8;">
+        ✅ ${matched} اسم تطابق${unmatched ? ` · <span style="color:#f16a78;">⚠️ ${unmatched} اسم ما تطابق — اختر الموظف أو اتركه «تجاهل»</span>` : ''}
+        ${R.bad ? ` · ${R.bad} صف قيمته مو رقم` : ''}${multi ? ` · ${R.dates.length} أيام (${R.dates[0]} إلى ${R.dates[R.dates.length - 1]})` : ''}
+      </div>
+      <div class="table-wrap"><table>
+        <tr><th>الاسم بالملف</th><th>الموظف بالتطبيق</th><th>النقاط</th></tr>${rowsHtml}
+      </table></div>
+      ${missing.length ? `<div style="font-size:12px;color:#f59e0b;margin-top:8px;">موظفين القسم اللي مو موجودين بالملف (${missing.length}): ${missing.map(s => neoHtml(s.name)).join('، ')}</div>` : ''}
+      <button id="xiSave" onclick="neoXiSave(this)" ${ready ? '' : 'disabled'} style="width:100%;margin-top:14px;padding:16px;font-size:15px;">💾 حفظ نقاط «${neoHtml(T.crit)}» — ${nStaff} موظف${multi ? '' : ' · ' + neoHtml(R.dates[0] || X.date)}</button>
+      ${X.method === 'target' && !(X.target > 0) ? '<div style="font-size:12px;color:#f16a78;margin-top:6px;">اكتب الهدف اليومي أولاً</div>' : ''}`
+    : `<div style="font-size:13px;color:#f59e0b;margin-top:14px;">اختر عمود الاسم وعمود القيمة حتى تطلع النتائج.</div>`}
+  `);
+}
+
+async function neoXiSave(btn){
+  const X = window.__xi; if (!X || !X.result) return;
+  if (window.__neoViewer){ try{ neoViewerDenied(); }catch(e){} return; }
+  const T = NEO_XI_TYPES[X.type], R = X.result;
+  const sids = Object.keys(R.scores);
+  if (!sids.length) return;
+  const orig = btn.textContent;
+  btn.disabled = true; btn.textContent = '⏳ جاري الحفظ…';
+  try{
+    /* المعيار الخاص بهذا النوع — يُنشأ أول مرة فقط */
+    const crits = await getPointCriteria(X.deptId, true);
+    let crit = crits.find(c => neoXiNorm(c.name) === neoXiNorm(T.crit));
+    if (!crit){
+      crit = await addPointCriterion(X.deptId, T.crit);
+      if (!crit) throw new Error('ما انضاف معيار النقاط');
+    } else if (neoIsOff(crit.id)){
+      neoNotify('⚠️ معيار «' + T.crit + '» معطّل بهذا القسم — النقاط تنحفظ بس ما تظهر حتى تفعّله من إدارة القسم');
+    }
+    const { data: { user } } = await supabaseClient.auth.getUser();
+    /* نقرأ الدرجات الحالية لكل يوم وندمج، حتى ما تنمسح بقية المعايير */
+    const byDate = {};
+    sids.forEach(sid => Object.keys(R.scores[sid]).forEach(d => { (byDate[d] = byDate[d] || []).push(sid); }));
+    let replaced = 0;
+    const jobs = [];
+    for (const d of Object.keys(byDate)){
+      const existing = await getStaffPointsMap(byDate[d], d);
+      byDate[d].forEach(sid => {
+        const o = R.scores[sid][d];
+        if (o.score == null) return;
+        const prev = (existing[sid] && existing[sid].scores) || {};
+        if (typeof prev[crit.id] === 'number' && prev[crit.id] !== o.score) replaced++;
+        jobs.push({ staff_id: sid, log_date: d, updated_by: user.id, updated_at: new Date().toISOString(),
+                    scores: Object.assign({}, prev, { [crit.id]: o.score }) });
+      });
+    }
+    if (replaced && !confirm(replaced + ' درجة محفوظة سابقاً لنفس المعيار ونفس اليوم راح تتبدل بالملف الجديد. نكمل؟')){
+      btn.disabled = false; btn.textContent = orig; return;
+    }
+    let ok = 0, fail = 0;
+    for (const p of jobs){ (await neoSafeUpsert('staff_points', p, 'staff_id,log_date')) ? ok++ : fail++; }
+    /* نحفظ اختيار الأعمدة والطريقة لهذا النوع حتى ما ينعاد كل يوم */
+    const cfg = { name: X.headers[X.map.name] || '', val: X.headers[X.map.val] || '',
+                  date: X.map.date === '' ? '' : (X.headers[X.map.date] || ''), method: X.method, target: X.target };
+    X.cfg[X.type] = cfg;
+    neoXiCfgSave(X.type, cfg);
+    let by = '';
+    try{ const p = await supabaseClient.from('profiles').select('name').eq('id', user.id).maybeSingle(); by = (p.data && p.data.name) || ''; }catch(e){}
+    const ds = R.dates;
+    await neoXiLogAdd({ t: Date.now(), type: X.type, dept: X.deptId, file: X.file, n: ok, fail, by,
+                        dates: ds.length > 1 ? ds[0] + ' → ' + ds[ds.length - 1] : (ds[0] || X.date) });
+    btn.textContent = fail ? `⚠️ انحفظ ${ok} وفشل ${fail}` : `✅ انحفظت نقاط ${ok} موظف`;
+    if (!fail) try{ neoToast('✅ انحفظت النقاط', true); }catch(e){}
+    neoXiRenderLog();
+  }catch(e){
+    btn.disabled = false; btn.textContent = orig;
+    neoNotify('⚠️ ما انحفظت النقاط: ' + (e && e.message || e));
+  }
+}
+Object.assign(window, { neoXiSetType, neoXiSetDate, neoXiSetMap, neoXiSetMethod, neoXiSetTarget,
+                        neoXiAssign, neoXiSheet, neoXiFile, neoXiSave });
 
 /* ══ طي عام لأي شاشة: كل بطاقة فيها عنوان تصبح قابلة للطي ══ */
 function neoCollapseCards(containerId, loaders){
