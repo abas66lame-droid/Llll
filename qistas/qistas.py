@@ -727,7 +727,9 @@ def demo_on():
         while time.time() < end and DEMO['b'] is b and demo.DEV not in S.cfg: time.sleep(0.5)
         if DEMO['b'] is not b or demo.DEV not in S.cfg: return
         c = S.cfg[demo.DEV]
-        S.set({'id': demo.DEV, 'name': c['name'] if c.get('unit_d') else 'علّاگة تجربة (شاحن)', 'cam': 'demo' if vid else '', 'code': c.get('code') or 'DEMO'})
+        # المستخدم ربط علّاگة التجربة بكاميرا حقيقية (تجربة «نص حقيقية»): تبقى عليها بعد إعادة التشغيل
+        keep = c.get('cam') if c.get('cam') not in (None, '', 'demo') and any(x.get('id') == c.get('cam') for x in CFG.get('cameras', [])) else None
+        S.set({'id': demo.DEV, 'name': c['name'] if c.get('unit_d') else 'علّاگة تجربة (شاحن)', 'cam': keep or ('demo' if vid else ''), 'code': c.get('code') or 'DEMO'})
         with S.lock:
             if not c.get('unit_d'): c['unit_d'] = -demo.UNIT; c['samples'] = [-demo.UNIT]; S.det[demo.DEV].unit_d = -demo.UNIT
             if not c.get('gpr'): c['gpr'] = 120.0 / -demo.UNIT   # التجربة: الچنگال معاير بالغرام (علبة الشاحن 120 غرام)
